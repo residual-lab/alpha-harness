@@ -7,6 +7,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
+import type { components } from '@/api/generated'
+import { errorMessage, http } from '@/api/http'
 import { cn } from '@/lib/cn'
 import { useRefetchOn } from '@/lib/ws'
 import { labTasks } from '@/screens/tasks/api'
@@ -24,13 +27,41 @@ export const MOD = onMac ? '⌘' : 'Ctrl+'
 /**
  * A web page belongs in the default browser, as it does when the app runs in one: the window
  * shows the app alone, and a link it opened in a popup of its own had no browser behind it.
- * BRAIN's identity check is the exception: the desktop app opens it in a window of its own (see
- * `main_window` in `main.rs`), which sign-in watches and closes once BRAIN accepts it.
+ * BRAIN is the exception. Its identity check opens in a window of its own (see `main_window` in
+ * `main.rs`), which sign-in watches and closes once BRAIN accepts it. Its site opens in one BRAIN
+ * window (`open_brain`), already signed in with the app's session, so nobody signs in twice.
  */
 if (inDesktop) {
   const external = (url: string | URL | undefined) => /^https:\/\//.test(String(url ?? ''))
   const browse = (url: string) =>
     void import('@tauri-apps/plugin-opener').then(({ openUrl }) => openUrl(url))
+  /** BRAIN's site, which opens in a window of the app's own, signed in with the app's session. */
+  const onBrain = (url: string) => {
+    try {
+      const { protocol, hostname } = new URL(url)
+      return protocol === 'https:' && hostname === 'platform.worldquantbrain.com'
+    } catch {
+      return false
+    }
+  }
+  const openBrain = async (url: string) => {
+    try {
+      const { cookies } =
+        await http.post<components['schemas']['BrainWindow']>('/api/auth/brain-window')
+      const { invoke } = await import('@tauri-apps/api/core')
+      await invoke('open_brain', { url, cookies })
+    } catch (error) {
+      // Tauri answers a command it lacks, or one that failed, with a bare string.
+      const why = typeof error === 'string' ? error : errorMessage(error)
+      browse(url)
+      toast('BRAIN opened in your browser instead', {
+        description: /not (found|allowed)/i.test(why)
+          ? 'Update the desktop app to open BRAIN signed in, in a window of its own.'
+          : why,
+      })
+    }
+  }
+  const visit = (url: string) => (onBrain(url) ? void openBrain(url) : browse(url))
   const open = window.open.bind(window)
   window.open = (url, target, features) => {
     if (target === 'brain-identity-check' && url) {
@@ -42,7 +73,7 @@ if (inDesktop) {
       return { close: () => {} } as Window
     }
     if (!external(url)) return open(url, target, features)
-    browse(String(url))
+    visit(String(url))
     return null
   }
   document.addEventListener(
@@ -51,7 +82,7 @@ if (inDesktop) {
       const link = (event.target as Element | null)?.closest?.('a[target="_blank"]')
       if (!(link instanceof HTMLAnchorElement) || !external(link.href)) return
       event.preventDefault()
-      browse(link.href)
+      visit(link.href)
     },
     true,
   )

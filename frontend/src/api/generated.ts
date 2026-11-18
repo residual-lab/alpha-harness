@@ -233,6 +233,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/brain-window": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Brain Window
+         * @description The session's cookies, for the desktop app to open BRAIN signed in, in a window of its
+         *     own. The window shares the session: signing out there signs the app out too.
+         */
+        post: operations["brain_window_api_auth_brain_window_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -3046,12 +3067,28 @@ export interface components {
             /** Sharpe */
             sharpe: number | null;
         };
+        /** BrainCookie */
+        BrainCookie: {
+            /** Domain */
+            domain: string;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Value */
+            value: string;
+        };
         /**
          * BrainPayload
          * @description BRAIN's own JSON, passed through as the platform sent it.
          */
         BrainPayload: {
             [key: string]: unknown;
+        };
+        /** BrainWindow */
+        BrainWindow: {
+            /** Cookies */
+            cookies: components["schemas"]["BrainCookie"][];
         };
         /** BreakerPlan */
         BreakerPlan: {
@@ -6766,6 +6803,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    brain_window_api_auth_brain_window_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainWindow"];
                 };
             };
         };

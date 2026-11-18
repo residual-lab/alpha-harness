@@ -285,7 +285,7 @@ export function Sidebar({
               onClick: () => setPermissions(true),
             },
             {
-              label: 'Open the BRAIN Platform',
+              label: 'Open BRAIN',
               icon: <ExternalLinkIcon />,
               onClick: () => window.open(PLATFORM_URL, '_blank', 'noopener,noreferrer'),
             },

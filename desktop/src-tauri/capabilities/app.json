@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "app",
-  "description": "The app as the backend serves it: it raises system notifications, opens web links in the default browser, and its top bar is the window's title bar.",
+  "description": "The app as the backend serves it: it raises system notifications, opens web links in the default browser and BRAIN signed in, in a window of its own, and its top bar is the window's title bar.",
   "windows": [
     "main"
   ],
@@ -23,6 +23,7 @@
     "core:window:allow-close",
     "core:window:allow-is-maximized",
     "core:event:allow-listen",
-    "core:event:allow-unlisten"
+    "core:event:allow-unlisten",
+    "allow-open-brain"
   ]
 }

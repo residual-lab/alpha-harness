@@ -1,17 +1,19 @@
 """Sign-in, session state, and cached platform metadata."""
 
+import os
 from typing import Any
 
 import structlog
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from pydantic import BaseModel, Field
 
+from .. import updates
 from ..brain.auth import SessionInfo
 from ..brain.settings_schema import resolve_options, validate_settings
 from ..realtime import TOPIC_SESSION
 from ..schemas import Out
 from ..tasks import spawn
-from .deps import State
+from .deps import State, refuse
 
 log = structlog.get_logger(__name__)
 
@@ -125,6 +127,43 @@ async def new_check(state: State) -> Session:
 async def logout(state: State) -> Session:
     await state.auth.logout()
     return await _answer(state, state.auth.session)
+
+
+class BrainCookie(Out):
+    name: str
+    value: str
+    domain: str
+    path: str
+
+
+class BrainWindow(Out):
+    cookies: list[BrainCookie]
+
+
+#: Where the session's cookies may go: BRAIN's own site and API, nowhere else.
+BRAIN_DOMAIN = "worldquantbrain.com"
+
+
+@router.post("/brain-window")
+async def brain_window(state: State, response: Response) -> BrainWindow:
+    """The session's cookies, for the desktop app to open BRAIN signed in, in a window of its
+    own. The window shares the session: signing out there signs the app out too.
+    """
+    if not os.environ.get(updates.SHELL_VARIABLE):
+        raise refuse(404, "no_window", "Only the desktop app opens BRAIN in a window of its own.")
+    if not state.auth.session.authenticated:
+        raise refuse(409, "signed_out", "Sign in to BRAIN here first.")
+    # A secret: never kept by anything between here and the window.
+    response.headers["Cache-Control"] = "no-store"
+    cookies = [
+        BrainCookie(name=c["name"], value=c["value"], domain=c["domain"], path=c["path"] or "/")
+        for c in state.endpoints.client.export_cookies()
+        if c.get("value")
+        and str(c.get("domain") or "").lstrip(".").split(".")[-2:] == BRAIN_DOMAIN.split(".")
+    ]
+    if not cookies:
+        raise refuse(409, "signed_out", "Sign in to BRAIN here first.")
+    return BrainWindow(cookies=cookies)
 
 
 class ResolveOptionsRequest(BaseModel):

@@ -17,5 +17,12 @@ fn main() {
             "ALPHA_HARNESS_WHEEL_SHA256 must be the wheel's SHA-256 in hex, not {hash:?}"
         );
     }
-    tauri_build::build();
+    // Named, so a page served from the backend may call them: Tauri refuses a remote page every
+    // command a capability does not grant.
+    tauri_build::try_build(
+        tauri_build::Attributes::new().app_manifest(
+            tauri_build::AppManifest::new().commands(&["startup_status", "open_brain"]),
+        ),
+    )
+    .expect("the app's commands could not be declared");
 }

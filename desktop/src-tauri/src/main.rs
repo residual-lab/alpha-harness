@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::NewWindowResponse;
+use tauri::webview::cookie::{Cookie, SameSite};
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_opener::OpenerExt;
@@ -39,6 +40,110 @@ fn on_brain(url: &Url) -> bool {
         .unwrap_or_default()
         .strip_suffix("worldquantbrain.com");
     url.scheme() == "https" && under.is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+}
+
+/// The one window BRAIN opens in from the app, signed in with the app's own session.
+const BRAIN_WINDOW: &str = "brain";
+
+/// Whether a cookie's domain is BRAIN's own, as [`on_brain`] judges a page's.
+fn brain_domain(domain: &str) -> bool {
+    Url::parse(&format!("https://{}/", domain.trim_start_matches('.')))
+        .is_ok_and(|url| on_brain(&url))
+}
+
+/// Open BRAIN's site at `url`, signed in: the app's session cookies go into the window's store
+/// before it loads, so BRAIN reads the session the app already holds. One window, navigated
+/// again and brought forward on each call. Async, as Windows deadlocks setting cookies in a
+/// synchronous command.
+#[tauri::command]
+async fn open_brain(
+    app: AppHandle,
+    url: String,
+    cookies: Vec<serde_json::Value>,
+) -> Result<(), String> {
+    let url = Url::parse(&url).map_err(|error| format!("{url} is no address: {error}"))?;
+    if !on_brain(&url) {
+        return Err(format!("{url} is not BRAIN's"));
+    }
+    let window = match app.get_webview_window(BRAIN_WINDOW) {
+        Some(window) => window,
+        None => {
+            let handle = app.clone();
+            let outside = app.clone();
+            WebviewWindowBuilder::new(
+                &app,
+                BRAIN_WINDOW,
+                WebviewUrl::External("about:blank".parse().expect("a valid URL")),
+            )
+            .title("BRAIN")
+            .inner_size(1360.0, 880.0)
+            .min_inner_size(800.0, 600.0)
+            .center()
+            .on_document_title_changed(|window, title| {
+                let _ = window.set_title(&title);
+            })
+            // The window holds the session: it stays on BRAIN, and anything else goes to the
+            // browser, which holds none of it.
+            .on_navigation(move |to| {
+                let stays = on_brain(to) || to.as_str() == "about:blank";
+                if !stays && matches!(to.scheme(), "https" | "http") {
+                    let _ = outside.opener().open_url(to.as_str(), None::<&str>);
+                }
+                stays
+            })
+            .on_new_window(move |to, _| {
+                if on_brain(&to) {
+                    if let Some(window) = handle.get_webview_window(BRAIN_WINDOW) {
+                        let _ = window.navigate(to);
+                    }
+                } else if matches!(to.scheme(), "https" | "http") {
+                    let _ = handle.opener().open_url(to.as_str(), None::<&str>);
+                }
+                NewWindowResponse::Deny
+            })
+            .build()
+            .map_err(|error| format!("the BRAIN window could not open: {error}"))?
+        }
+    };
+    for cookie in &cookies {
+        let field = |key: &str| {
+            cookie
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let (name, value, domain, path) = (
+            field("name"),
+            field("value"),
+            field("domain"),
+            field("path"),
+        );
+        if name.is_empty() || value.is_empty() || !brain_domain(&domain) {
+            continue;
+        }
+        let cookie = Cookie::build((name, value))
+            .domain(domain)
+            .path(if path.is_empty() {
+                "/".to_owned()
+            } else {
+                path
+            })
+            .secure(true)
+            .http_only(true)
+            .same_site(SameSite::None)
+            .build();
+        window
+            .set_cookie(cookie)
+            .map_err(|error| format!("BRAIN's session could not be handed over: {error}"))?;
+    }
+    window
+        .navigate(url)
+        .map_err(|error| format!("BRAIN could not be opened: {error}"))?;
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    Ok(())
 }
 
 /// The main window, built here rather than by the config so that it can answer `window.open`.
@@ -171,7 +276,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Status::default())
-        .invoke_handler(tauri::generate_handler![startup_status])
+        .invoke_handler(tauri::generate_handler![startup_status, open_brain])
         .setup(|app| {
             main_window(app.handle())?;
             tray(app.handle())?;
