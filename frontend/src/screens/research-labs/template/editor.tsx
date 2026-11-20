@@ -227,6 +227,7 @@ function nameColours() {
           typed.set(name, null)
           void lookUp(name).then((field) => {
             typed.set(name, field?.field_type ?? null)
+            if (!field) setTimeout(() => forget(name), UNKNOWN_FOR_MS)
             if (field && !this.gone) this.view.dispatch({ effects: recolour.of(null) })
           })
         }
@@ -243,6 +244,12 @@ const MARK = {
 }
 
 const typed = new Map<string, string | null>()
+const UNKNOWN_FOR_MS = 30_000
+
+function forget(name: string): void {
+  typed.delete(name)
+  looked.delete(name)
+}
 
 function wordAt(view: EditorView, pos: number): { from: number; to: number; text: string } | null {
   const line = view.state.doc.lineAt(pos)

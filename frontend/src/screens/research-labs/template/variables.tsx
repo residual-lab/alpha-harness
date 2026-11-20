@@ -147,7 +147,7 @@ export function VariablesPanel({
                   </div>
                 </div>
                 {info?.problems.map((problem) => (
-                  <p key={problem} className="text-body-compact text-status-danger">
+                  <p key={problem} className="text-body-compact text-pnl-negative-text">
                     {problem}
                   </p>
                 ))}

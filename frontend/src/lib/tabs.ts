@@ -3,9 +3,19 @@ type Persisted = {
 }
 
 const followed = new Map<string, Persisted>()
+let following = false
+
+export const followingOtherTab = (): boolean => following
 
 window.addEventListener('storage', (event) => {
-  if (event.key) void followed.get(event.key)?.persist.rehydrate()
+  const store = event.key ? followed.get(event.key) : undefined
+  if (!store) return
+  following = true
+  try {
+    void store.persist.rehydrate()
+  } finally {
+    following = false
+  }
 })
 
 export function followOtherTabs(store: Persisted): void {

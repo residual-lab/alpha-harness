@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import type { StoreApi } from 'zustand'
 import { type Preferences, preferences } from '@/api/core'
 import { errorMessage, http } from '@/api/http'
+import { followingOtherTab } from '@/lib/tabs'
 
 const KEY = ['preferences']
 
@@ -57,13 +58,14 @@ export function keepInHarness<T extends object>(store: StoreApi<T>, path: string
     }
   }
   store.subscribe(() => {
-    if (read) void save()
+    if (read && !followingOtherTab()) void save()
   })
   return function useKept() {
     return useQuery({
       queryKey: ['kept', path],
       queryFn: async () => {
         const kept = await http.get<Partial<T> | null>(path)
+        read = false
         if (kept) store.setState(kept)
         // Only a copy with something in it: an empty one must not stand in for another
         // browser's that has yet to be read.

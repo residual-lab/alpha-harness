@@ -7,6 +7,7 @@ import { errorMessage } from '@/api/http'
 import { REGION_AGNOSTIC_CLASS } from '@/api/platform'
 import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/cn'
+import { fingerprint } from '@/lib/fingerprint'
 import { CORE_ORDER, DASH, fmt } from '@/lib/format'
 import { useLive } from '@/lib/live'
 import { useDebounced } from '@/lib/use-debounced'
@@ -196,7 +197,7 @@ export function PortfolioScreen() {
   })
 
   const computed = useQuery({
-    queryKey: ['portfolio', 'compute', ids, cost],
+    queryKey: ['portfolio', 'compute', fingerprint(ids), cost],
     queryFn: () => portfolio.compute(ids, cost),
     enabled: ids.length > 0,
     placeholderData: keepPreviousData,

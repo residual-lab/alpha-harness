@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { createJSONStorage, persist } from 'zustand/middleware'
 import type { FieldFilter, FieldSortKey } from '@/api/catalog'
 import type { Scope } from '@/api/types'
 import { cn } from '@/lib/cn'
@@ -12,11 +13,14 @@ export const STAT = cn(STATUS, 'inline-flex h-6 px-2')
 
 export type FieldFilterState = Omit<FieldFilter, 'sort_by' | 'sort_desc' | 'limit' | 'offset'>
 
+type Browsing = { filter: FieldFilterState; sort: Sort; chosen: boolean }
+
 interface FieldFilterStore {
   filter: FieldFilterState
   sort: Sort
   chosen: boolean
   offset: number
+  browsing: Browsing | null
   set: (change: Partial<FieldFilterState>) => void
   replace: (filter: FieldFilterState) => void
   setSort: (sort: Sort) => void
@@ -34,30 +38,38 @@ function sortAfter(previous: FieldFilterStore, filter: FieldFilterState): Sort {
   return rankable && !chosen ? { key: RELEVANCE, desc: true } : sort
 }
 
-export const useFieldFilter = create<FieldFilterStore>()((set) => ({
-  filter: {},
-  sort: DEFAULT_SORT,
-  chosen: false,
-  offset: 0,
-  set: (change) =>
-    set((s) => {
-      const filter = { ...s.filter, ...change }
-      const cleared = 'search' in change && !change.search && !!s.filter.search
-      const chosen = cleared ? false : s.chosen
-      return { filter, chosen, sort: sortAfter({ ...s, chosen }, filter), offset: 0 }
-    }),
-  replace: (filter) => set({ filter, sort: DEFAULT_SORT, chosen: false, offset: 0 }),
-  setSort: (sort) =>
-    set({
-      sort: { key: sort.key as FieldSortKey, desc: sort.desc },
-      chosen: true,
+export const useFieldFilter = create<FieldFilterStore>()(
+  persist(
+    (set) => ({
+      filter: {},
+      sort: DEFAULT_SORT,
+      chosen: false,
       offset: 0,
+      browsing: null,
+      set: (change) =>
+        set((s) => {
+          const filter = { ...s.filter, ...change }
+          const cleared = 'search' in change && !change.search && !!s.filter.search
+          const chosen = cleared ? false : s.chosen
+          return { filter, chosen, sort: sortAfter({ ...s, chosen }, filter), offset: 0 }
+        }),
+      replace: (filter) => set({ filter, sort: DEFAULT_SORT, chosen: false, offset: 0 }),
+      setSort: (sort) =>
+        set({
+          sort: { key: sort.key as FieldSortKey, desc: sort.desc },
+          chosen: true,
+          offset: 0,
+        }),
+      rank: () => set({ sort: { key: RELEVANCE, desc: true }, chosen: false, offset: 0 }),
+      page: (offset) => set({ offset }),
     }),
-  rank: () => set({ sort: { key: RELEVANCE, desc: true }, chosen: false, offset: 0 }),
-  page: (offset) => set({ offset }),
-}))
-
-let browsing: Pick<FieldFilterStore, 'filter' | 'sort' | 'chosen'> | null = null
+    {
+      name: 'alpha-harness-field-filter',
+      storage: createJSONStorage(() => sessionStorage),
+      partialize: ({ filter, sort, chosen, browsing }) => ({ filter, sort, chosen, browsing }),
+    },
+  ),
+)
 
 export function startDatasetPick(
   scope: Scope,
@@ -65,8 +77,8 @@ export function startDatasetPick(
   from: PickFrom,
   filter: FieldFilterState | null,
 ) {
-  const { filter: own, sort, chosen } = useFieldFilter.getState()
-  browsing ??= { filter: own, sort, chosen }
+  const { filter: own, sort, chosen, browsing } = useFieldFilter.getState()
+  useFieldFilter.setState({ browsing: browsing ?? { filter: own, sort, chosen } })
   const { field_ids: fields = [], ...rest } = filter ?? {}
   useFieldPick.setState({ fields: Object.fromEntries(fields.map((id) => [id, ''])) })
   useFieldFilter.getState().replace(rest)
@@ -84,11 +96,12 @@ export function endDatasetPick(done: boolean) {
     pick.finish(labFilter({ ...useFieldFilter.getState().filter, field_ids: ticked }))
   } else pick.cancel()
   useFieldPick.setState({ fields: {} })
+  const { browsing } = useFieldFilter.getState()
   useFieldFilter.setState({
     ...(browsing ?? { filter: {}, sort: DEFAULT_SORT, chosen: false }),
     offset: 0,
+    browsing: null,
   })
-  browsing = null
 }
 
 const NONE: string[] = []

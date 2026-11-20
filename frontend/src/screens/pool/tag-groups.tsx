@@ -7,6 +7,7 @@ import { persist } from 'zustand/middleware'
 import { tasks } from '@/api/core'
 import type { components } from '@/api/generated'
 import { errorMessage } from '@/api/http'
+import { fingerprint } from '@/lib/fingerprint'
 import { fmt } from '@/lib/format'
 import { useLive } from '@/lib/live'
 import { keepInHarness } from '@/lib/preferences'
@@ -62,7 +63,7 @@ function useWhenDone(kind: string, onDone: () => void) {
 function JobLine({ job }: { job: ReturnType<typeof useLastJob> }) {
   if (!job) return null
   if (job.state === 'failed')
-    return <p className="text-body-compact text-status-error">{job.error ?? 'It stopped.'}</p>
+    return <p className="text-body-compact text-pnl-negative-text">{job.error ?? 'It stopped.'}</p>
   if (job.state !== 'running')
     return job.detail ? <p className="text-body-compact text-ink-muted">{job.detail}</p> : null
   return (
@@ -256,7 +257,7 @@ export function TagAnalysis({
   })
   const ids = group.data?.alphaIds ?? []
   const computed = useQuery({
-    queryKey: ['tag-group', 'compute', ids, cost],
+    queryKey: ['tag-group', 'compute', fingerprint(ids), cost],
     queryFn: () => portfolio.compute(ids, cost),
     enabled: ids.length > 0,
     placeholderData: keepPreviousData,
