@@ -22,8 +22,6 @@ import structlog
 
 log = structlog.get_logger(__name__)
 
-#: Set by the work that runs on its own (the tracker, engine and optimizer loops, vault capture,
-#: detached jobs): only its requests are held back while BRAIN cannot answer.
 BACKGROUND: ContextVar[bool] = ContextVar("brain_background", default=False)
 
 
@@ -34,17 +32,12 @@ def background() -> None:
 
 class Link(StrEnum):
     CONNECTED = "CONNECTED"
-    #: DNS or connect failures: this computer cannot reach BRAIN.
     OFFLINE = "OFFLINE"
-    #: BRAIN wants an identity check only the person can finish.
     VERIFYING = "VERIFYING"
-    #: That check expired unfinished: a new one has to be started.
     VERIFYING_EXPIRED = "VERIFYING_EXPIRED"
-    #: No usable session, and no check pending.
     SIGNED_OUT = "SIGNED_OUT"
 
 
-#: First path segments a closed connection still lets through: signing in, and the probe.
 _ALWAYS = frozenset({"authentication", "captcha"})
 
 
@@ -55,7 +48,6 @@ class Connection:
         self.state = Link.CONNECTED
         self.since = time.time()
         self.detail: str | None = None
-        #: The pending identity check, while :attr:`state` is ``VERIFYING``.
         self.verification_url: str | None = None
         self.inquiry: str | None = None
 

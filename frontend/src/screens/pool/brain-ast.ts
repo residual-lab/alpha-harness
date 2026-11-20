@@ -1,5 +1,3 @@
-/** Splitting a Fast Expression into the pieces the Alpha inspector colours, as the grammar reads it. */
-
 import { tokens } from '@/lib/fastexpr'
 
 export type AstKind = 'operator' | 'field' | 'number' | 'punctuation' | 'other'
@@ -9,8 +7,6 @@ export interface AstToken {
   kind: AstKind
 }
 
-/** Every character of `expr`, in order: a name followed by `(` is an operator. Comments,
- *  strings and the space between are `other`. */
 export function tokenizeBrainAst(expr: string): AstToken[] {
   const found: AstToken[] = []
   const read = tokens(expr)

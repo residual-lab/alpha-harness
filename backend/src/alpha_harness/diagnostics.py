@@ -23,7 +23,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 LOG_FILE = "launcher.log"
-#: The end of the log is where a fault is; whole, one ran to 31 MB.
 TAIL_BYTES = 4 * 1024 * 1024
 _INQUIRY = re.compile(r"\binq_[A-Za-z0-9]+")
 _ALPHA = re.compile(
@@ -39,13 +38,11 @@ def _hashed(prefix: str, value: str) -> str:
 def scrubber(home: PurePath, user: str) -> Callable[[str], str]:
     """What removes ``home``, ``user``, inquiry ids and Alpha ids from a text."""
     parts = [p for p in (part.rstrip("\\/") for part in home.parts) if p]
-    # Either slash and any case: one log has C:\Users\Name, c:/users/name and C:\\Users\\Name.
     folder = re.compile(
         (r"[\\/]" if home.anchor in ("/", "\\") else "")
         + r"[\\/]+".join(re.escape(p) for p in parts),
         re.IGNORECASE,
     )
-    # Too short a name would match inside ordinary words.
     name = (
         re.compile(rf"(?<![A-Za-z0-9]){re.escape(user)}(?![A-Za-z0-9])", re.IGNORECASE)
         if len(user) >= 3

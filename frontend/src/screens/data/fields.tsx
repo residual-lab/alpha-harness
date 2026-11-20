@@ -1,5 +1,3 @@
-/** Every field in the market: server-sorted, offset-paged, filtered; a row opens its detail. */
-
 import { keepPreviousData, skipToken, useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { CopyIcon, MaximizeIcon, MinimizeIcon, SparklesIcon } from 'lucide-react'
@@ -54,11 +52,9 @@ import {
 import { DatasetTree } from './tree-view'
 
 const LIMIT = 100
-/** The backend's own cap: enough for one focused idea, short enough for any chat LLM. */
 const MAX_PICKED = 100
 const TYPES = ['MATRIX', 'VECTOR', 'GROUP']
 
-/** Two ways to read the search box, because neither answers the other's questions. */
 const MODES = [
   {
     value: 'smart' as const,
@@ -72,7 +68,6 @@ const MODES = [
   },
 ]
 
-/** A segmented control: one mode lit, the other a way out of it. */
 function SearchMode({
   value,
   onChange,
@@ -107,11 +102,6 @@ function SearchMode({
   )
 }
 
-/**
- * BRAIN's own Data Explorer columns, in its order and under its wording — plus Category, and
- * Users, which BRAIN still sends on every field but no longer draws. Against Alphas it gives
- * alphas per user: how hard the crowd is working a field, rather than how many have touched it.
- */
 const COLUMNS: Column<DataFieldRow>[] = [
   {
     key: 'dataset_id',
@@ -194,7 +184,6 @@ const COLUMNS: Column<DataFieldRow>[] = [
   {
     key: 'alpha_count',
     header: 'Alphas',
-    // Wide enough for a 7-digit count: `close` alone passes 700,000.
     width: 'minmax(92px,0.5fr)',
     align: 'right',
     sortable: true,
@@ -226,13 +215,6 @@ const ADVANCED: (keyof FieldFilterState)[] = [
   'date_created_to',
 ]
 
-/**
- * The columns a window this wide can hold without a horizontal scrollbar, shed in order of
- * what a narrowed row can least afford to lose. Users is never one of them: BRAIN stopped
- * drawing that column while still sending the number, and against Alphas it is the only
- * reading of how hard the crowd is working a field. Everything shed stays in the row's
- * detail sheet.
- */
 function useFittingColumns(): Column<DataFieldRow>[] {
   const roomForCategory = useMediaQuery('(min-width: 1340px)')
   const roomForType = useMediaQuery('(min-width: 1212px)')
@@ -249,10 +231,6 @@ function useFittingColumns(): Column<DataFieldRow>[] {
   }, [roomForCategory, roomForType, roomForDataset])
 }
 
-/**
- * The panel on its own, filling the display. Deep dataset research wants every pixel, and the
- * browser's Fullscreen API is the only thing that can take the space the window chrome holds.
- */
 function useFullscreen() {
   const ref = useRef<HTMLDivElement>(null)
   const [on, setOn] = useState(false)
@@ -266,8 +244,6 @@ function useFullscreen() {
       void document.exitFullscreen()
       return
     }
-    // The browser refuses outside a user gesture or under a permissions policy; say so rather
-    // than leaving a button that looks broken.
     ref.current?.requestFullscreen().catch((e: unknown) => {
       toast.error('Full screen was refused', {
         description: e instanceof Error ? e.message : undefined,
@@ -312,7 +288,6 @@ export function FieldsTab({ scope }: { scope: Scope }) {
     onError: (e) => toast.error('Could not copy the Data Fields', { description: errorMessage(e) }),
   })
 
-  // A new market starts at its first page.
   const label = scopeLabel(scope)
   const seen = useRef(label)
   useEffect(() => {
@@ -354,8 +329,6 @@ export function FieldsTab({ scope }: { scope: Scope }) {
   return (
     <>
       {picking && <PickBar matching={query.data?.total} />}
-      {/* The fullscreen element paints its own ground: the page behind it is gone, and an
-        unpainted one shows through as the browser's default black. */}
       <div ref={full.ref} className={cn(full.on && 'h-full overflow-auto bg-canvas p-4')}>
         <Panel
           className={cn(full.on && 'rounded-none border-0')}
@@ -401,8 +374,6 @@ export function FieldsTab({ scope }: { scope: Scope }) {
               onRowClick={(r) => setOpenId(r.field_id)}
               activeKey={openId}
               page={offset}
-              // While a lab picks datasets, its ticks are the only ones on the page.
-              // While a lab picks, a tick hands it that field; otherwise it is for copying.
               {...(picking
                 ? { selected: forLab, onSelect: pickForLab }
                 : { selected: picked, onSelect: pick })}
@@ -433,14 +404,12 @@ export function FieldsTab({ scope }: { scope: Scope }) {
   )
 }
 
-/** While a lab picks datasets: what is ticked, what it leaves, and the way back to the lab. */
 function PickBar({ matching }: { matching: number | undefined }) {
   const navigate = useNavigate()
   const count = useDatasetPick((s) => s.ids.length)
   const fields = useFieldPick((s) => Object.keys(s.fields).length)
   const from = useDatasetPick((s) => s.from)
   const back = (done: boolean) => {
-    // The filter goes with the datasets: the lab searches only the fields it shows.
     endDatasetPick(done)
     void navigate({ to: from })
   }
@@ -477,7 +446,6 @@ function FieldFilters({ scope }: { scope: Scope }) {
     queryFn: ({ signal }) => catalog.facets(scope, active, signal),
     placeholderData: keepPreviousData,
   })
-  // The market's whole tree whatever else is filtered, so ticking a category takes every dataset in it.
   const tree = useQuery({
     queryKey: ['catalog', 'facets', scope, {}],
     queryFn: ({ signal }) => catalog.facets(scope, {}, signal),
@@ -496,11 +464,6 @@ function FieldFilters({ scope }: { scope: Scope }) {
     queryFn: () => catalog.stats(scope),
   })
 
-  /**
-   * A Pyramid Multiplier cell hands over a category; the Datasets tree speaks dataset ids.
-   * Translating as soon as this market's tree is known leaves one selection in one place —
-   * ticked in the tree and summarised as "Other" — rather than two that disagree.
-   */
   const chosenCategories = filter.category_ids
   const [landed, setLanded] = useState(false)
   useEffect(() => {
@@ -509,24 +472,19 @@ function FieldFilters({ scope }: { scope: Scope }) {
     const ids = tree.data.datasets
       .filter((d) => d.category_id !== null && wanted.includes(d.category_id))
       .map((d) => d.id)
-    // Nothing to tick: leave the category filter alone, so the table stays narrowed and the
-    // chip keeps saying what narrowed it.
     if (ids.length === 0) return
     useFieldFilter.getState().set({ category_ids: [], dataset_ids: ids })
     setLanded(true)
   }, [tree.data, chosenCategories])
 
-  // Ranking is only on offer while there is a smart search to rank against.
   const ranked = !!filter.search && (filter.search_mode ?? 'smart') === 'smart'
 
-  // The search box types freely; the query follows a beat later.
   const [search, setSearch] = useState(filter.search ?? '')
   const term = useDebounced(search.trim(), 250)
   useEffect(() => {
     if ((useFieldFilter.getState().filter.search ?? '') !== term) set({ search: term || null })
   }, [term, set])
 
-  // Counts follow every other filter; a chosen type stays listed even when nothing else matches it.
   const typeCounts = new Map(facets.data?.types.map((t) => [t.id, t.n]))
   const types = [
     ...new Set([
@@ -535,7 +493,6 @@ function FieldFilters({ scope }: { scope: Scope }) {
     ]),
   ]
   const advancedOn = ADVANCED.filter((k) => isActive(active[k])).length
-  // What More Filters narrows by, said on it while it is closed.
   const narrowed = [
     ...(datasetIds.length
       ? [`${fmt.int(datasetIds.length)} Dataset${datasetIds.length === 1 ? '' : 's'}`]
@@ -547,7 +504,6 @@ function FieldFilters({ scope }: { scope: Scope }) {
   ]
   const s = stats.data
 
-  // A lab choosing datasets lands here: More Filters opens, lit, and scrolls into view.
   const more = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (picking) more.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
@@ -567,8 +523,6 @@ function FieldFilters({ scope }: { scope: Scope }) {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        {/* Ranking has no column to click, so without this there is no way back to it once a
-            column has been chosen — and no sign it was ever what the table was ordered by. */}
         {ranked && (
           <Button
             variant={sort.key === RELEVANCE ? 'secondary' : 'ghost'}
@@ -597,8 +551,6 @@ function FieldFilters({ scope }: { scope: Scope }) {
             ),
           }))}
         />
-        {/* Only ever arrived at from the Pyramid Multiplier Map, so it shows only when set —
-            but it has to show, or the table is narrowed by something invisible. */}
         {(filter.category_ids?.length ?? 0) > 0 && (
           <Chips
             label="Category"
@@ -672,8 +624,6 @@ function FieldFilters({ scope }: { scope: Scope }) {
                 !tree.isError && <Skeleton className="h-40" />
               )}
             </div>
-            {/* In the table's own column order, so a filter sits where its column does. Each
-                box shows this market's own bound until something is typed in it. */}
             <Range
               label="Pyramid Theme Multiplier"
               bounds={s && [ratio(s.pyramid_multiplier_min), ratio(s.pyramid_multiplier_max)]}
@@ -752,12 +702,9 @@ function NumberBox({
 }) {
   const shown = value == null ? '' : String(+(value * scale).toFixed(6))
   const [text, setText] = useState(shown)
-  // Passed on once typing pauses, so "0.75" asks for the fields once rather than per key.
   const [waiting, setWaiting] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
-  // Typed text stands while it still means the number held above: "1.0" typed on the way to
-  // "1.05" parses to 1, and rewriting the box to "1" would eat the zero the user just typed.
   const same = waiting || (text === '' ? value == null : Number(text) / scale === value)
   return (
     <Input
@@ -781,7 +728,6 @@ function NumberBox({
   )
 }
 
-/** A bound as a box shows it: a plain number, never a unit, and empty when unknown. */
 const ratio = (v: number | null | undefined) => (v == null ? '' : v.toFixed(1))
 const percent = (v: number | null | undefined) => (v == null ? '' : String(Math.round(v * 100)))
 const count = (v: number | null | undefined) => (v == null ? '' : fmt.int(v))
@@ -796,7 +742,6 @@ function Range({
   step,
 }: {
   label: string
-  /** This market's lowest and highest, shown in the empty boxes. */
   bounds?: [string, string] | null | undefined
   min: number | null | undefined
   max: number | null | undefined
@@ -830,12 +775,6 @@ function Range({
 
 const ANY = 'any'
 
-/**
- * From and To months, both inclusive. BRAIN dates a field by month, so the choices are the
- * months this market actually has, each counted under the other filters, as the table would
- * show it; neither end can pass the other.
- */
-/** Starts the Date Added filter offers in one click, counted back from this month. */
 const SINCE = [
   { label: 'Last month', back: 1 },
   { label: 'Last 3 months', back: 3 },
@@ -843,7 +782,6 @@ const SINCE = [
   { label: 'Last year', back: 12 },
 ] as const
 
-/** The first day of the month `back` months before this one, as BRAIN dates a month. */
 function monthsAgo(back: number): string {
   const now = new Date()
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1))
@@ -860,9 +798,7 @@ function MonthRange({
   onChange,
 }: {
   label: string
-  /** Every month this market has, so a month the other filters empty stays choosable. */
   months: { month: string; fields: number }[]
-  /** Fields per month under the other filters: what choosing each would show. */
   counts: { month: string; fields: number }[] | undefined
   from: string | null | undefined
   to: string | null | undefined
@@ -900,8 +836,6 @@ function MonthRange({
       </div>
       <div className="mt-2 flex flex-wrap gap-1">
         {SINCE.map(({ label: since, back }) => {
-          // The first month on offer that recent: a start outside the list would leave the
-          // From menu showing nothing, and none at all means nothing here is that new.
           const start = monthsAgo(back)
           const first = months.find((m) => m.month >= start)?.month
           const on = first !== undefined && from === first && !to
@@ -969,11 +903,9 @@ function FieldSheet({
 }: {
   scope: Scope
   id: string | null
-  /** The fields on this page, in the order shown, to step through. */
   ids: string[]
   onStep: (id: string) => void
   onClose: () => void
-  /** While the panel is fullscreen, the sheet has to live inside it to be drawn at all. */
   container?: RefObject<HTMLElement | null> | undefined
 }) {
   const detail = useQuery({
@@ -994,7 +926,6 @@ function FieldSheet({
   )
   const d = detail.data
   const themes = parseThemes(d?.themes ?? null)
-  // While a lab picks datasets, a field read here can bring its dataset into the pick.
   const picking = useDatasetPick((s) => s.active)
   const [chosen, choose] = useDatasetChoice()
   const dataset = d?.dataset_id
@@ -1079,7 +1010,6 @@ function FieldSheet({
   )
 }
 
-/** One-line text cut to width, full text on hover. */
 export function Text({
   value,
   mono,

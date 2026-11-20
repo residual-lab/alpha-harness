@@ -76,26 +76,17 @@ if TYPE_CHECKING:  # pragma: no cover
 
 log = structlog.get_logger(__name__)
 
-#: The economic windows from the research notes, a week to a year.
 WINDOWS = (5, 10, 21, 42, 63, 126, 252)
 ARITHMETIC = ("+", "-", "*", "/")
 MUTATION_RATE = 0.05
-#: Children spent without a new best before a task stops early, from the research notes.
 PATIENCE = 1_000
-#: Candidates Auto Select examines at most, so a weak market cannot cost hundreds of downloads.
 MAX_EXAMINED = 200
 STALLED = "Stopped early: no new best Train Fitness in the last 1,000 simulations."
-#: Never swapped in: ``ts_step`` takes no input a seed can give, vector operators prepare a
-#: field rather than make a signal, and the other two categories are not for Alphas.
 NOT_SWAPPED = frozenset({"ts_step"})
 NOT_SWAPPED_CATEGORIES = frozenset({"Vector", "Special", "Reduce"})
 
 
-# --- seed scores ------------------------------------------------------------
-
-#: The notes' Sharpe curve is ln(x - 0.58) from 1.58 to 4.0, a reward phase 2.42 wide.
 _CURVE = 2.42
-#: The notes' turnover curve falls 0.5 a point past 40%, against a best of 1.5 over 27.5 points.
 _SLOPE = 27.5 / 3
 
 
@@ -118,8 +109,6 @@ def less(x: float, best: float, worst: float) -> float:
     return -_SLOPE * (t - 1.0)
 
 
-#: Weight, curve and anchors per stored metric. Returns plateau at 15% so a volatile Alpha
-#: cannot buy its rank with returns alone (the notes' Alpha 1).
 UTILITY: dict[str, tuple[float, Callable[[float, float, float], float], float, float]] = {
     "fitness": (0.30, more, 1.0, 2.5),
     "sharpe": (0.25, more, 1.58, 4.0),
@@ -128,10 +117,7 @@ UTILITY: dict[str, tuple[float, Callable[[float, float, float], float], float, f
     "drawdown": (0.10, less, 0.05, 0.20),
     "returns": (0.10, more, 0.05, 0.15),
 }
-#: The check whose limit is BRAIN's own cutoff for a metric. Where an Alpha's checks name one it
-#: replaces the curve's low anchor, which suits USA Delay 1: CHN and Delay 0 ask more.
 CUTOFFS = {"sharpe": "LOW_SHARPE", "fitness": "LOW_FITNESS"}
-#: Checks measuring the last two years, which the train/test split holds out.
 TEST_YEAR_CHECKS = frozenset({"LOW_2Y_SHARPE", "IS_LADDER_SHARPE"})
 
 
@@ -148,7 +134,6 @@ def utility(row: dict[str, Any]) -> float:
     for key, (share, curve, low, high) in UTILITY.items():
         cutoff = limits.get(CUTOFFS.get(key, ""))
         if cutoff is not None:
-            # The whole curve moves with it, so the reward phase keeps its width.
             low, high = cutoff, high + cutoff - low
         value = train_figure(row, key)
         if value is not None:
@@ -200,9 +185,6 @@ def stalled(values: list[float | None]) -> bool:
     return bool(before) and (not recent or max(recent) <= max(before))
 
 
-# --- the market ---------------------------------------------------------------
-
-
 def _inputs(info: OperatorInfo, count: int) -> tuple[str, ...]:
     """The names of an operator's first ``count`` inputs, e.g. ``("x", "d")``."""
     return info.inputs[:count]
@@ -213,12 +195,9 @@ class Market:
     """What a child in one market may be made of."""
 
     table: dict[str, OperatorInfo]
-    #: Operators a mutation may swap in, by category.
     swappable: dict[str, tuple[OperatorInfo, ...]]
-    #: Matrix fields and their dataset; only these are swapped for one another.
     dataset_of: dict[str, str]
     by_dataset: dict[str, tuple[str, ...]]
-    #: Every field of the market and the grouping fields: what a child may name.
     names: frozenset[str]
     neutralizations: tuple[str, ...]
 
@@ -274,8 +253,6 @@ def build_market(
 ) -> Market:
     table = operator_table(operators)
     levels = {o.get("name"): o.get("level") for o in operators}
-    # Only ALL-level operators are swapped in; one listed without a level is never swapped
-    # in, though a seed may keep one.
     leveled = any(level is not None for level in levels.values())
     swappable: dict[str, list[OperatorInfo]] = defaultdict(list)
     for info in table.values():
@@ -306,7 +283,6 @@ def build_market(
     )
 
 
-#: Kept until restart, so a market downloaded again or new operators are only seen then.
 _markets: dict[tuple[Any, ...], Market] = {}
 
 
@@ -319,8 +295,6 @@ async def market_for(
     neutralizations: list[str],
 ) -> Market | None:
     """The market's fields with the account's operators, or ``None`` when either is missing."""
-    # Kept without the neutralizations: each one ticked in a preview kept another copy of every
-    # field of the market, 15 MB for USA TOP3000.
     key = (region, delay, universe, len(operators))
     if key not in _markets:
         fields = await catalog.query(
@@ -342,9 +316,6 @@ def unreadable(expression: str | None, market: Market) -> str | None:
         return f"Its expression could not be read: {exc}"
     problems = validate(tree, market.table, market.names)
     return problems[0] if problems else None
-
-
-# --- breeding ---------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
@@ -438,8 +409,6 @@ def mutate(
     if force and not chosen and moves:
         chosen = [rng.choice(moves)]
     settings = dict(settings)
-    # Every new value is drawn in the order chosen, then written in one pass: a value depends
-    # only on its own node, which no other edit here changes.
     values: dict[Path, str] = {}
     for path, kind in chosen:
         if kind == "neutralization":
@@ -449,7 +418,6 @@ def mutate(
             settings[kind] = rng.choice([d for d in search.DECAYS if d != settings["decay"]])
         else:
             values[path] = _mutated(rng, node_at(tree, path), kind, market)
-    # A field read twice is swapped everywhere it is read, to the first value drawn for it.
     fields = _field_groups(tree, moves)
     swapped: dict[str, str] = {}
     for path, value in values.items():
@@ -458,8 +426,6 @@ def mutate(
     values |= {path: swapped[name] for path, name in fields.items() if name in swapped}
     child = relabel(tree, values)
     for path, value in values.items():
-        # An operator swapped in gets the options BRAIN will not default; the parent's own
-        # calls are left as BRAIN already accepted them.
         node = node_at(child, path)
         if node.kind == "call" and (info := market.table.get(value)) is not None:
             child = replace_at(child, path, written_out(node, info))
@@ -473,7 +439,6 @@ class Shape:
     genes: list[tuple[Path, str]]
     skeleton: Node
     operators: int
-    #: Where crossover may graft into this tree, and the calls it may take from it.
     sites: list[Path]
     grafts: list[Node]
 
@@ -554,10 +519,6 @@ def ga_key(expression: str | None, settings: dict[str, Any] | None) -> tuple[str
     return search.identity_of(expression, {**(settings or {}), "testPeriod": None})
 
 
-# --- keeping parents apart ----------------------------------------------------
-
-
-#: Two Alphas moving together at |correlation| of this or more are one idea, not two.
 DEFAULT_MAX_CORRELATION = 0.5
 
 
@@ -579,7 +540,6 @@ def series_of(days: dict[date, float]) -> Series | None:
     )
 
 
-#: An Alpha's daily PnL by region: its one region, or each scored region of a family.
 Profile = dict[str, Series]
 
 
@@ -745,12 +705,7 @@ async def breed(
     if market is None:
         return []
     population = run.population
-    # The database ranks and cuts to the population: a task can hold 100,000 trials, and
-    # building each one to keep a hundred held the event loop for seconds.
-    # Ranked as the search scores them: a structural fail costs its penalty (labs.objectives).
     searched = Trial.score - func.coalesce(Trial.penalty, 0)
-    # A Quick Alpha whose Full run is back is that Full run, once: as two parents it would
-    # take two places in the population for one Alpha.
     full = aliased(Trial)
     superseded = select(full.full_of).where(
         full.study_id == row.id, full.state == TrialState.COMPLETE, full.full_of.is_not(None)
@@ -764,7 +719,6 @@ async def breed(
                         Trial.study_id == row.id,
                         Trial.state == TrialState.COMPLETE,
                         Trial.score > FAILURE,
-                        # Bred from, a straight line fills the population with its children.
                         func.coalesce(Trial.implausible, 0) == 0,
                         Trial.number.not_in(superseded),
                     )
@@ -793,7 +747,6 @@ async def breed(
         return []
 
     generation = 1 + (bred or 0) // population
-    # Off the event loop: each key validates a trial's settings.
     seen = await asyncio.to_thread(_identities, identities)
     rate = run.mutation_rate or MUTATION_RATE
     shapes = {p.tree: Shape.of(p.tree, market) for p in parents}
@@ -827,9 +780,6 @@ def _identities(rows: Sequence[tuple[str | None, str | None]]) -> set[tuple[str,
     return {(expression or "", held(raw)) for expression, raw in rows}
 
 
-# --- choosing seeds -------------------------------------------------------------
-
-
 def seed_problem(
     row: dict[str, Any] | None, region: str, delay: int, universe: str, market: Market | None
 ) -> str | None:
@@ -845,10 +795,8 @@ def seed_problem(
                 "A region-agnostic Alpha breeds in All Regions. Here, seed from one of its regions."
             )
         if row.get("series_id") is None:
-            # Not stood in for by a family: fewer than two regions have a Fitness.
             return "Fewer than two of its regions have a Fitness, and BRAIN needs two to submit it."
     elif kind not in EVOLVABLE_TYPES:
-        # A SuperAlpha, say: its expression is a combo, not a regular expression.
         return f"A {kind} Alpha cannot be a seed: its expression is not a regular expression."
     elif region == REGION_AGNOSTIC_REGION:
         return "One region's Alpha breeds in its own market. Here, seed from region-agnostic ones."
@@ -868,7 +816,6 @@ def seed_row(row: dict[str, Any]) -> dict[str, Any]:
             k: row.get(k)
             for k in ("sharpe", "fitness", "turnover", "returns", "drawdown", "margin")
         },
-        # Shown, never bred on: the held-out years stay out of sample.
         "testSharpe": row.get("test_sharpe"),
         "testFitness": row.get("test_fitness"),
         "score": round(score, 4) if math.isfinite(score) else None,
@@ -904,7 +851,6 @@ async def auto_seeds(
         """,  # noqa: S608
         [region, delay, universe],
     )
-    # Region-agnostic parents stand as their families, which is where their Sharpe is.
     stood = await state.alphas.with_families({str(r["alpha_id"]): r for r in found})
     rows = [
         r
@@ -919,7 +865,6 @@ async def auto_seeds(
     examined = 0
     first_error: Exception | None = None
     errors = 0
-    # Off the event loop: a market holds tens of thousands, and each score parses its checks.
     ranked = await asyncio.to_thread(lambda: sorted(rows, key=seed_score, reverse=True))
     for row in ranked:
         if len(kept) >= want or examined >= MAX_EXAMINED:
@@ -930,7 +875,6 @@ async def auto_seeds(
         try:
             problem, own = await _seed_profile(state, market, row, kept_series)
         except Exception as exc:
-            # One unreadable Alpha costs one seed, not the whole selection.
             log.warning("evolution.auto_seed_failed", alpha_id=alpha_id, exc_info=True)
             first_error = first_error or exc
             errors += 1
@@ -942,7 +886,6 @@ async def auto_seeds(
             kept_series[alpha_id] = own
         await report(len(kept), examined)
     if first_error is not None and errors == examined:
-        # Not "0 seeds", as though none passed the filters.
         raise first_error
     return {"rows": kept, "reasons": reasons, "pool": len(rows), "examined": examined}
 
@@ -957,7 +900,6 @@ async def _seed_profile(
     regions: dict[str, str] = row.get("region_series") or {str(row["region"]): alpha_id}
     days = await state.alphas.train_pnl(list(regions.values()))
     missing = [s for s in regions.values() if s not in days]
-    # A family's regions together: four at most, the width every BRAIN read here uses.
     await asyncio.gather(*(_download(state, s) for s in missing))
     if missing:
         days = await state.alphas.train_pnl(list(regions.values()))
@@ -991,7 +933,6 @@ if __name__ == "__main__":
         ]
         return build_market([], fields, ["MARKET"])
 
-    # One dataset lets a field swap for the other; two leave the decay the only gene.
     swaps, fixed = market_of(("pv1", "pv1")), market_of(("pv1", "pv2"))
     a, b = parent("a", "close", 3), parent("b", "open", 10)
     twins = parent("c", "close", 3), parent("d", "close", 10)

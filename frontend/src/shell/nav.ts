@@ -13,7 +13,6 @@ import {
   WrenchIcon,
 } from 'lucide-react'
 
-/** Sub-tabs, in display order. Screens import these so the sidebar, ⌘K and tab bars agree. */
 export const POOL_TABS = [
   { tab: 'stored', label: 'Stored' },
   { tab: 'submittable', label: 'Submittable' },
@@ -28,9 +27,6 @@ export const AI_TABS = [
   { tab: 'assistant', label: 'Assistant' },
 ] as const
 
-/** The labs, each with its own route. Listed on the Research Labs screen and in ⌘K rather
- *  than under the sidebar entry: four children under one item is most of the sidebar, and
- *  the screen already introduces them properly. */
 export const LAB_TABS = [
   { tab: 'search', label: 'Search Lab', to: '/labs/search' },
   { tab: 'template', label: 'Template Lab', to: '/labs/template' },
@@ -39,8 +35,6 @@ export const LAB_TABS = [
   { tab: 'super-alpha', label: 'Super Alpha Lab', to: '/labs/super-alpha' },
 ] as const
 
-/** The tools, each with its own route. Listed on the Tools screen and in ⌘K rather than
- *  under the sidebar entry, for the same reason as the labs. */
 export const TOOL_TABS = [
   { tab: 'settings-sampler', label: 'Settings Sampler', to: '/tools/settings-sampler' },
   { tab: 'correlation-breaker', label: 'Correlation Breaker', to: '/tools/correlation-breaker' },
@@ -48,8 +42,6 @@ export const TOOL_TABS = [
   { tab: 'paste-alphas', label: 'Paste Alphas', to: '/tools/paste-alphas' },
 ] as const
 
-/** `group` heads a run of items in the sidebar; empty sits above every heading. An item's
- *  area is its path, `to` without the slash. */
 export const NAV = [
   {
     to: '/dashboard',

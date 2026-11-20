@@ -1,9 +1,3 @@
-/**
- * Search Lab: choose datasets, cores and simulations, then run the search now or add it to
- * Tasks. It writes one- and two-operator Alphas from the datasets' fields, steering towards
- * the best Sharpe.
- */
-
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { today } from '@/api/core'
@@ -34,7 +28,6 @@ export function SearchLabScreen() {
     queryFn: searchLab.options,
     staleTime: 5 * 60_000,
   })
-  // Until the user types a number, the task takes what is left of today (never stored).
   const maxSimulations = options.data?.maxSimulations ?? MAX_SIMULATIONS
   const unspoken = day.data?.simulations.unspoken ?? 0
   const suggested = unspoken > 0 ? Math.min(unspoken, maxSimulations) : null
@@ -59,7 +52,6 @@ export function SearchLabScreen() {
     current &&
     plan.problems.length === 0 &&
     simulationsValid(draft.simulations, maxSimulations)
-  // What stops both buttons that no panel below already says.
   const blocked = !chosen
     ? 'Choose datasets first.'
     : draft.simulations === null
@@ -103,7 +95,6 @@ export function SearchLabScreen() {
         onRemove={(ids) => set({ datasetIds: stored.datasetIds.filter((x) => !ids.includes(x)) })}
       />
       <SettingsPanel
-        // The box holds only what was typed, so it can be emptied; the suggestion shows faintly.
         draft={stored}
         suggested={suggested}
         set={set}

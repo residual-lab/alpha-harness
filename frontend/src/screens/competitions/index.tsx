@@ -1,8 +1,3 @@
-/**
- * Competitions: what BRAIN is running now and where you stand. Joining and submitting both
- * happen on BRAIN.
- */
-
 import { useQuery } from '@tanstack/react-query'
 import { ExternalLinkIcon, TrophyIcon } from 'lucide-react'
 import { type Competition, competitions } from '@/api/core'

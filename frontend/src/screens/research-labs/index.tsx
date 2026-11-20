@@ -1,5 +1,3 @@
-/** Research Labs: every lab, two by two. */
-
 import { Link } from '@tanstack/react-router'
 import {
   ArrowUpRightIcon,
@@ -21,7 +19,6 @@ const ICONS: Record<(typeof LAB_TABS)[number]['tab'], LucideIcon> = {
   'super-alpha': LayersIcon,
 }
 
-/** What each one searches, since a name alone does not say which to start with. */
 const ABOUT: Record<(typeof LAB_TABS)[number]['tab'], string> = {
   search: 'Writes one- and two-operator Alphas from the datasets you pick, steering to Sharpe.',
   template: 'Searches a template you type, with $variables for fields, values and operators.',
@@ -30,7 +27,6 @@ const ABOUT: Record<(typeof LAB_TABS)[number]['tab'], string> = {
   'super-alpha': "Combines your submitted Alphas into SuperAlphas that pass BRAIN's checks.",
 }
 
-/** The card a hub screen links each of its entries with; the `Link` carries it. */
 export const HUB_CARD =
   'panel-highlight group flex min-h-56 flex-col justify-between rounded-lg border border-hairline bg-surface-1 p-6 transition-colors hover:border-hairline-strong hover:bg-surface-2'
 

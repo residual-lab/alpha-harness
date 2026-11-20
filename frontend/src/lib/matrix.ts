@@ -1,8 +1,3 @@
-/**
- * The 8×10 simulation matrix as data: one core per BRAIN slot, one cell per Alpha inside
- * its multi-simulation. QUEUED work is counted elsewhere, never drawn.
- */
-
 import { GLB_REGION, GLB_SLOTS, RA_SLOTS } from '@/api/platform'
 import type { SimulationRow } from '@/api/types'
 
@@ -13,13 +8,10 @@ export interface Cell {
   state: CellState
 }
 
-/** A running simulation and the run of cores it holds. */
 export interface Core {
   holder: SimulationRow
   cells: Cell[]
-  /** Zero-based index of its first core. */
   start: number
-  /** How many cores it holds: see {@link coreCost}. */
   span: number
 }
 
@@ -28,12 +20,6 @@ const cellState = (status: SimulationRow['status']): CellState =>
 
 export const EMPTY: Cell = { row: null, state: 'EMPTY' }
 
-/**
- * Give each holder a stable run of cores, as wide as it costs: BRAIN exposes no slot numbers,
- * so a holder keeps the cores it was first drawn on and a newcomer takes the lowest run free —
- * without this, a batch finishing on C1 moves every other one up a row. Pass `holders` in
- * arrival order (record id); one that fits nowhere is left out, to be counted as overflow.
- */
 export function assignCores(
   holders: { id: number; cost: number }[],
   previous: ReadonlyMap<number, number>,
@@ -56,44 +42,24 @@ export function assignCores(
     const start = taken.findIndex((_, i) => fits(i, cost))
     if (start !== -1) take(id, start, cost)
   }
-  // BRAIN's slots are a count, not places: when the kept cores leave a wide run no free cores
-  // side by side, everyone moves up rather than a running simulation going undrawn.
   const fitsAll = holders.reduce((n, h) => n + h.cost, 0) <= slots
   if (next.size < holders.length && previous.size > 0 && fitsAll)
     return assignCores(holders, new Map(), slots)
   return next
 }
 
-/**
- * Cores one running simulation holds. BRAIN meters GLB at double rate, and a region-agnostic
- * run costs one core per region its fields intersect — so drawing a chip each would show a
- * bar that is mostly idle while the engine has no room left. As ``SLOT_COST`` in
- * ``engine/lifecycle.py`` counts it.
- */
 export function coreCost(row: { region?: string | null; simType?: string | null }): number {
   if (row.simType === 'REGION_AGNOSTIC' || row.simType === 'RA_PARENT') return RA_SLOTS
   return row.region === GLB_REGION ? GLB_SLOTS : 1
 }
 
-/** A run and the cores it occupies, or one idle core. */
 export interface CoreBlock {
   holder: SimulationRow | null
   core: Core | null
-  /** How many cores this block covers. */
   span: number
-  /** Zero-based index of its first core. */
   start: number
 }
 
-/**
- * The cores laid out as what actually holds them: one block per running simulation, as wide
- * as {@link coreCost} says and on the cores it was given, and an idle block for each free core.
- *
- * A GLB run holds two cores and a region-agnostic one holds three, so a row or a chip each
- * would draw a machine that looks half free while the engine has no room to dispatch —
- * and filling every core would claim work that is not there. A block spanning its cores says
- * both at once: how many simulations are running, and how much of the machine they occupy.
- */
 export function coreBlocks(cores: Core[], slots: number): CoreBlock[] {
   const byStart = new Map(cores.map((core) => [core.start, core]))
   const blocks: CoreBlock[] = []
@@ -109,15 +75,9 @@ export function coreBlocks(cores: Core[], slots: number): CoreBlock[] {
   return blocks
 }
 
-/** ``C3`` for one core, ``C3\u2013C4`` for a run holding several. */
 export const blockLabel = (block: CoreBlock): string =>
   block.span === 1 ? `C${block.start + 1}` : `C${block.start + 1}\u2013C${block.start + block.span}`
 
-/**
- * Group active rows into cores, passing the previous `assignment` to keep every holder on its
- * core between snapshots. When BRAIN finishes a batch the parent leaves the active set before
- * its children are collected, so those orphans no longer hold a core and are not drawn.
- */
 export function buildCores(
   active: SimulationRow[],
   slots: number,
@@ -151,8 +111,6 @@ export function buildCores(
   const cores = holders.flatMap((holder): Core[] => {
     const start = assignment.get(holder.id)
     if (start === undefined) return []
-    // A batch's children are claimed in the same write that creates it, so each Alpha it
-    // carries has its own cell; the rest of the core is empty, not busy.
     const alphas = holder.isBatch
       ? (children.get(holder.id) ?? []).sort((a, b) => a.id - b.id)
       : [holder]

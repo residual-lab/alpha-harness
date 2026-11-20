@@ -22,22 +22,14 @@ if TYPE_CHECKING:
 log = structlog.get_logger(__name__)
 
 TABLE = "field_search"
-#: Created by ``create_fts_index``, and the only proof the index itself exists.
 INDEX_SCHEMA = f"fts_main_{TABLE}"
 
-#: The id's own words plus the description. ``anl44_eps_prevalue`` indexes as
-#: ``anl44 eps prevalue`` — split on the separators, and nowhere else.
 _TEXT = (
     "regexp_replace(lower(field_id), '[^a-z0-9]+', ' ', 'g') || ' ' || coalesce(description, '')"
 )
 
-#: One row per field id, since the text does not vary by market.
 _CORPUS = "SELECT field_id, any_value(description) AS description FROM data_field GROUP BY field_id"
 
-#: Scores a row against the query, ``NULL`` when it does not match. The second placeholder
-#: picks AND (``1``) or OR (``0``) over the query's terms; :meth:`CatalogQueries.fields`
-#: chooses. Neither is right alone — measured on this catalog, OR answers 15,976 fields for
-#: "analyst revision momentum", and AND answers nothing when one word is missing everywhere.
 MATCH = f"{INDEX_SCHEMA}.match_bm25(field_id, ?, conjunctive := ?)"
 
 _WORDS = re.compile(r"[^0-9a-z]+")
@@ -71,8 +63,6 @@ async def rebuild(catalog: Catalog) -> int:
     except Exception:
         await catalog.execute(f"DROP TABLE IF EXISTS {TABLE}")
         raise
-    # Into the file at once: an index rebuild left in the write-ahead log was reported failing
-    # to replay ("Cannot drop entry fts_main_field_search"), which kept the app from starting.
     try:
         await catalog.execute("CHECKPOINT")
     except Exception:

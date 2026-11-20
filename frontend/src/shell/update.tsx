@@ -1,8 +1,3 @@
-/**
- * The Update affordance: nothing at all until a newer release is out, then one button in the
- * top bar. A consultant with ten minutes a day should never go looking for a version number.
- */
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { DownloadIcon, LoaderCircleIcon, TriangleAlertIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -14,42 +9,23 @@ import { telemetry } from '@/lib/ws'
 import { Button, ErrorNotice } from '@/ui/kit'
 import { Dialog } from '@/ui/overlay'
 
-/** Reads the backend's last answer; GitHub itself is asked only as often as Settings allow. */
 const POLL_MS = 15 * 60 * 1000
-/** Until the backend has looked once: it waits up to half a minute after starting first. */
 const FIRST_LOOK_MS = 40_000
-/** How often the overlay knocks while the backend is down being replaced. */
 const RECONNECT_MS = 1500
-/** Past this the install is stuck, and saying so beats a spinner that never resolves. */
 const RECONNECT_GIVE_UP_MS = 5 * 60 * 1000
 
-/**
- * Holds the screen from the moment the app is asked to close until the new one answers.
- *
- * Nothing else can: the backend stops mid-flight, so every open query and the socket fail at
- * once, and a page left as it was would show stale numbers behind a row of error toasts.
- */
 function Installing({ version }: { version: string }) {
   const [waited, setWaited] = useState(0)
 
   useEffect(() => {
     const started = Date.now()
-    // The old server is still answering for a second or so while it drains its lifespan. A
-    // reload on the first 200 lands on a socket that is about to close, and the browser shows
-    // its own connection-refused page, which nothing in the app can recover from. So a reload
-    // needs proof the process turned over: either the version answering is the new one, or
-    // this page watched the old one go away first.
     let wentAway = false
     const timer = setInterval(async () => {
       setWaited(Date.now() - started)
       try {
-        // Not through `http`: its errors are written for a running backend, and this one is
-        // expected to fail repeatedly while the launcher works.
         const response = await fetch('/api/health', { cache: 'no-store' })
         if (!response.ok) return
         const body = (await response.json()) as { version?: string }
-        // Either proof will do. The second also covers a rollback, where what comes back is
-        // the old version — the page reloads and the dialog explains why.
         if (body.version === version || wentAway) window.location.reload()
       } catch {
         wentAway = true
@@ -71,12 +47,8 @@ function Installing({ version }: { version: string }) {
   )
 }
 
-/** The version that served this page's code: the first one the backend names. */
 let servedBy: string | null = null
 
-// An install while this page is open (auto-install needs nobody there) restarts the backend
-// under code built for the version before. Each time the socket connects, a different version
-// answering means reload.
 telemetry.onStatus((connected) => {
   if (!connected) return
   fetch('/api/health', { cache: 'no-store' })
@@ -89,13 +61,11 @@ telemetry.onStatus((connected) => {
     .catch(() => {})
 })
 
-/** The version being installed, once Update was pressed anywhere, for the one overlay. */
 const useInstalling = create<{ version: string | null; closed: boolean }>(() => ({
   version: null,
   closed: false,
 }))
 
-/** Holds the screen while an update installs, or once the app was quit. Mounted once. */
 export function InstallingOverlay() {
   const version = useInstalling((s) => s.version)
   const closed = useInstalling((s) => s.closed)
@@ -112,7 +82,6 @@ export function InstallingOverlay() {
   return version === null ? null : <Installing version={version} />
 }
 
-/** Closes the app for good; the overlay says so, since every query is about to fail. */
 export function useQuitApp() {
   return useMutation({
     mutationFn: update.quit,
@@ -120,49 +89,33 @@ export function useQuitApp() {
   })
 }
 
-/** Hands the install to the launcher; the overlay takes the screen until the new one answers. */
 export function useApplyUpdate() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: update.apply,
     onSuccess: (started) => {
-      // The backend is about to stop answering, so every other query is about to fail. Take
-      // the screen before they do and wait for the new one, rather than leaving a dead page
-      // behind a toast that says everything is fine.
       useInstalling.setState({ version: started.version })
       void queryClient.invalidateQueries({ queryKey: ['update'] })
     },
   })
 }
 
-/** One polling policy for the shared `['update']` query, so every reader agrees. */
 export function useUpdateStatus() {
   return useQuery({
     queryKey: ['update'],
     queryFn: () => update.status(),
     staleTime: POLL_MS,
     refetchInterval: (query) => (query.state.data?.checkedAt ? POLL_MS : FIRST_LOOK_MS),
-    // The desktop app spends most of its life hidden in the tray, and still has news to give.
     refetchIntervalInBackground: true,
-    // A check that fails is not worth a retry storm: the next poll is the retry.
     retry: false,
   })
 }
 
-/**
- * The build, always on screen. Releases are dated, so this answers "is this from this morning
- * or from six months ago" in a screenshot or a support message without anyone having to go
- * looking. Visibility is the caller's to decide: it sits in the sidebar, which hides its
- * labels when collapsed to the rail.
- */
 export function VersionBadge() {
   const queryClient = useQueryClient()
   const status = useUpdateStatus()
   const [rechecking, setRechecking] = useState(false)
   const current = status.data?.current
-  // A check that could not reach GitHub leaves `problem` set and `available` false, so the
-  // Update button never appears. Without this the app looks up to date when it simply does
-  // not know — the one state it must not present as the other.
   const problem = status.data?.problem ?? (status.isError ? errorMessage(status.error) : null)
 
   const recheck = async () => {
@@ -199,7 +152,6 @@ export function VersionBadge() {
   )
 }
 
-/** The one thing the in-app updater cannot fix for you. */
 function LauncherNotice({
   version,
   file,
@@ -207,7 +159,6 @@ function LauncherNotice({
   collapsed,
 }: {
   version: string | null
-  /** The release download for this machine, e.g. `AlphaHarness-macOS-arm64.dmg`. */
   file: string
   url: string
   collapsed: boolean
@@ -263,18 +214,12 @@ function LauncherNotice({
   )
 }
 
-/** ``collapsed`` is the sidebar's icon rail, where there is room for a button but not a word. */
 export function UpdateBadge({ collapsed = false }: { collapsed?: boolean }) {
   const [open, setOpen] = useState(false)
   const status = useUpdateStatus()
   const apply = useApplyUpdate()
 
   const data = status.data
-  // An update installs the wheel and never the launcher, so a launcher change — the
-  // system tray, say — reaches nobody until they fetch the exe themselves. Nothing else in
-  // the app can say so: from inside, an out-of-date launcher looks exactly like a current one.
-  // Beside the update, never instead of it: an older exe still installs one, and hiding the
-  // button sent everyone with an early exe to GitHub for every release.
   const notice = data?.launcherOutdated ? (
     <LauncherNotice
       version={data.launcher}
@@ -335,8 +280,6 @@ export function UpdateBadge({ collapsed = false }: { collapsed?: boolean }) {
         }
       >
         <div className="flex flex-col gap-3">
-          {/* The launcher's account of why the last attempt changed nothing. Without it the
-              same Update button comes back after a failed install with no explanation. */}
           {data.problem && (
             <ErrorNotice error={new Error(data.problem)} title="The last update did not apply" />
           )}

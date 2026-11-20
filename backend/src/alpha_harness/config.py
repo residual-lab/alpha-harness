@@ -9,17 +9,10 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-#: The pages besides the backend's own that may open the telemetry socket: the Vite dev server.
-#: The built UI is accepted as the backend's own page on whatever port it serves (``api/ws.py``).
-#: 8000 is not listed: when the app has moved off it, another program holds it.
 ALLOWED_ORIGINS = frozenset({"http://localhost:5173", "http://127.0.0.1:5173"})
 
 
-#: Home-relative. Must stay on native ext4 — see CLAUDE.md.
 DATA_DIR = Path.home().joinpath(".alpha-harness").resolve()
-#: Owner-only on POSIX. Not on Windows: Python 3.13+ turns 0o700 into an access list of its
-#: own that stops the folder inheriting the profile's, and the profile's already admits only
-#: this account, SYSTEM and Administrators.
 PRIVATE_DIR_MODE = 0o777 if os.name == "nt" else 0o700
 
 

@@ -1,5 +1,3 @@
-/** Tasks: everything the labs added. Only here does a task run, wait for cores, pause or stop. */
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import {
@@ -57,16 +55,11 @@ import {
 import { Confirm, Dialog, Menu } from '@/ui/overlay'
 import { type Column, DataTable } from '@/ui/table'
 
-/** Matches `labs.params.SETTINGS_SAMPLER`. */
 const SETTINGS_SAMPLER = 'settings-sampler'
 const PASTE_ALPHAS = 'paste-alphas'
-/** Reshape one Alpha at its own settings, so they have no search space or fields of their own. */
 const ONE_ALPHA = new Set(['correlation-breaker', 'fields-sampler'])
-/** Ask for another point whenever one is answered from an earlier Alpha, so their target counts
- *  new simulations only. The labs that write their simulations up front count reused ones too. */
 const REPLACES_REUSED = new Set(['search', 'template', 'ga', 'power-pool'])
 
-/** What a task searches for, where that is not Sharpe, named as the task names it. */
 const objective = (task: LabTask) =>
   option('Summary', 'value', task.objectiveLabel, {
     width: '112px',
@@ -79,12 +72,9 @@ const objective = (task: LabTask) =>
     ),
   })
 
-/** A task's objective, judged like Sharpe when it is Sharpe and one Alpha's limits are known;
- *  otherwise only a negative stands out. */
 const objectiveTone = (task: LabTask, v: number | null | undefined, limits?: Limits) =>
   task.objectiveLabel === 'Sharpe' ? figureTone('sharpe', v, limits) : cutoffTone(v)
 
-/** A Settings Sampler row is only ever the same expression, so the settings lead instead. */
 const samplerDefaults = (task: LabTask) => [
   'trial',
   'region',
@@ -93,7 +83,6 @@ const samplerDefaults = (task: LabTask) => [
   'neutralization',
   'investability',
   ...(task.truncationAgent ? ['truncation'] : []),
-  // A Decay sweep is read by what each Decay did to Turnover.
   ...(task.decays?.length ? ['decay', 'turnover'] : []),
   'sharpe',
   'afterCostSharpe',
@@ -132,7 +121,6 @@ export function TasksScreen() {
       search: ({ view: _, ...s }) => (next === 'submittable' ? { ...s, view: next } : s),
       replace: true,
     })
-  // Once the reader has opened or closed a task, it stays their choice.
   const chose = useRef(search.task !== undefined)
   const setSelectedId = (task: number | null) => {
     chose.current = true
@@ -142,8 +130,6 @@ export function TasksScreen() {
     })
   }
 
-  // Nothing picked yet: open on what is running, then stay there. Re-deriving this every render
-  // would move the pane out from under the reader the moment that task finished.
   const running = list.data?.tasks.find((t) => t.status === 'RUNNING')?.id ?? null
   useEffect(() => {
     if (running != null && selectedId === null && !chose.current)
@@ -163,7 +149,6 @@ export function TasksScreen() {
     },
   })
 
-  // A failed action leaves its notice behind; the next dialog must not open wearing it.
   const ask = (a: Act) => {
     act.reset()
     setConfirming(a)
@@ -178,8 +163,6 @@ export function TasksScreen() {
     open.filter((t) => t.status === 'RUNNING'),
     (t) => t.cores,
   )
-  // Cores a task holds or waits for. A paused or idle one gives its cores back, and summing
-  // those read as 156 cores assigned on an 8-core account.
   const assignedCores = total(
     open.filter((t) => t.status === 'RUNNING' || t.status === 'QUEUED'),
     (t) => t.cores,
@@ -206,10 +189,8 @@ export function TasksScreen() {
           </span>
           <span className="text-ink-subtle">
             {t.name && ` · ${t.labName}${t.templateName ? ` · ${t.templateName}` : ''}`}
-            {/* A sweep spans many markets, so naming the source Alpha's one would mislead. */}
             {t.lab === SETTINGS_SAMPLER ? (
               <>
-                {/* A sweep started from a typed expression has no source Alpha: "" not null. */}
                 {t.alphaId && (
                   <>
                     {' · '}
@@ -224,8 +205,6 @@ export function TasksScreen() {
               <>
                 {' · '}
                 <span className="num">{`${t.region} D${t.delay}`}</span>
-                {/* Neither seeds nor datasets: say nothing rather than report "0 datasets"
-                    about something the task never had. */}
                 {(t.seeds > 0 || t.datasetIds.length > 0) && (
                   <>
                     {' · '}
@@ -244,7 +223,6 @@ export function TasksScreen() {
     {
       key: 'status',
       header: 'Status',
-      // Wide enough for the longest badge ("Not Started" measures 96px) plus the cell's px-3.
       width: '124px',
       cell: (t) => <TaskBadge task={t} />,
     },
@@ -259,10 +237,6 @@ export function TasksScreen() {
       key: 'simulations',
       header: 'Simulations',
       width: 'minmax(220px,1.5fr)',
-      // A lab that writes its simulations up front counts reused Alphas towards the target:
-      // without them, a task that reran settings it had run before read as finished early,
-      // e.g. "28 / 88, Complete". A lab that replaces each reused point counts new ones only,
-      // or it read "507 / 500"; ended short, it says so rather than look like that again.
       cell: (t) => {
         const replaces = REPLACES_REUSED.has(t.lab)
         const done = replaces ? t.simulated : t.simulated + t.cached
@@ -323,7 +297,6 @@ export function TasksScreen() {
           busy={
             act.isPending && act.variables.action !== 'runAll' && act.variables.task.id === t.id
           }
-          // Pausing and running are undone with one click; stopping and removing are not.
           onAct={(action) =>
             action === 'pause' || action === 'run'
               ? act.mutate({ action, task: t })
@@ -409,20 +382,17 @@ export function TasksScreen() {
               rowKey={(t) => String(t.id)}
               activeKey={selectedId === null ? null : String(selectedId)}
               onRowClick={(t) => {
-                // A second click closes it, giving the list its height back.
                 if (t.id === selectedId) {
                   setSelectedId(null)
                   return
                 }
                 setSelectedId(t.id)
-                // The detail is below the table: bring it up, or the click seems to do nothing.
                 requestAnimationFrame(() =>
                   document
                     .getElementById(TASK_DETAIL)
                     ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }),
                 )
               }}
-              // Short while a task is open below, so the list and the task share the screen.
               {...(selected ? { maxHeight: '36vh' } : {})}
               loading={list.isPending}
               error={list.error}
@@ -477,9 +447,6 @@ function confirmCopy(a: Act, fresh: number): { title: string; label: string; bod
         label: 'Run All',
       }
     case 'stop':
-      // The second press, on a task that has been stopping and has not stopped. It says
-      // what it will cost, because forcing gives up on simulations the quota already paid
-      // for — which is the right trade only once the ordinary stop has failed.
       if (a.task.stopping)
         return {
           title: 'Force this task to stop?',
@@ -502,8 +469,6 @@ function confirmCopy(a: Act, fresh: number): { title: string; label: string; bod
 
 function TaskBadge({ task }: { task: LabTask }) {
   const { label, tone } = taskStatus(task)
-  // A task that paused or failed by itself says why: on the list, too, where a bare "Paused"
-  // read as the app stopping for no reason.
   const why = (task.status === 'PAUSED' || task.status === 'FAILED') && task.message
   return (
     <Badge tone={tone} {...(why ? { title: why } : {})}>
@@ -513,7 +478,6 @@ function TaskBadge({ task }: { task: LabTask }) {
   )
 }
 
-/** A failed task can run again: simulations it sent before it failed are scored then. */
 const RUN_LABEL = { IDLE: 'Run', PAUSED: 'Resume', FAILED: 'Retry' } as const
 
 function Actions({
@@ -524,7 +488,6 @@ function Actions({
   onRename,
 }: {
   task: LabTask
-  /** One of its own actions is on its way, so the row's buttons wait for it. */
   busy: boolean
   onAct: (action: 'run' | 'pause' | 'stop' | 'remove') => void
   onEdit: () => void
@@ -533,7 +496,6 @@ function Actions({
   const { status, stopping } = task
   const finished = status === 'COMPLETE' || status === 'FAILED'
   return (
-    // Inside a clickable row: a click on these must not also select the row.
     <span
       role="group"
       aria-label="Task actions"
@@ -565,9 +527,6 @@ function Actions({
           <PauseIcon />
         </Button>
       )}
-      {/* Stays through `stopping`, unlike Pause and Edit. A task waiting on a simulation
-          that never comes back is exactly when someone needs this button, and hiding it
-          left them with a task holding cores and nothing on screen to press. */}
       {(status === 'RUNNING' || status === 'PAUSED' || status === 'QUEUED') && (
         <Button
           size="icon-sm"
@@ -600,7 +559,6 @@ function Actions({
   )
 }
 
-/** Task actions that are not one-click enough to earn a button of their own. */
 function TaskActionsMenu({ task, onRename }: { task: LabTask; onRename: () => void }) {
   return (
     <Menu
@@ -626,20 +584,11 @@ function TaskDetail({
   onClose: () => void
 }) {
   const top = useQuery({
-    // Its own key, refreshed at most every 10s: the whole sweep is a megabyte or more on a
-    // big task, too much to redo on each of the task list's two-second updates.
     queryKey: ['lab-task-top', task.id],
-    // The whole sweep is worth scrolling; the table virtualises, so the rows are cheap. Not
-    // the target: cached Alphas and Full re-runs come back on top of it.
     queryFn: () => labTasks.top(task.id, TOP_LIMIT),
   })
   useRefetchOn('studies', ['lab-task-top', task.id], 10_000)
-  // Arrives sorted on the objective already.
   const found = top.data ?? []
-  // Red only where a check refuses the Alpha. A row still waiting on BRAIN is green like a
-  // passing one: nothing has said no, which is the question this pane answers. Whether it is
-  // submittable *yet* is the Submittable count's job, and that one does hold pending back.
-  // A Quick Alpha nothing refused is neither: its Full run decides, and replaces it once back.
   const awaitingFull = (r: RankedAlpha | AlphaTableRow) => r.quick && r.refusedBy?.length === 0
   const verdict = (r: AlphaTableRow) =>
     r.submittable || r.pending
@@ -650,9 +599,6 @@ function TaskDetail({
   const rows = useMemo(() => found.map(fromRanked), [found])
 
   const done = task.status === 'COMPLETE' || task.status === 'FAILED'
-  // Three outcomes and nothing else. Submittable: nothing has refused it, pending checks
-  // included, which is what makes the figure an estimate. Error: a check BRAIN could not run,
-  // or a simulation that returned no Alpha at all. Unsubmittable: every other refusal.
   const pending = found.filter((r) => r.pending).length
   const green = found.filter((r) => r.submittable || r.pending).length
   const erroredRows = found.filter((r) => r.errored && !(r.submittable || r.pending)).length
@@ -665,8 +611,7 @@ function TaskDetail({
     task.templateName,
     task.lab === SETTINGS_SAMPLER
       ? task.alphaId
-      : // Each pasted Alpha has its own market, so no one market names the task.
-        task.lab === PASTE_ALPHAS
+      : task.lab === PASTE_ALPHAS
         ? null
         : `${task.region} D${task.delay}`,
   ]
@@ -674,8 +619,7 @@ function TaskDetail({
     .join(' · ')
   const description =
     task.lab === SETTINGS_SAMPLER
-      ? // Held at the source Alpha's values for every simulation in the sweep.
-        `${fmt.int(task.markets)} Markets · Decay ${task.decays?.length ? task.decays.join(', ') : (task.decay ?? DASH)} · ${task.truncationAgent ? 'Truncation Agent' : `Truncation ${task.truncation ?? DASH}`} · NaN Handling ${task.nanHandling ?? DASH}${task.visualization ? ' · Visualization On' : ''}`
+      ? `${fmt.int(task.markets)} Markets · Decay ${task.decays?.length ? task.decays.join(', ') : (task.decay ?? DASH)} · ${task.truncationAgent ? 'Truncation Agent' : `Truncation ${task.truncation ?? DASH}`} · NaN Handling ${task.nanHandling ?? DASH}${task.visualization ? ' · Visualization On' : ''}`
       : task.lab === 'super-alpha'
         ? `${task.universe ?? DASH} · SuperAlphas from your submitted Alphas`
         : task.lab === PASTE_ALPHAS
@@ -694,7 +638,6 @@ function TaskDetail({
       () => toast.success(`Copied ${fmt.int(found.length)} results`),
       (e: unknown) => toast.error(errorMessage(e)),
     )
-  // Pasted Alphas go back the way they came: in Copy Alphas' shape, for the next output.
   const copyAlphas = useMutation({
     mutationFn: () =>
       copyText(
@@ -754,8 +697,6 @@ function TaskDetail({
     >
       <div className="flex flex-col gap-4">
         <TaskDatasets task={task} />
-        {/* As many boxes as there are figures, sharing the row: some only show when they
-            have something to say, and a fixed grid left a hole where they were. */}
         <div className="flex flex-wrap gap-3 *:min-w-44 *:flex-1">
           <Metric
             boxed
@@ -769,10 +710,7 @@ function TaskDetail({
               .filter(Boolean)
               .join(' · ')}
           />
-          {/* Nothing is in flight once a task is over, so the box would only ever read 0. */}
           {!done && <Metric boxed label="In Flight" value={fmt.int(task.queued + task.running)} />}
-          {/* `~` because the pending rows counted here have checks BRAIN has not run
-              yet, any one of which can still come back FAIL. */}
           <Metric
             boxed
             tone="profit"
@@ -827,8 +765,6 @@ function TaskDetail({
         {top.isError && top.data && (
           <ErrorNotice error={top.error} title="Could not load the best Alphas" />
         )}
-        {/* A sweep's results are a comparison across markets, which needs more room than a
-            card: the whole set, grouped by region and correlated, gets its own page. */}
         <div className="flex justify-end">
           <Button
             size="sm"
@@ -858,8 +794,6 @@ function TaskDetail({
           }
         />
         {task.lab === SETTINGS_SAMPLER && (
-          // A two-column grid rather than padded text: the equals signs line up whatever the
-          // labels are and whatever the font does.
           <p className="num grid w-fit grid-cols-[auto_auto] gap-x-2 gap-y-0.5 text-body-compact text-ink-subtle">
             <span className="text-pnl-positive-text">GREEN</span>
             <span>= PASS or WARNING or PENDING</span>
@@ -872,8 +806,6 @@ function TaskDetail({
   )
 }
 
-/** Its own component so the clock re-renders one box a second, not the task and its table. */
-/** The datasets a task searches, placed in its market's catalog. */
 function TaskDatasets({ task }: { task: LabTask }) {
   const { region, delay, universe, datasetIds } = task
   const scope =
@@ -886,12 +818,7 @@ function TaskDatasets({ task }: { task: LabTask }) {
 }
 
 function Elapsed({ task, done }: { task: LabTask; done: boolean }) {
-  // Ticking while there is something to tick: a finished task's elapsed time is fixed, and a
-  // timer behind it would wake the page every second to redraw the same string.
   const now = useNow(done ? 0 : 1000)
-  // A task that has been told to run but has no cores yet is waiting, not running, and
-  // saying "0s elapsed" for twenty minutes of that is not an account of anything. From when
-  // it first ran otherwise — older rows predate that being recorded and fall back to created.
   const waiting = task.status === 'QUEUED'
   const from = waiting ? (task.queuedAt ?? task.createdAt) : (task.startedAt ?? task.createdAt)
   const began = Date.parse(from ?? '')
@@ -964,8 +891,6 @@ function EditTask({ task, slots, onClose }: { task: LabTask; slots: number; onCl
   const [cores, setCores] = useState(task.cores)
   const [simulations, setSimulations] = useState(String(task.target))
   const count = Number(simulations)
-  // Below what it has already simulated the task is finished the moment it is saved, and the
-  // count reads past its own target. Stop is the way to end a task early.
   const least = Math.max(1, task.simulated)
   const valid = Number.isInteger(count) && count >= least && count <= MAX_SIMULATIONS
   const change = useMutation({
@@ -1003,7 +928,6 @@ function EditTask({ task, slots, onClose }: { task: LabTask; slots: number; onCl
           <Segmented
             label="Cores"
             items={Array.from(
-              // BRAIN runs only three SuperAlpha simulations at once.
               { length: task.lab === 'super-alpha' ? SUPER_ALPHA_SLOTS : slots },
               (_, i) => ({ value: i + 1, label: i + 1 }),
             )}

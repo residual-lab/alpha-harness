@@ -1,12 +1,6 @@
-/** A settings section in a box of its own, whose title can pick or clear the whole section. */
-
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 
-/**
- * A heading that picks its whole section: clears it when anything in it is on, fills it when
- * it is empty.
- */
 export function ToggleTitle({
   label,
   any,
@@ -46,7 +40,6 @@ export function Tile({
   actions?: ReactNode
   children: ReactNode
   className?: string
-  /** With `onToggle`, the heading picks the whole section. */
   any?: boolean
   onToggle?: () => void
 }) {

@@ -1,8 +1,3 @@
-/**
- * The Variables panel: one row per `$name` the template writes, each defined as fields from
- * chosen datasets or as typed values, with what it holds in this market beside it.
- */
-
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { DatabaseIcon, PencilIcon, RotateCcwIcon } from 'lucide-react'
 import { useState } from 'react'
@@ -36,20 +31,13 @@ type FieldType = 'MATRIX' | 'VECTOR'
 const TYPES: FieldType[] = ['MATRIX', 'VECTOR']
 const TYPE_LABELS: Record<FieldType, string> = { MATRIX: 'Matrix', VECTOR: 'Vector' }
 
-/** Comments blanked as BRAIN reads them, so a `$name` in one is not a variable. */
 const COMMENTS = /\/\*[\s\S]*?\*\/|(?:\/\/|#)[^\n]*/g
 
-/** Every `$name` the template writes, in the order first written. */
 export function namesIn(text: string): string[] {
   const found = text.replace(COMMENTS, ' ').matchAll(/\$([A-Za-z_]\w*)/g)
   return [...new Set([...found].map((m) => m[1] ?? ''))].filter(Boolean)
 }
 
-/**
- * What a name means before anyone defines it: a preset's values, or the fields of the dataset,
- * subcategory or category it is named after. `$earnings4_b` reads like `$earnings4`, so a
- * second field from one dataset is a suffix away.
- */
 export function defaultOf(
   name: string,
   presets: Record<string, string>,
@@ -69,7 +57,6 @@ export function defaultOf(
   return null
 }
 
-/** What each `$name` in `text` stands for: given here, else its default; undefined ones left out. */
 export function resolve(
   text: string,
   given: Record<string, VariableDef>,
@@ -84,7 +71,6 @@ export function resolve(
   )
 }
 
-/** The rows: each name, with its definition and what the preview says about it. */
 export function VariablesPanel({
   names,
   defs,
@@ -98,12 +84,9 @@ export function VariablesPanel({
   onMoreFilters,
 }: {
   names: string[]
-  /** Every name's definition as it stands: given here, or its default. */
   defs: Record<string, VariableDef | null>
-  /** The names defined here rather than by default. */
   given: ReadonlySet<string>
   infos: Map<string, VariableInfo>
-  /** The market, as one of its universes, for the catalog's own queries. */
   scope: Scope | null
   presets: Record<string, string>
   vector: string[]
@@ -272,7 +255,6 @@ function Count({
   )
 }
 
-/** Defines one variable: its datasets and filters, or its values. */
 function VariableEditor({
   name,
   initial,
@@ -293,7 +275,6 @@ function VariableEditor({
   presets: Record<string, string>
   vector: string[]
   onClose: () => void
-  /** `null` drops what was given here, so the name starts from its default again. */
   onApply: (variable: VariableDef | null) => void
   onMoreFilters: (variable: FieldsVariable) => void
 }) {
@@ -310,8 +291,6 @@ function VariableEditor({
     initial?.kind === 'fields' ? (initial.vector_operators ?? []) : [],
   )
   const [values, setValues] = useState(initial?.kind === 'values' ? initial.values : '')
-  // The dataset of each field picked here. A variable searches only its datasets, so a picked
-  // field brings its own along, and unticking that dataset drops the field again.
   const [homes, setHomes] = useState<Record<string, string>>({})
   const picked = filter.field_ids ?? []
   const brought = picked.flatMap((id) => homes[id] ?? [])
@@ -326,11 +305,9 @@ function VariableEditor({
     pickFields(picked.filter((id) => !homes[id] || ids.includes(homes[id])))
   }
 
-  // Types not chosen here follow where the template writes the variable, as the preview read it.
   const own = (filter.field_types ?? []).filter((t): t is FieldType =>
     TYPES.includes(t as FieldType),
   )
-  // Matrix until the preview has read them: an undefined variable comes back with none.
   const types = (
     own.length ? own : info?.fieldTypes.length ? info.fieldTypes : ['MATRIX']
   ) as FieldType[]
@@ -347,8 +324,6 @@ function VariableEditor({
     const chosen = TYPES.filter((t) => next.includes(t))
     if (chosen.length === 0) return
     setFilter((f) => ({ ...f, field_types: chosen }))
-    // Both kinds of field need something to reduce the vector ones with: vec_avg, unless
-    // something else was already chosen.
     if (chosen.length === 2 && wraps.length === 0 && vector.includes('vec_avg'))
       setWraps(['vec_avg'])
   }
@@ -528,10 +503,6 @@ function FieldsChoice({
   )
 }
 
-/**
- * Exact fields, found by searching every dataset of the market. Matches are only fields the
- * variable can take: of its types, and under its other filters.
- */
 function FieldPicker({
   scope,
   filter,
@@ -543,7 +514,6 @@ function FieldPicker({
   filter: FieldFilterState
   types: FieldType[]
   picked: string[]
-  /** With the field just ticked, so its dataset can come along. */
   onChange: (ids: string[], ticked?: DataFieldRow) => void
 }) {
   const [search, setSearch] = useState('')
@@ -555,7 +525,6 @@ function FieldPicker({
     dataset_ids: [],
     field_ids: [],
     field_types: types,
-    // The most used first: ranked by relevance, `close` falls behind every id that repeats it.
     sort_by: 'alpha_count',
     limit: 50,
   }

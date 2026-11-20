@@ -53,7 +53,6 @@ log = structlog.get_logger(__name__)
 
 PER_CALL = 20
 FIELDS_PER_CALL = 200
-#: Price and volume basics every market has, offered beside the chosen datasets' own fields.
 DATA_FIELDS = ("close", "open", "high", "low", "vwap", "volume", "adv20", "returns", "cap")
 PROPOSED = "Written by the LLM; waiting for cores."
 SCHEMA: dict[str, Any] = {
@@ -75,7 +74,6 @@ SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
-#: In memory, so a restart loses at most one in-flight LLM request per task.
 _calls: dict[int, asyncio.Task[None]] = {}
 _retry: dict[int, float] = {}
 
@@ -90,7 +88,6 @@ class Field:
     type: str
     coverage: float | None
     description: str
-    #: How many regions carry it, in the region-agnostic market; null in every other.
     regions: int | None
 
 
@@ -100,7 +97,7 @@ class Context:
     name: str
     category: str
     description: str
-    fields: tuple[Field, ...]  # the dataset's own, most complete first
+    fields: tuple[Field, ...]
     basics: tuple[Field, ...]
     groups: tuple[str, ...]
     types: dict[str, str]
@@ -147,7 +144,6 @@ async def context_for(
             info[field_id] = r
     own = {f for f, r in info.items() if r["dataset_id"] == dataset}
     if narrow is not None:
-        # Only what the Data Explorer showed when the dataset was chosen, read through its query.
         queries = CatalogQueries(catalog)
         shown: set[str] = set()
         for universe in universes:
@@ -170,8 +166,6 @@ async def context_for(
             r["region_coverage"],
         )
 
-    # Ties broken by name: a set's order changes between calls and restarts, which would move
-    # fields between the slices ``offset`` walks and break the prompt's cached prefix.
     fields = sorted(
         (field(f) for f in own if f not in GROUPING_FIELDS),
         key=lambda x: (-(x.coverage or 0), x.id),
@@ -251,8 +245,6 @@ def operators_text(operators: list[dict[str, Any]]) -> str:
 
 def _line(f: Field) -> str:
     coverage = "?" if f.coverage is None else f"{f.coverage * 100:.0f}%"
-    # The region count only exists in the region-agnostic market, and there it decides
-    # whether two fields can appear in one expression at all.
     regions = f" · {f.regions}/4 regions" if f.regions is not None else ""
     return f"{f.id} · {f.type} · {coverage}{regions} · {f.description}"
 
@@ -274,7 +266,6 @@ async def memory_of(optimizer: Optimizer, study_id: int, dataset: str) -> str:
                 .limit(20)
             )
         ).all()
-        # The newest of each, shown oldest first.
         waiting = (
             await session.scalars(
                 select(Trial)
@@ -289,7 +280,6 @@ async def memory_of(optimizer: Optimizer, study_id: int, dataset: str) -> str:
                 .limit(15)
             )
         ).all()[::-1]
-        # ``rejected`` is only ever written as true.
         thrown = (
             await session.scalars(
                 select(Trial)
@@ -320,9 +310,6 @@ def memory_text(done: list[Any], waiting: list[Any], thrown: list[Any]) -> str:
     return "\n".join(parts) or "None yet."
 
 
-#: What a model cannot infer from the market line when the region is ALL. The warning about
-#: cross-sectional comparison is BRAIN's own: one expression is translated into four
-#: markets whose currencies, market caps and face values are not on one scale.
 REGION_AGNOSTIC_BRIEF = """
 This expression runs in USA, Europe, Asia and Global at once, and the alpha is submittable
 where two or more of them hold up. Two fields combine only where their regions overlap, so
@@ -406,14 +393,9 @@ def next_offset(offset: int, shown: int, total: int) -> int:
     return end if end < total else 0
 
 
-# --- the running task ----------------------------------------------------------
-
-
 async def refill(optimizer: Optimizer, row: Study, want: int, waiting: bool) -> int:
-    # What repeats a setting BRAIN refused in its market is failed, never sent.
     await scheduler.close_refused(optimizer, row.id, PROPOSED)
     async with optimizer.db.session() as session:
-        # Only the written Alphas still waiting to be sent, not the whole task.
         ready = list(
             (
                 await session.scalars(
@@ -471,8 +453,6 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
         by = dict(llm.get("byDataset") or {})
         ids = run.dataset_ids
         dataset = min(ids, key=lambda d: (by.get(d, {}).get("calls", 0), ids.index(d)))
-        # The task's model first; with it out of budget or its provider down, the next one a
-        # Key can run, most requests left first, so the run never sits waiting for a reset.
         refs = [run.model]
         if not run.only_model:
             refs += [str(m["ref"]) for m in await optimizer.llm.runnable()]
@@ -543,7 +523,6 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
                 entry["error"] = str(exc)[:300]
                 llm["failed"] = int(llm.get("failed") or 0) + 1
                 if llm["failed"] >= 3:
-                    # Saved as none, so a resumed task counts its failures afresh.
                     llm["failed"] = 0
                     failing = f"The LLM failed 3 times in a row: {exc}"
                 break
@@ -555,7 +534,6 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
             break
         else:
             if down is None:
-                # Every model is out of budget: wait for the soonest to come back.
                 _retry[study_id] = time.monotonic() + max(5.0, min(e.retry_after for e in spent))
                 if any(e.daily for e in spent):
                     reason = (
@@ -566,7 +544,6 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
                     )
                     await _note(optimizer, study_id, f"Waiting for LLM budget: {reason}")
                 return None
-            # A busy provider passes: tried again in a minute, never counted toward a pause.
             _retry[study_id] = time.monotonic() + 60.0
             entry["error"] = str(down)[:300]
 
@@ -576,8 +553,6 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
             stored = await session.get(Study, study_id)
             if stored is None:
                 return None
-            # The two columns alone: whole rows carry each trial's JSON, and a long task has
-            # thousands of them.
             seen = set(
                 (
                     await session.scalars(
@@ -631,8 +606,6 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
             llm = dict(params.llm) | {k: llm[k] for k in ("failed",) if k in llm}
             if items:
                 llm["failed"] = 0
-            # A call that failed showed the model nothing: the same fields go out again next
-            # time, and it counts toward neither the call nor the empty-answer stops.
             if answered:
                 llm["calls"] = int(llm.get("calls") or 0) + 1
                 llm["empty"] = 0 if valid else int(llm.get("empty") or 0) + 1

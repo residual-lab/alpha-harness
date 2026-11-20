@@ -1,5 +1,3 @@
-/** The filter: which market the tabs below show. Syncing lives in BRAIN › Sync. */
-
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { type CatalogScopeRow, catalog } from '@/api/catalog'

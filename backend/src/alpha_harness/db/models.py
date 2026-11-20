@@ -94,9 +94,6 @@ def _json_path(column: Any, path: str) -> Any:
     return func.json_extract(column, literal_column(f"'{path}'"))
 
 
-# --- credentials & session ------------------------------------------------
-
-
 class Credential(Base):
     """A BRAIN login. The password is sealed by :class:`~alpha_harness.sealing.Sealer`."""
 
@@ -108,9 +105,6 @@ class Credential(Base):
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, onupdate=utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
-    #: Set when BRAIN refused this login or the person signed out: the app does not sign in
-    #: with it by itself again until the person does. Each refused sign-in spends BRAIN's
-    #: lockout budget.
     silent_off_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
 
@@ -125,14 +119,9 @@ class BrainSessionRow(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     credential_id: Mapped[int] = mapped_column(ForeignKey("credential.id", ondelete="CASCADE"))
     cookies_sealed: Mapped[bytes] = mapped_column(LargeBinary)
-    #: Never read. Kept because it is NOT NULL with no server default: dropped here, a previous
-    #: build the launcher falls back to could not add it again, and would not start.
     permissions: Mapped[list[Any]] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, onupdate=utcnow)
-
-
-# --- simulations ----------------------------------------------------------
 
 
 class SimStatus(StrEnum):
@@ -166,11 +155,6 @@ class SimStatus(StrEnum):
         return self not in ACTIVE
 
 
-#: Not yet finished; every other status is final. One exception: a cancel BRAIN refuses
-#: moves ``CANCELLED`` back to ``RUNNING``, because the simulation is in fact still running
-#: and still has to be polled (:func:`.engine.lifecycle.cancel_after_lost_race`).
-#: ``ORPHANED`` belongs here because an identical request arriving while its outcome is
-#: reconciled must share the row rather than pay for a second run.
 ACTIVE = (SimStatus.QUEUED, SimStatus.PENDING, SimStatus.RUNNING, SimStatus.ORPHANED)
 
 
@@ -189,7 +173,6 @@ class SimulationRecord(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
 
-    # Platform identity
     platform_id: Mapped[str | None] = mapped_column(String(64), index=True)
     alpha_id: Mapped[str | None] = mapped_column(String(64), index=True)
     parent_record_id: Mapped[int | None] = mapped_column(
@@ -197,16 +180,12 @@ class SimulationRecord(Base):
     )
     child_ids: Mapped[list[Any]] = mapped_column(JSON, default=list)
     is_batch: Mapped[bool] = mapped_column(default=False)
-    #: Child ids exist only once the parent finishes, and resolving them costs one
-    #: request each. This marks that work as done so it happens exactly once.
     children_expanded: Mapped[bool] = mapped_column(default=False)
 
-    # What we asked for
     request_hash: Mapped[str] = mapped_column(String(64), index=True)
     payload: Mapped[dict[str, Any]] = mapped_column(JSON)
     expression: Mapped[str | None] = mapped_column(Text)
 
-    # Batch-packing key: children of one multi-simulation must agree on all of these.
     sim_type: Mapped[str] = mapped_column(String(16), default="REGULAR")
     instrument_type: Mapped[str] = mapped_column(String(16), default=INSTRUMENT_TYPE)
     region: Mapped[str] = mapped_column(String(16))
@@ -214,24 +193,18 @@ class SimulationRecord(Base):
     language: Mapped[str] = mapped_column(String(16), default="FASTEXPR")
     universe: Mapped[str | None] = mapped_column(String(32))
 
-    # Where it came from — lets the UI group work and apply per-task slot quotas.
     task: Mapped[str] = mapped_column(String(64), default="manual", index=True)
 
-    # Lifecycle
-    #: An unknown value reads as finished, so nothing polls a row this build cannot place.
     status: Mapped[str] = mapped_column(
         KnownStatus(SimStatus, SimStatus.ERROR), default=SimStatus.PENDING, index=True
     )
     platform_status: Mapped[str | None] = mapped_column(String(16))
     progress: Mapped[float | None] = mapped_column(Float)
     message: Mapped[str | None] = mapped_column(Text)
-    #: Times reconcile queued this row again after its send's answer was lost.
     orphan_requeues: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, index=True)
     submitted_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
-    #: When the POST that carried this row began — ``created_at`` is when it was queued,
-    #: which can be hours earlier. Bounds the search for a send whose answer was lost.
     sent_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     last_polled_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
@@ -239,7 +212,6 @@ class SimulationRecord(Base):
     __table_args__ = (
         Index("ix_sim_active", "status", "created_at"),
         Index("ix_sim_batch_key", "sim_type", "instrument_type", "region", "delay", "language"),
-        # For the engine's every-tick reads, which otherwise scan every row ever simulated.
         Index("ix_sim_unexpanded", "is_batch", "children_expanded"),
         Index("ix_sim_finished", "status", "finished_at"),
         Index("ix_sim_sent_day", "is_batch", "submitted_at"),
@@ -326,9 +298,6 @@ class BrainCache(Base):
     fetched_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
 
 
-# --- catalog sync ---------------------------------------------------------
-
-
 class SyncStatus(StrEnum):
     RUNNING = "RUNNING"
     COMPLETE = "COMPLETE"
@@ -349,15 +318,11 @@ class SyncRun(Base):
 
     status: Mapped[str] = mapped_column(String(16), default=SyncStatus.RUNNING, index=True)
     phase: Mapped[str | None] = mapped_column(String(32))
-    #: Unused. Retired once every install has run a build with these server defaults: a build
-    #: without them cannot put the columns back, so the launcher could not fall back to it.
     cursor_offset: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     truncated_datasets: Mapped[list[Any]] = mapped_column(JSON, default=list, server_default="[]")
 
     datasets_synced: Mapped[int] = mapped_column(Integer, default=0)
     fields_synced: Mapped[int] = mapped_column(Integer, default=0)
-    #: No longer counted. Kept because it is NOT NULL with no server default: dropped here, a
-    #: previous build the launcher falls back to could not add it again, and would not start.
     categories_synced: Mapped[int] = mapped_column(Integer, default=0)
 
     error: Mapped[str | None] = mapped_column(Text)
@@ -365,9 +330,6 @@ class SyncRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
     __table_args__ = (Index("ix_sync_tuple", "instrument_type", "region", "delay", "universe"),)
-
-
-# --- platform metadata cache ---------------------------------------------
 
 
 class MetadataCache(Base):
@@ -383,9 +345,6 @@ class MetadataCache(Base):
     fetched_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
 
 
-# --- template studio (Phase 3) -------------------------------------------
-
-
 class Template(Base):
     """A YAML alpha template with typed variables."""
 
@@ -396,18 +355,14 @@ class Template(Base):
     description: Mapped[str | None] = mapped_column(Text)
     source: Mapped[str] = mapped_column(Text)
     parsed: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
-    origin: Mapped[str] = mapped_column(String(16), default="human")  # human | llm
+    origin: Mapped[str] = mapped_column(String(16), default="human")
     tags: Mapped[list[Any]] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, onupdate=utcnow)
 
 
-# --- optimization (Phase 4) ----------------------------------------------
-
-
 class StudyStatus(StrEnum):
     IDLE = "IDLE"
-    #: Told to run, waiting for its cores to fit in the free slots.
     QUEUED = "QUEUED"
     RUNNING = "RUNNING"
     PAUSED = "PAUSED"
@@ -448,7 +403,6 @@ class Study(Base):
     name: Mapped[str] = mapped_column(String(128), unique=True)
     template_id: Mapped[int | None] = mapped_column(ForeignKey("template.id", ondelete="SET NULL"))
     template_name: Mapped[str | None] = mapped_column(String(128))
-    #: What the user calls the task, shown in place of its lab and template.
     label: Mapped[str | None] = mapped_column(String(128))
     template_source: Mapped[str] = mapped_column(Text)
 
@@ -458,22 +412,16 @@ class Study(Base):
     directions: Mapped[list[Any]] = mapped_column(JSON, default=list)
     seed: Mapped[int | None] = mapped_column(Integer)
 
-    #: Trials asked for per round. Kept a multiple of ten so a round fills whole
-    #: multi-simulations rather than leaving slots holding part-empty batches.
     batch_size: Mapped[int] = mapped_column(Integer, default=10)
     max_trials: Mapped[int] = mapped_column(Integer, default=80)
-    #: Slot-quota group, so a study cannot starve manual work.
     task: Mapped[str] = mapped_column(String(64), default="study")
 
-    #: An unknown value reads as paused: shown, and still able to resume or be deleted.
     status: Mapped[str] = mapped_column(
         KnownStatus(StudyStatus, StudyStatus.PAUSED), default=StudyStatus.IDLE, index=True
     )
     message: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, onupdate=utcnow)
-    #: First time it began running. A task can wait as IDLE for days, so this is what "how
-    #: long did it take" means; ``created_at`` would count the waiting too.
     started_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
@@ -493,10 +441,6 @@ class Trial(Base):
     number: Mapped[int] = mapped_column(Integer)
 
     params: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
-    #: What Optuna drew each value from: every choice of every categorical, so a field searched
-    #: over a few thousand fields stores them all, on every trial — 127 KB a trial was measured.
-    #: Deferred, so only the two readers that rebuild the search load it; decoding it on every
-    #: row a screen or a harvest reads held the event loop for seconds.
     distributions: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, deferred=True)
     expression: Mapped[str | None] = mapped_column(Text)
     settings: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
@@ -510,22 +454,17 @@ class Trial(Base):
         ForeignKey("simulation_record.id", ondelete="SET NULL"), index=True
     )
     alpha_id: Mapped[str | None] = mapped_column(String(64), index=True)
-    #: Evolution Lab only: 0 for the seeds, then one per bred generation.
     generation: Mapped[int | None] = mapped_column(Integer)
 
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
-    #: The JSON paths every tick and Tasks poll reads, to be named in queries rather than spelled
-    #: out: the indexes below hold them, so a count opens no row of kilobytes. SQL only, never
-    #: loaded onto a trial.
     score: Mapped[float | None] = column_property(_json_path(values, "$[0]"), deferred=True)
     full_of: Mapped[int | None] = column_property(_json_path(params, "$.fullOf"), deferred=True)
     penalty: Mapped[float | None] = column_property(_json_path(result, "$.penalty"), deferred=True)
     implausible: Mapped[bool | None] = column_property(
         _json_path(result, "$.implausible"), deferred=True
     )
-    #: Fields Sampler: set once a finished trial has been looked at for winners.
     read: Mapped[bool | None] = column_property(_json_path(params, "$.read"), deferred=True)
 
     __table_args__ = (
@@ -534,8 +473,6 @@ class Trial(Base):
     )
 
 
-# Holds every column the scheduler's counts, the Tasks list and the rankings read, best first:
-# measured on a 100,000-trial task, a tick's counts take 30 ms against 450 ms reading rows.
 Index(
     "ix_trial_score",
     Trial.study_id,
@@ -549,11 +486,7 @@ Index(
     Trial.penalty,
     Trial.implausible,
 )
-# Partial, or the planner takes it over the one above for any query on study and state.
 Index("ix_trial_read", Trial.study_id, Trial.state, Trial.number, sqlite_where=Trial.read.is_(None))
-
-
-# --- conversations --------------------------------------------------------
 
 
 class ChatThread(Base):
@@ -587,7 +520,7 @@ class ChatMessage(Base):
     thread_id: Mapped[int] = mapped_column(
         ForeignKey("chat_thread.id", ondelete="CASCADE"), index=True
     )
-    role: Mapped[str] = mapped_column(String(16))  # user | assistant
+    role: Mapped[str] = mapped_column(String(16))
     text: Mapped[str] = mapped_column(Text)
     meta: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
@@ -609,8 +542,6 @@ class ApiKey(Base):
     hint: Mapped[str] = mapped_column(String(32))
     fingerprint: Mapped[str] = mapped_column(String(64), unique=True)
     enabled: Mapped[bool] = mapped_column(default=True)
-    #: The user's own daily request ceiling, overriding the model's when set. Required for a
-    #: paid provider, which has no ceiling of its own, and optional for a free one.
     daily_limit: Mapped[int | None] = mapped_column(nullable=True)
     last_ok_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     last_error: Mapped[str | None] = mapped_column(Text)
@@ -630,7 +561,7 @@ class KeyUsage(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     api_key_id: Mapped[int] = mapped_column(ForeignKey("api_key.id", ondelete="CASCADE"))
     model: Mapped[str] = mapped_column(String(64))
-    day: Mapped[str] = mapped_column(String(10))  # YYYY-MM-DD, America/Los_Angeles
+    day: Mapped[str] = mapped_column(String(10))
     requests: Mapped[int] = mapped_column(Integer, default=0)
     tokens: Mapped[int] = mapped_column(Integer, default=0)
     last_request_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
@@ -653,14 +584,10 @@ class LLMModel(Base):
     model: Mapped[str] = mapped_column(String(200))
     requests_per_minute: Mapped[int] = mapped_column(Integer)
     requests_per_day: Mapped[int] = mapped_column(Integer)
-    #: The IANA time zone whose midnight starts the provider's new day for this model.
     reset_timezone: Mapped[str] = mapped_column(
         String(64), default="America/Los_Angeles", server_default="America/Los_Angeles"
     )
-    #: The most tokens one Power Pool prompt may spend on this model, or null for the default.
     max_prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
 
-    # An index rather than a table constraint, so a database that already has the table
-    # gains it on startup: SQLite cannot add a constraint to a live table.
     __table_args__ = (Index("uq_llm_model_provider_model", "provider", "model", unique=True),)

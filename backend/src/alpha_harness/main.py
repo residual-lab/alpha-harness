@@ -65,7 +65,6 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-#: A request slower than this is logged by name.
 SLOW_SECONDS = 1.0
 
 DESCRIPTION = """
@@ -80,8 +79,6 @@ def configure_logging() -> None:
     """Console-rendered structured logs, for a local tool a human is watching."""
     logging.basicConfig(format="%(message)s", stream=sys.stdout, level=logging.INFO)
 
-    # uvicorn's access log duplicates what we already record and is noisy in a terminal
-    # that is also showing simulation telemetry.
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
     logging.getLogger("httpx2").setLevel(logging.WARNING)
 
@@ -110,8 +107,6 @@ def create_app() -> FastAPI:
             app.state.harness = state
             await state.startup()
         except Exception as exc:
-            # uvicorn reports this and then exits through a traceback of its own, whose last
-            # lines are all the launcher shows; ``__main__`` says this instead.
             app.state.startup_failure = exc
             raise
 
@@ -133,19 +128,13 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="Alpha Harness",
         description=DESCRIPTION,
-        # One source of truth: the installed distribution's own metadata, which the release
-        # tag sets. A hardcoded string here drifts from what the updater compares against.
         version=updates.current(),
         lifespan=lifespan,
     )
 
-    # Set by the first request a page of ours makes, so a start straight after an update can
-    # tell whether the page that asked for it came back (see ``__main__``).
     page_seen = asyncio.Event()
     app.state.page_seen = page_seen
 
-    # DNS rebinding: a page whose hostname resolves to 127.0.0.1 is "same-origin" to the
-    # browser, so the header checks below pass. Its Host header still names that hostname.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 
     @app.middleware("http")
@@ -169,12 +158,10 @@ def create_app() -> FastAPI:
                 {"detail": {"code": "forbidden", "message": "Writes must come from the app."}},
                 status_code=403,
             )
-        # Only the page sends this on reads too: a health check or a typed URL is not a tab.
         if request.headers.get("x-harness-client") == "1":
             page_seen.set()
         started = time.perf_counter()
         response = await call_next(request)
-        # So the next "it's slow" report names the request that was.
         if (took := time.perf_counter() - started) > SLOW_SECONDS:
             log.warning(
                 "http.slow",
@@ -236,7 +223,6 @@ def create_app() -> FastAPI:
         background.add_task(stop_server, getattr(app.state, "server", None))
         return Quitting(stopping=True)
 
-    # Last, so every API and socket route matches first.
     app.mount("/", SinglePageApp(directory=WEB, html=True, check_dir=False), name="web")
     return app
 
@@ -255,7 +241,6 @@ class Health(Out):
     websocket_clients: int
 
 
-#: The built frontend (``lefthook run build``); absent in development, where Vite serves it.
 WEB = Path(__file__).parent / "web"
 
 
@@ -267,13 +252,9 @@ class SinglePageApp(StaticFiles):
         try:
             response = await super().get_response(path, scope)
         except StarletteHTTPException as exc:
-            # A missing file (``.js``) or API path stays a 404; only UI routes fall back.
             if exc.status_code != 404 or "." in path.rsplit("/", 1)[-1] or path.startswith("api"):
                 raise
             response = await super().get_response("index.html", scope)
-        # The page is asked for again every time; the scripts it names carry a hash of their
-        # contents, so they never need to be. Without a rule a browser kept the page for a
-        # tenth of its file's age, and after an update showed the old app for hours.
         if path.startswith("assets/"):
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         else:

@@ -1,5 +1,3 @@
-/** What the labs share around a task: its draft, market and datasets, and its preview. */
-
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect } from 'react'
@@ -15,20 +13,12 @@ export interface LabDraft {
   delay: number
   universe: string
   datasetIds: string[]
-  /** The Data Explorer's filter the datasets were chosen under: the lab uses only the fields it
-   *  shows. `null` uses every field in them; a draft saved before labs kept one has none. */
   fieldFilter: FieldFilterState | null
-  /** `null` until chosen in the form: until then Settings' default applies. */
   cores: number | null
-  /** `null` until the user assigns them: a task always has simulations chosen on purpose. */
   simulations: number | null
-  /** As typed, e.g. `5` or `4, 12, 20`: several are searched. */
   decays: string
-  /** Keeps the market's other downloaded universes out of the search. */
   onlyUniverse: boolean
-  /** `null` until the user chooses: then the lab allows `vec_avg`. */
   vectorOperators: string[] | null
-  /** Empty leaves the lab on its own four group neutralizations. */
   neutralizations: string[]
 }
 
@@ -48,7 +38,6 @@ export const LAB_DEFAULTS: LabDraft = {
 
 export const MAX_SIMULATIONS = 100_000
 
-/** The decays typed, or `null` unless there is one and each is a whole number BRAIN takes. */
 export function decaysOf(text: string): number[] | null {
   const typed = text
     .split(/[\s,]+/)
@@ -59,7 +48,6 @@ export function decaysOf(text: string): number[] | null {
   return valid ? [...new Set(typed)] : null
 }
 
-/** A draft's market and datasets, and the round trip to the Data Explorer to choose them. */
 type LabMarket = Pick<LabDraft, 'region' | 'delay' | 'universe' | 'datasetIds' | 'fieldFilter'>
 
 export function useLabMarket(
@@ -77,7 +65,6 @@ export function useLabMarket(
   }
   const chosen = draft.datasetIds.length > 0
 
-  // Back from the Data Explorer with a finished pick for this lab.
   useEffect(() => {
     const pick = useDatasetPick.getState().take(from)
     if (pick)
@@ -90,14 +77,11 @@ export function useLabMarket(
       })
   }, [from, set])
 
-  /** Over to the Data Explorer, from `ids` and `filter`: the lab's own unless given. */
   const choose = (ids = draft.datasetIds, filter = draft.fieldFilter) => {
-    // On the filter this lab applies, so the Explorer shows the fields it will use.
     startDatasetPick(scope, ids, from, filter)
     setDataScope(scope)
     void navigate({ to: '/data' })
   }
-  /** To another market. Datasets belong to a region and delay, so leaving one drops them. */
   const move = (change: Partial<Scope>) => {
     const next: Partial<LabMarket> = {}
     if (change.region !== undefined) next.region = change.region
@@ -111,10 +95,6 @@ export function useLabMarket(
   return { chosen, scope, choose, move }
 }
 
-/**
- * A lab's free preview of `body`, asked once the form has been still for `wait` ms. `current`
- * is whether the plan answers the form as it is now rather than an earlier state of it.
- */
 export function useLabPreview<Body, Plan>(
   lab: string,
   body: Body,
@@ -132,19 +112,13 @@ export function useLabPreview<Body, Plan>(
   return { preview: query, current: settled === key && !query.isFetching }
 }
 
-/** `vec_avg` until the user chooses vector operators. */
 export function vectorOperatorsOf(draft: LabDraft, available: string[] | undefined): string[] {
   return draft.vectorOperators ?? (available?.includes('vec_avg') ? ['vec_avg'] : [])
 }
 
-/**
- * The chosen values this market offers. One ticked in another market is not shown here, so it
- * must not be sent either; until the market's list loads, the choice is kept as it is.
- */
 export const offeredOnly = (chosen: string[], available: readonly { value: string }[]) =>
   available.length ? chosen.filter((v) => available.some((a) => a.value === v)) : chosen
 
-/** The market and settings both labs send to preview a task. */
 export function labBody(
   draft: LabDraft,
   vectorOperators: string[],
@@ -160,7 +134,6 @@ export function labBody(
     field_filter: draft.fieldFilter ?? null,
     vector_operators: vectorOperators,
     neutralizations: offeredOnly(draft.neutralizations, neutralizations),
-    // Unreadable ones go as none, which the plan refuses beside the box's own error.
     decays: decaysOf(draft.decays) ?? [],
     cores,
   }

@@ -15,13 +15,10 @@ from ..llm.text import loads_or
 if TYPE_CHECKING:
     from ..labs.fastexpr import Node
 
-#: The parts the model returns, in the template's order.
 PARTS = ("idea", "data", "operators")
 
-#: The fewest characters each part may have.
 MIN_PART = 100
 
-#: BRAIN's category for add, divide, abs and the like: a model knows them without being told.
 ARITHMETIC = "Arithmetic"
 
 SCHEMA: dict[str, Any] = {
@@ -31,7 +28,6 @@ SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
-#: BRAIN's operator for each symbol Fast Expression writes between its inputs.
 SYMBOLS = {
     ("binary", "+"): "add",
     ("binary", "-"): "subtract",
@@ -51,7 +47,6 @@ SYMBOLS = {
     ("ternary", ""): "if_else",
 }
 
-#: The template as BRAIN's client checks it, which also reads one a model wrote as plain text.
 _TEMPLATE = re.compile(
     r"^\s*idea:\s+(?P<idea>.+?)\n\s*rationale for data used:\s+(?P<data>.+?)\n"
     r"\s*rationale for operators used:\s+(?P<operators>.+)",

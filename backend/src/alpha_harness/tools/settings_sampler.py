@@ -84,8 +84,6 @@ async def plan(
         code = body.get("regular") or body.get("combo") or body.get("selection") or {}
         expression = code.get("code") if isinstance(code, dict) else None
         source = dict(body.get("settings") or {})
-    # An override supplied stands; anything left out keeps the Alpha's own, or the platform
-    # default when there is no Alpha to inherit from.
     source["decay"] = source.get("decay", 0) if decay is None else decay
     source["truncation"] = (
         source.get("truncation", DEFAULT_TRUNCATION) if truncation is None else truncation
@@ -102,8 +100,6 @@ async def plan(
     try:
         tree = parse(expression)
         fields = data_fields(tree)
-        # Grouping fields do not count as data but must exist where it runs, so the markets
-        # are placed on everything it reads.
         placed = data_fields(tree, grouping=True)
     except ParseError:
         problems.append("Its expression could not be parsed, so its data fields are unknown.")
@@ -112,8 +108,6 @@ async def plan(
         problems.append("Its expression reads no data field, so there is nothing to place.")
         return _empty(alpha_id, expression, [], source, problems, warnings)
 
-    # Read in parallel: catalog reads run off the event loop in threads and take no write
-    # lock, so a multi-field Alpha waits once rather than once per field.
     per_field = await asyncio.gather(*(state.queries.field_availability(f) for f in placed))
     held: dict[tuple[str, int, str], float] = {}
     for index, (field, rows) in enumerate(zip(placed, per_field, strict=True)):
@@ -127,7 +121,6 @@ async def plan(
             return _empty(
                 alpha_id, expression, fields, source, problems, warnings, _grouping(placed)
             )
-        # The Alpha needs every field present, and is only as covered as its thinnest one.
         held = here if index == 0 else {k: min(v, here[k]) for k, v in held.items() if k in here}
     if not held:
         problems.append(f"No downloaded market holds all of {', '.join(fields)} together.")
@@ -193,14 +186,11 @@ def _regions(
                 "neutralizations": neutralizations,
                 "pairs": [{"maxTrade": t, "maxPosition": p} for t, p in pairs],
                 "positionAvailable": position,
-                # All regions sends region-agnostic simulations, each charged per region it
-                # reaches. Said per region so every estimate can count it, not hide it.
                 "cost": simulation_cost(region),
                 "markets": markets,
                 "total": sum(int(m["total"]) for m in markets),
             }
         )
-    # Richest first: the regions worth the most simulations lead, ties alphabetical.
     out.sort(key=lambda r: (-int(r["total"]), str(r["region"])))
     return out
 
@@ -293,7 +283,6 @@ async def _unsynced(state: Any, schema: dict[str, Any]) -> int:
     return len(offered - synced)
 
 
-#: Neutralization that neutralizes against nothing.
 NO_NEUTRALIZATION = "NONE"
 
 
@@ -385,13 +374,6 @@ def expand(
             )
             groups.setdefault(key, []).append(request)
 
-    # Whole batches, so every ten still share a market, then those batches interleaved.
-    #
-    # Only the full tens are shuffled. The engine reads a window of free x 10 rows off the
-    # head of the queue, so a run of exact tens always meets that window on a boundary and
-    # packs as it was built; a short tail let into the middle would straddle one and split
-    # into two part-full batches. Tails therefore go last, where they cost nothing that the
-    # remainder was not already going to cost.
     full: list[tuple[SimulationRequest, ...]] = []
     tails: list[tuple[SimulationRequest, ...]] = []
     for members in groups.values():
@@ -429,7 +411,6 @@ async def refill(optimizer: Optimizer, row: Study, want: int, waiting: bool) -> 
     Only ``want`` rows are read. A sweep may carry thousands of parked trials, and loading
     them all on every scheduler tick is a cost that grows with the task.
     """
-    # Before anything is read to send: what repeats a refusal is never sent.
     await scheduler.close_refused(optimizer, row.id, PENDING_SEND)
     parked = (
         Trial.study_id == row.id,
@@ -447,12 +428,8 @@ async def refill(optimizer: Optimizer, row: Study, want: int, waiting: bool) -> 
             else []
         )
         sent = await scheduler.send_parked(optimizer, row, batch) if batch else 0
-        # Counted, not loaded, and after the send so it sees what is left. A task cannot be
-        # finished by ``advance`` alone: trials answered from the dedup cache are excluded
-        # from its committed count, so one that never spends quota would otherwise run on.
         left = await session.scalar(select(func.count()).select_from(Trial).where(*parked))
     if not (waiting or sent or left):
-        # No message: the status is the news, and a notice repeating it is noise.
         await scheduler.finish(optimizer, row.id, StudyStatus.COMPLETE, "")
     return sent
 

@@ -57,12 +57,9 @@ SWEEP: Mode = "sweep"
 SIMILAR: Mode = "similar"
 BUCKETS: Mode = "buckets"
 
-#: The tiers Similar takes its fields from, nearest first.
 TIERS = ("dataset", "subcategory", "category", "market")
-#: The tier of a field's Fast D1 twin and its delta, offered ahead of every other.
 FAST_D1_TIER = "fast_d1"
 
-#: Words in a field id that name a date or a symbol, not a measurement.
 _TECHNICAL = frozenset({"date", "dates", "timestamp", "isin", "cusip", "sedol", "ticker"})
 _WORDS = re.compile(r"[^0-9a-z]+")
 
@@ -71,7 +68,6 @@ _WORDS = re.compile(r"[^0-9a-z]+")
 class Candidate:
     field: str
     dataset: str
-    #: Which tier of Similar found it; ``dataset`` for every one a Sweep finds.
     tier: str
     coverage: float | None
 
@@ -145,8 +141,6 @@ async def buckets(
     own = set(fields)
     usable = [r for r in rows if r["field_id"] in own or not technical(r["field_id"])]
     found: dict[str, tuple[list[Candidate], str | None]] = {}
-    # A vec_ operator wraps a VECTOR field and nothing a MATRIX one: each type is split
-    # among the seeds of that type.
     for kind in dict.fromkeys(row["field_type"] for row in seeds.values() if row):
         of_kind = [f for f, row in seeds.items() if row and row["field_type"] == kind]
         members = [r for r in usable if r["field_type"] == kind]
@@ -508,7 +502,6 @@ async def expand(optimizer: Any, row: Any) -> int:
     """
     run = params_of(row, FieldsSamplerParams)
     if run.mode == BUCKETS:
-        # The grid is the task: a winner's own grid would be the same buckets again.
         return 0
     async with optimizer.db.session() as session:
         unread = (
@@ -544,14 +537,10 @@ async def expand(optimizer: Any, row: Any) -> int:
                 )
             ).all()
             seen = {identity(e or "", dict(st or {})) for e, st in tried}
-            # The source Alphas are no trials, so a winner swapped back would re-run one. Each
-            # set of settings the task runs at is one source's.
             with suppress(ParseError):
                 source = render(parse(row.template_source or ""))
                 seen |= {identity(source, dict(st or {})) for _, st in tried}
             number = int(number or 0)
-            # A Full run stands in for the Quick trial it re-ran, which holds its place in the
-            # tree: the Full row is written without one.
             full_of = {
                 t.number: int(t.params["fullOf"])
                 for t in winners
@@ -592,7 +581,7 @@ async def expand(optimizer: Any, row: Any) -> int:
 
 async def refill(optimizer: Any, row: Any, want: int, waiting: bool) -> int:
     """Grow the tree from any new winner, then drain it like every task written up front."""
-    from . import settings_sampler  # imported here, as the scheduler imports it
+    from . import settings_sampler
 
     await expand(optimizer, row)
     return await settings_sampler.refill(optimizer, row, want, waiting)
@@ -685,7 +674,6 @@ if __name__ == "__main__":
 
         passing = {"checks": [{"name": "LOW_SHARPE", "result": "PASS", "limit": 1.25, "value": 2}]}
         usa = {"region": "USA", "delay": 1, "universe": "TOP3000", "instrumentType": "EQUITY"}
-        # No data field, so there is nothing to swap and the catalog is never read.
         alpha = "rank(1)"
         with tempfile.TemporaryDirectory() as folder:
             db = Database(Path(folder) / "harness.db")

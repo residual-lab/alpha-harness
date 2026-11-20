@@ -1,9 +1,3 @@
-/**
- * The bar above every screen: the clocks a consultant runs against (session, simulations
- * left, queued with the matrix on hover, quota reset), why sending is paused, connection trouble,
- * and ⌘K search.
- */
-
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ClockIcon, PauseIcon, SearchIcon, ZapIcon } from 'lucide-react'
@@ -26,8 +20,6 @@ export function Header() {
   const openMenu = useCommandMenu((s) => s.setOpen)
 
   return (
-    // In the desktop app this is the title bar: dragged by any part that is not a control, with
-    // the window's buttons at its right end, or macOS's own over its left.
     <header
       data-tauri-drag-region={inDesktop ? 'deep' : undefined}
       className={cn(
@@ -64,21 +56,17 @@ export function Header() {
   )
 }
 
-/** One tile per concurrent simulation core, always in the top bar (DESIGN.md core-slot). */
 function HeaderCores() {
   const live = useLive((s) => s.simulations)
   const active = useQuery({
     queryKey: ['simulations', 'active'],
     queryFn: () => simulations.active(),
     enabled: live === null,
-    // Always mounted, so it speaks for every screen: a restarted backend may have no
-    // snapshot to replay, and one read taken while it was down would stand forever.
     refetchInterval: 5000,
   })
   const engine = useQuery({
     queryKey: ['simulations', 'engine'],
     queryFn: () => simulations.engine(),
-    // A pause changes nothing that would push an update, so it is read on a timer as well.
     refetchInterval: 10_000,
   })
   useRefetchOn('simulations', ['simulations', 'engine'], 2000)
@@ -94,14 +82,11 @@ function HeaderCores() {
   return (
     <nav
       aria-label={`${slots} simulation cores execution matrix`}
-      // Scrolls rather than overlaps the clocks when a phone-width bar cannot hold all eight.
       className="flex min-w-0 items-center gap-1.5 overflow-x-auto rounded-md border border-hairline bg-surface-1 p-1 [scrollbar-width:none]"
     >
       <Link
         to="/matrix"
         className="flex items-center gap-1.5 rounded-xs transition-colors hover:bg-surface-2 focus-visible:-outline-offset-2"
-        // No `title`: each core carries its own tooltip, and the browser's native one for
-        // the link fired on top of it. The label stays for anyone not using a pointer.
         aria-label="Open Simulation Matrix"
       >
         {blocks.map((block) => {
@@ -117,7 +102,6 @@ function HeaderCores() {
             running: 'bg-status-running text-white',
             queued: 'bg-status-queued text-ink',
             warning: 'bg-status-warning text-ink',
-            // A hollow socket rather than a grey tile, which read as a disabled button.
             idle: 'border border-dashed border-status-idle bg-surface-1 text-ink-subtle hover:text-ink',
           }[state]
 
@@ -162,8 +146,6 @@ function HeaderCores() {
               key={holder ? `sim-${holder.id}` : `idle-${block.start}`}
               content={tooltipContent}
             >
-              {/* A hair between a block's own cores and the full gap between blocks, so two
-                  cores held by one simulation read as one wide mark rather than two. */}
               <span className="flex gap-px">
                 {Array.from({ length: block.span }, (_, k) => (
                   <span
@@ -184,8 +166,6 @@ function HeaderCores() {
                   >
                     <span className="max-sm:hidden">C{block.start + k + 1}</span>
                     <span className="sm:hidden">{block.start + k + 1}</span>
-                    {/* Not by colour alone: a warning says so, and a running core fills
-                        along its bottom as its simulation goes. */}
                     {state === 'warning' && <span aria-hidden>!</span>}
                     {state === 'running' && holder && (
                       <span
@@ -207,7 +187,6 @@ function HeaderCores() {
   )
 }
 
-/** Why nothing is being sent, for as long as that lasts. Not dismissable; the Matrix explains. */
 function PauseChip() {
   const engine = useQuery({ queryKey: ['simulations', 'engine'], queryFn: simulations.engine })
   const [pause] = pausesOf(engine.data)
@@ -233,10 +212,6 @@ function PauseChip() {
   )
 }
 
-/**
- * Silent while live updates flow. Only after the socket has been down for 2s does it say so,
- * so the normal connect on page load never flashes it.
- */
 function ConnectionNotice() {
   const connected = useLive((s) => s.connected)
   const [lost, setLost] = useState(false)
@@ -271,17 +246,14 @@ function Clocks() {
   })
   useRefetchOn('simulations', ['bar'], 3000)
   useRefetchOn('session', ['bar'])
-  // Seconds since the last fetch, so the countdowns tick between polls.
   const elapsed = Math.max(0, Math.floor((useNow(1000) - bar.dataUpdatedAt) / 1000))
   if (!bar.data) return null
 
   const session =
     bar.data.expiresInSeconds == null ? null : Math.max(0, bar.data.expiresInSeconds - elapsed)
-  // `exact` flips true once today's first simulation POST returns BRAIN's own quota headers.
   const { remaining, exact } = bar.data.simulations
 
   return (
-    // Below 1024px the two clocks hide; below 640px the quota figures drop their visible labels.
     <div className="flex items-center gap-2 text-body-compact text-ink-subtle">
       <Clock
         icon={<ClockIcon className="size-3.5 text-ink-subtle" aria-hidden />}
@@ -334,7 +306,6 @@ function Clock({
   label: string
   hint?: string
   valueFirst?: boolean
-  /** Hidden below 1024px. The others stay, showing only their figure below 640px. */
   wide?: boolean
   children: ReactNode
 }) {

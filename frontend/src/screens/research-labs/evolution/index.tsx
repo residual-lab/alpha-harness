@@ -1,9 +1,3 @@
-/**
- * Evolution Lab: choose seed Alphas, cores and simulations, then add the breeding to Tasks,
- * where it runs. Children are simulated with an 8-year train and 2-year test split and scored
- * on Fitness over the first 8 years; the last 2 are never used.
- */
-
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { DnaIcon, ListChecksIcon, WandSparklesIcon, XIcon } from 'lucide-react'
@@ -57,7 +51,6 @@ export function EvolutionLabScreen() {
   const set = useEvolutionLab.setState
   const navigate = useNavigate()
 
-  // Back from Alphas with a finished pick of seeds.
   useEffect(() => {
     const pick = useSeedPick.getState().take('/labs/evolution')
     if (pick)
@@ -75,7 +68,6 @@ export function EvolutionLabScreen() {
     queryFn: evolutionLab.options,
     staleTime: 5 * 60_000,
   })
-  // BRAIN's legal list for the market being bred in; wider than the four the lab defaults to.
   const scopeOptions = useScopeOptions({
     instrumentType: 'EQUITY',
     region: draft.region,
@@ -109,14 +101,11 @@ export function EvolutionLabScreen() {
   })
   const choosing = job.data?.state === 'running'
   const found = job.data?.state === 'done' ? job.data.result : null
-  // Only let the id go when the backend says it does not know the job; any other error may be a
-  // timeout over a run that is still going.
   useEffect(() => {
     const error = job.error
     if (error instanceof ApiError && (error.code === 'unknown_job' || error.status === 404))
       set({ autoJobId: null })
   }, [job.error])
-  // A finished Auto Select replaces the seeds, once.
   useEffect(() => {
     if (found && autoJobId !== appliedJobId)
       set({
@@ -125,7 +114,6 @@ export function EvolutionLabScreen() {
       })
   }, [found, autoJobId, appliedJobId])
 
-  // The population is sized from the simulations; until they are assigned, seed for the notes' 100.
   const sized = draft.population !== null || draft.simulations !== null
   const wanted = Math.min(
     MAX_SEEDS,
@@ -236,7 +224,6 @@ export function EvolutionLabScreen() {
       align: 'right',
       cell: (r) => fmt.ratio(r.fitness),
     },
-    // The held-out years, shown only: breeding never reads them.
     {
       key: 'testSharpe',
       header: 'Test Sharpe',

@@ -46,7 +46,6 @@ if TYPE_CHECKING:
 
     from .params import TemplateParams
 
-#: What a variable named one of these starts as. Only a start: it changes like any other.
 PRESETS: dict[str, str] = {
     "lookback": "5, 10, 21, 63, 126, 252",
     "fast_lookback": "5, 10, 21",
@@ -66,13 +65,10 @@ def takes_max_position(region: str) -> bool:
 MAX_TEXT = 8000
 MAX_VARIABLES = 16
 MAX_VALUES = 64
-#: Where a template's signal goes. A template holding one can be read and counted, not run.
 HOLE = "..."
-#: Wraps a typed list so the parser reads it as one call's inputs.
 _LIST = "values"
 
 
-# Above the 2,000 templates a stats request may carry, so one request never evicts its own.
 @functools.lru_cache(maxsize=4096)
 def program(text: str) -> Node:
     """The template as a tree. Raises :class:`ParseError`."""
@@ -95,14 +91,12 @@ def values(text: str) -> list[str]:
 
 @functools.lru_cache(maxsize=4096)
 def _listed(text: str) -> tuple[str, ...]:
-    # A comma left at the end is the next value not typed yet, not a mistake.
     text = text.strip().rstrip(",").rstrip()
     if not text:
         raise ValueError("Type its values, separated by commas.")
     try:
         listed = parse(f"{_LIST}({text})")
     except ParseError as exc:
-        # Positions count the wrapper, so they would point at the wrong character.
         raise ValueError(re.sub(r" at \d+", "", str(exc))) from exc
     if listed.kind != "call" or listed.value != _LIST or listed.kwargs or not listed.args:
         raise ValueError("Type its values, separated by commas.")
@@ -116,20 +110,14 @@ def _listed(text: str) -> tuple[str, ...]:
     return found
 
 
-# --- how a template writes its variables ------------------------------------
-
-
 @dataclass(slots=True)
 class Use:
     """How a template writes one variable."""
 
     name: str
-    #: Written as an operator, ``$name(...)``: each call's input count.
     calls: list[int] = field(default_factory=list)
-    #: Written as an input, and of those, directly inside a vector operator.
     inputs: int = 0
     in_vector: int = 0
-    #: Written as an option's value, ``driver = $driver``.
     options: int = 0
 
 
@@ -154,10 +142,6 @@ def uses(tree: Node, vector: Callable[[str], bool]) -> dict[str, Use]:
         if parent is not None and parent.kind == "call" and vector(parent.value):
             use.in_vector += 1
     return found
-
-
-# The tree-wide facts below are memoised on the tree itself: its hash is cached, and a template
-# is read by its stats, its problems and its search in turn.
 
 
 @functools.lru_cache(maxsize=4096)
@@ -324,8 +308,6 @@ def value_names(listed: list[str], defined: AbstractSet[str]) -> list[str]:
     return sorted({n for value in listed for n in _fixed(_names(_value(value)), defined)})
 
 
-# --- arithmetic on numbers, and how large a template's Alphas are ------------------
-
 _ARITHMETIC: dict[str, Callable[[float, float], Any]] = {
     "+": operator.add,
     "-": operator.sub,
@@ -375,7 +357,6 @@ def _arithmetic(node: Node) -> Node:
         result = _ARITHMETIC[node.value](left, right)
     except ZeroDivisionError, OverflowError:
         return node
-    # A negative number to a fractional power is complex, and nothing BRAIN can read.
     if not isinstance(result, float) or not math.isfinite(result):
         return node
     number = Node("num", f"{abs(result):.10g}")
@@ -395,11 +376,8 @@ class Size:
 
     operators: tuple[int, int]
     fields: tuple[int, int]
-    #: ``...`` still to be filled with a signal.
     holes: int
-    #: Data fields read by name, in the template or in a variable's values.
     read: tuple[str, ...]
-    #: Variables standing for a field: defined as fields, or not defined at all.
     slots: tuple[str, ...]
 
     @property
@@ -537,9 +515,6 @@ def most_pyramids(
     return min(len(reachable), len(base) + added)
 
 
-# --- the search ---------------------------------------------------------------
-
-
 def field_choices(space: dict[str, Any]) -> dict[str, dict[str, tuple[str, ...]]]:
     """Per variable of fields, per universe, the fields it can take there.
 
@@ -638,7 +613,6 @@ def render(text: str, space: dict[str, Any], params: dict[str, Any]) -> str:
     assigns, which is how BRAIN treats the last line whatever it is called.
     """
     kinds = {v["name"]: v["kind"] for v in space["variables"]}
-    # What each vector operator must be given by name; absent from tasks added before.
     options = {v["name"]: v.get("vectorOptions") or {} for v in space["variables"]}
 
     def chosen(name: str) -> Node:
@@ -701,7 +675,6 @@ def draw(
     lookbacks drawing the same value is a fair Alpha.
     """
     params = suggest(trial, run, choices)
-    # A variable with a single field is no choice: refusing it would refuse every draw.
     drawn = [
         params[f"${v['name']}"]
         for v in run.space["variables"]
@@ -728,8 +701,6 @@ def combinations(space: dict[str, Any]) -> int:
             sizes.append(len(variable["values"]))
     return math.prod(sizes)
 
-
-# --- templates saved while they were built from blocks --------------------------------
 
 _V1_CHOICE = re.compile(r"\{\s*([a-z][a-z0-9_]*(?:\s+OR\s+[a-z][a-z0-9_]*)+)\s*\}")
 _V1_VARIABLE = re.compile(

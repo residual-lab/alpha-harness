@@ -1,13 +1,3 @@
-/**
- * Correlation Breaker (Tools): an Alpha BRAIN says is already in the production pool, re-shaped.
- *
- * The settings are the Alpha's own and are shown as read-only, because the whole idea is to
- * hold everything it was judged on and change only what it is exposed to. Every re-shape is
- * printed in full before anything is queued: a consultant should be able to read what will run.
- * Re-shapes of the user's own sit beside the built-in ones, kept on this computer for every
- * Alpha, and a built-in one can be copied to edit.
- */
-
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { PencilIcon, PlusIcon, Trash2Icon, UnlinkIcon } from 'lucide-react'
@@ -39,7 +29,6 @@ import {
 } from '@/ui/kit'
 import { correlationBreaker, type Reshape } from './api'
 
-/** The user's own re-shapes, kept on this computer and offered for every Alpha. */
 const useReshapes = create<{ reshapes: Reshape[] }>()(
   persist(() => ({ reshapes: [] as Reshape[] }), {
     name: 'alpha-harness-correlation-breaker',
@@ -54,7 +43,6 @@ const useKeptReshapes = keepInHarness(
 )
 
 const CUSTOM = 'custom:'
-/** The heavy-tailed remap people ask for by name, offered as a re-shape of their own. */
 const QUANTILE = 'quantile(alpha, driver = "cauchy", sigma = 1.0)'
 
 function updateReshape(id: string, change: Partial<Reshape>) {
@@ -76,11 +64,9 @@ function removeReshape(id: string) {
 export function CorrelationBreakerScreen() {
   const search = useSearch({ from: '/tools/correlation-breaker' })
   const navigate = useNavigate()
-  // The URL owns which Alpha is open, so a link from the Alpha screen is shareable.
   const alphaId = search.alpha ?? ''
   const [draft, setDraft] = useState(alphaId)
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
-  /** `null` until chosen here: until then Settings' default for new tasks applies. */
   const [chosenCores, setCores] = useState<number | null>(null)
   const cores = useCores(chosenCores)
 
@@ -88,7 +74,6 @@ export function CorrelationBreakerScreen() {
 
   const reshapes = useReshapes((s) => s.reshapes)
   const kept = useKeptReshapes()
-  // Checked as typed, but not on every keystroke.
   const custom = useDebounced(reshapes, 400)
   const query = useQuery({
     queryKey: ['correlation-breaker', alphaId, custom],
@@ -99,12 +84,8 @@ export function CorrelationBreakerScreen() {
   })
   const plan = query.data
   const runnable = useMemo(() => (plan?.recipes ?? []).filter((r) => !r.blocked), [plan])
-  // Only what can run is sent: a ticked re-shape since edited into one that cannot is left out.
   const picked = runnable.filter((r) => chosen.has(r.id)).map((r) => r.id)
 
-  // Each re-shape is ticked when first offered, the point being to try them, and left as the
-  // reader set it after. One that would cost the Alpha Power Pool or single dataset status,
-  // or that has only ever failed here, waits to be asked for.
   const offered = useRef({ alpha: '', ids: new Set<string>() })
   useEffect(() => {
     if (offered.current.alpha !== alphaId) {
@@ -135,7 +116,6 @@ export function CorrelationBreakerScreen() {
   const add = useAddTask(() =>
     correlationBreaker.addTask({ alphaId, recipes: picked, custom: reshapes, cores }),
   )
-  // A typed ID that has not been analysed is not the Alpha the re-shapes below were read from.
   const analysed = draft.trim() === alphaId
 
   const toggle = (id: string) =>
@@ -171,7 +151,6 @@ export function CorrelationBreakerScreen() {
       {alphaId && query.isPending && <Skeleton className="h-64" label="Reading the Alpha" />}
 
       {plan?.expression && (
-        // Read for the Alpha last analysed: faded once another ID is typed, until it is analysed.
         <div
           className={cn(
             'flex flex-col gap-4 transition-opacity',
@@ -186,8 +165,6 @@ export function CorrelationBreakerScreen() {
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
                 <HeldMetrics settings={plan.settings} />
               </div>
-              {/* The biggest lever of all is a settings change, which this tool deliberately
-                  refuses to make. Saying so beats letting it be discovered. */}
               <Notice tone="info" title="A Neutralization sweep is the other half of this">
                 Re-running the same expression at RAM, Statistical or Crowding neutralization often
                 breaks correlation on its own, and needs no new expression at all. That is a
@@ -247,7 +224,6 @@ export function CorrelationBreakerScreen() {
                 title="Could not load your own re-shapes"
               />
             )}
-            {/* Said once, so a dozen cards do not repeat the same two hundred characters. */}
             <pre className="num mb-4 overflow-x-auto rounded-sm border border-hairline bg-canvas p-3 text-body-compact whitespace-pre text-ink-muted">
               {plan.bound}
             </pre>
@@ -271,7 +247,6 @@ export function CorrelationBreakerScreen() {
                   const own = recipe.custom
                     ? reshapes.find((r) => CUSTOM + r.id === recipe.id)
                     : undefined
-                  // Deleted here, still listed until the next check comes back.
                   if (recipe.custom && !own) return null
                   return (
                     <li
@@ -364,7 +339,6 @@ export function CorrelationBreakerScreen() {
                           onChange={(e) => updateReshape(own.id, { code: e.target.value })}
                         />
                       ) : (
-                        // Empty for a grouping this market has none of: nothing to show.
                         recipe.transform && (
                           <pre className="num mt-2 overflow-x-auto rounded-sm border border-hairline bg-canvas p-3 text-body-compact whitespace-pre text-ink-muted">
                             {recipe.transform}
@@ -405,7 +379,6 @@ export function CorrelationBreakerScreen() {
                     </li>
                   )
                 })}
-                {/* Added or copied here, listed once the next check comes back. */}
                 {reshapes
                   .filter((r) => !plan.recipes.some((row) => row.id === CUSTOM + r.id))
                   .map((r) => (
@@ -414,7 +387,6 @@ export function CorrelationBreakerScreen() {
                       <p className="mt-1 text-body-compact text-ink-subtle">Checking…</p>
                     </li>
                   ))}
-                {/* Asked for by name, so where it went is said where it would have been. */}
                 {!reshapes.some((r) => r.code === QUANTILE) && (
                   <li className="rounded-md border border-hairline bg-surface-1 p-3">
                     <div className="flex flex-wrap items-start justify-between gap-3">

@@ -18,13 +18,11 @@ class BackgroundTask(Out):
     id: str
     kind: str
     label: str
-    #: 0..1 where it is knowable.
     progress: float | None
     detail: str
     state: Literal["running", "done", "failed", "cancelled"]
     error: str | None
     elapsed_seconds: float
-    #: Free-form, for the thing that owns the task: a run id, a scope label.
     meta: dict[str, Any]
 
 

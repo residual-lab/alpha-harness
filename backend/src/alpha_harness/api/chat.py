@@ -34,7 +34,6 @@ class ChatOptions(Out):
 class ChatThreadSummary(Out):
     id: int
     title: str
-    #: ``USA/D1/TOP3000``.
     scope: str
     updated_at: str | None
 
@@ -50,7 +49,6 @@ class ChatMessageOut(Out):
     id: int
     role: Literal["user", "assistant"]
     text: str
-    #: ``picks``, ``model``, ``reasoning`` and ``tokens`` on an assistant reply.
     meta: dict[str, Any]
     created_at: str | None
 
@@ -72,10 +70,8 @@ class LLMUsage(Out):
 class ChatReply(Out):
     thread_id: int
     reply: str
-    #: ``{field, why}`` and whatever else the model said about the field.
     picks: list[dict[str, Any]]
     datasets: list[str]
-    #: Field ids the model named that do not exist in the catalogue.
     dropped: list[str]
     catalog_note: str | None
     usage: LLMUsage
@@ -182,7 +178,5 @@ async def say(body: Say, state: State) -> ChatReply:
             dataset_ids=body.dataset_ids,
         )
     except ValueError as exc:
-        # A market with nothing downloaded or an unknown conversation: each phrases itself,
-        # so say it rather than raising a bare 500.
         raise refuse(400, "cannot_answer", str(exc)) from exc
     return ChatReply.model_validate(answered)

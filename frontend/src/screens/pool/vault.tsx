@@ -1,5 +1,3 @@
-/** Syncing alphas from BRAIN, and the counts and background progress that go with it. */
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RefreshCwIcon } from 'lucide-react'
 import { useState } from 'react'
@@ -14,7 +12,6 @@ import { pool } from '@/screens/pool/api'
 import { Button, ErrorNotice, Metric, Notice, Progress, Skeleton } from '@/ui/kit'
 import { Confirm } from '@/ui/overlay'
 
-/** The page's one action: import the alphas created since the last sync, reading only the alpha list. */
 export function SyncAlphasButton() {
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
@@ -52,7 +49,6 @@ export function SyncAlphasButton() {
   )
 }
 
-/** Your alpha counts on BRAIN, the last sync's error, and any import still running. */
 export function AlphaCounts() {
   const overview = useQuery({
     queryKey: ['pool', 'overview'],
@@ -83,7 +79,6 @@ export function AlphaCounts() {
         {brain.data ? (
           <>
             <Metric boxed label="Unsubmitted" value={fmt.int(brain.data['unsubmitted'] ?? 0)} />
-            {/* BRAIN's Submitted tab: every alpha that went live, whether still active or since decommissioned. */}
             <Metric
               boxed
               label="Submitted"
@@ -119,7 +114,6 @@ export function AlphaCounts() {
                   >
                     {t.state === 'failed' ? t.error : t.detail}
                   </span>
-                  {/* Elapsed time, boxed like the Simulation Matrix's batch timers. */}
                   <span className={cn(STAT, 'num shrink-0 text-ink')}>
                     {fmt.duration(t.elapsedSeconds)}
                   </span>

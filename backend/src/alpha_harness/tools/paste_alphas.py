@@ -27,8 +27,6 @@ from ..brain.settings_schema import chosen_labels, resolve_options
 from ..engine.packer import key_of
 from ..labs import fastexpr
 
-#: Every setting a pasted Alpha may give, in the order each is resolved: a market's universes
-#: and neutralizations depend on its region and delay, so those two come first.
 SETTINGS = (
     ("region", "Region"),
     ("delay", "Delay"),
@@ -44,10 +42,7 @@ SETTINGS = (
     ("testPeriod", "Test Period"),
 )
 TITLES = dict(SETTINGS)
-#: Nothing sensible stands in for these: without them there is no market to run in.
 REQUIRED = ("region", "delay", "universe")
-#: What a setting left out takes, as BRAIN's own defaults do. Test Period is left to
-#: :class:`SimulationRequest`, which holds out the app's own.
 DEFAULTS: dict[str, Any] = {
     "language": LANGUAGE,
     "decay": DEFAULT_DECAY,
@@ -64,11 +59,8 @@ def _key(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", text.casefold())
 
 
-#: A setting by its title or its BRAIN name, either spelled any way.
 _SETTING_KEYS = {_key(t): n for n, t in SETTINGS} | {_key(n): n for n, _ in SETTINGS}
-#: Markdown around a label: heading marks, quotes, bullets, numbering, emphasis.
 _DECORATION = re.compile(r"^(?:[#>]+\s*|[-*+]\s+|\d+[.)]\s+)*")
-#: A label is words only, so ``a ? region : b`` is never read as the Region setting.
 _LABEL = re.compile(r"^[A-Za-z][A-Za-z /]*$")
 
 
@@ -82,8 +74,6 @@ def _label_line(raw: str) -> tuple[str, str] | None:
     return _key(label), value.strip().strip("`").strip()
 
 
-#: A ``Title: value`` pair for any setting, anywhere on a line, through Markdown's bold and
-#: backticks: ``**Region:** `USA```, ``Region: USA``, ``maxTrade = ON``.
 _PAIR = re.compile(
     r"(?<![A-Za-z])("
     + "|".join(
@@ -174,7 +164,6 @@ def parse(text: str) -> list[dict[str, Any]]:
             reading, after_heading = True, False
             continue
         if raw.lstrip().startswith("#") and label is None:
-            # A heading opens the next Alpha, unless it heads this one's settings.
             after_heading = "setting" in _key(raw)
             if not after_heading:
                 current = None
@@ -240,8 +229,6 @@ def resolve(schema: dict[str, Any], given: dict[str, str]) -> dict[str, Any]:
                 defaulted.append(title)
             elif name in DEFAULTS:
                 offered = resolve_options(schema, settings).get(name, {}).get("choices")
-                # Left out where BRAIN does not offer the setting at all: Max Position is
-                # not everywhere.
                 if offered and DEFAULTS[name] in [c.get("value") for c in offered]:
                     settings[name] = DEFAULTS[name]
                     defaulted.append(title)
@@ -272,7 +259,6 @@ def resolve(schema: dict[str, Any], given: dict[str, str]) -> dict[str, Any]:
             continue
         found = _choice(resolve_options(schema, settings), name, value)
         if found is None:
-            # Its parent was refused, which is already said; or BRAIN has no list for it.
             if name in REQUIRED and not problems:
                 problems.append(f"BRAIN offers no {title} choices here.")
             continue

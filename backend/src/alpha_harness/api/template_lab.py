@@ -54,7 +54,6 @@ router = APIRouter(prefix="/api/template-lab", tags=["template-lab"])
 
 ORIGIN = "template-lab"
 LIMITS = [POWER_POOL_MAX_OPERATORS, POWER_POOL_MAX_FIELDS]
-#: A saved template's document: its text and its variables.
 DOC_VERSION = 2
 
 
@@ -63,10 +62,7 @@ class FieldsVariable(BaseModel):
 
     kind: Literal["fields"]
     dataset_ids: list[str] = Field(default_factory=list, max_length=500)
-    #: The Data Explorer's filter, for anything beyond the datasets: Region Exclusive,
-    #: coverage, field types. Field types left out follow where the template writes it.
     filter: FieldFilter | None = None
-    #: With matrix and vector fields both searched: what a vector field is reduced with.
     vector_operators: list[str] = Field(default_factory=list, max_length=20)
 
 
@@ -91,23 +87,18 @@ class TemplateTask(BaseModel):
     region: str
     delay: int = Field(ge=0, le=1)
     template: str = Field(default="", max_length=template.MAX_TEXT)
-    #: By name, without the ``$``. Only the ones the template writes are read.
     variables: dict[str, Variable] = Field(default_factory=dict, max_length=64)
-    #: Searched, like the variables. Each needs at least one.
     universes: list[str] = Field(default_factory=list, max_length=20)
     neutralizations: list[str] = Field(default_factory=list, max_length=20)
     investability: list[Literal["none", "max_trade", "max_position"]] = Field(
         default_factory=list, max_length=3
     )
-    #: Held at one value for every simulation.
     decay: int = Field(default=0, ge=0, le=MAX_DECAY)
     truncation: float = Field(default=search.TRUNCATION, ge=0, le=1)
     pasteurization: Literal["ON", "OFF"] = "ON"
     nan_handling: Literal["ON", "OFF"] = "ON"
-    #: ``P{years}Y{months}M0D``, the shape BRAIN's own field takes.
     test_period: str = Field(default=TEST_PERIOD, pattern=TEST_PERIOD_PATTERN)
     cores: int = Field(default=search.MAX_CORES, ge=1, le=search.MAX_CORES)
-    #: Needed to add a task; a preview ignores it.
     simulations: int = Field(default=0, ge=0, le=search.MAX_SIMULATIONS)
     template_name: str = Field(default="Template", max_length=128)
 
@@ -115,20 +106,15 @@ class TemplateTask(BaseModel):
 class OperatorDoc(Out):
     name: str
     category: str
-    #: Its signature as BRAIN publishes it, e.g. ``ts_rank(x, d, constant = 0)``.
     definition: str
     description: str
-    #: The inputs written by position, e.g. ``["x", "lookback"]`` for ``ts_backfill``.
     inputs: list[str]
 
 
 class TemplateLabOptions(Out):
     operators: OperatorsRead
-    #: Every operator a template can call, for the editor's completions and hovers.
     reference: list[OperatorDoc]
-    #: What a variable named one of these starts as.
     presets: dict[str, str]
-    #: The account's vector operators, for a variable searching matrix and vector fields.
     vector: list[str]
     max_simulations: int
 
@@ -138,8 +124,6 @@ class TemplateSummary(Out):
     name: str
     description: str | None
     text: str
-    #: Typed, so every default is filled in: a saved document leaves defaults out, and a
-    #: fields variable without its ``dataset_ids`` broke every screen that read it.
     variables: dict[str, Variable]
     updated_at: str | None
 
@@ -147,24 +131,14 @@ class TemplateSummary(Out):
 class TemplateStats(Out):
     """How large a template's Alphas are, and which kinds of Alpha it makes."""
 
-    #: Fewest and most over the values its variables can take, as Power Pool counts them.
     operators: list[int]
     fields: list[int]
-    #: ``...`` still to be filled with a signal.
     holes: int
-    #: Operators and fields every Alpha still has free under Power Pool's limits; null once
-    #: some Alpha is over them.
     power_pool: list[int] | None
-    #: Power Pool's most operators and unique data fields, what the counts are measured against.
     limits: list[int]
-    #: Every Alpha it makes reads one dataset: BRAIN's single dataset Alpha.
     single_dataset: bool
-    #: Most dataset categories one of its Alphas reads, grouping fields aside: over 2, BRAIN
-    #: counts it toward no Genius pyramid. Null until every field's dataset is known.
     pyramids: int | None = None
-    #: Operators it calls that the account does not have.
     missing: list[str]
-    #: Why it can't be read; the counts are zero then.
     problem: str | None
 
 
@@ -176,7 +150,6 @@ class StatsItem(BaseModel):
 class StatsRequest(BaseModel):
     region: str
     delay: int = Field(ge=0, le=1)
-    #: Every card the Templates panel shows: the built-ins and every saved template.
     templates: list[StatsItem] = Field(default_factory=list, max_length=2000)
 
 
@@ -194,38 +167,25 @@ class TemplateRemoved(Out):
 
 class VariableInfo(Out):
     name: str
-    #: ``fields`` or ``values``; empty while it has no definition.
     kind: str
-    #: Written as an operator, ``$name(...)``.
     operator: bool
-    #: Fields only: what matches in this market, and the types searched.
     fields: FieldCounts | None
     field_types: list[str]
-    #: Values only: how many.
     values: int
     problems: list[str]
 
 
 class TemplateLabPreview(Out):
-    #: The template's own size and kind; null while it can't be read.
     stats: TemplateStats | None
     variables: list[VariableInfo]
-    #: Legal here and downloaded: what Universe can be ticked from.
     universes: list[str]
-    #: What Investability can be ticked from here; Max Position only where BRAIN takes it.
     investability: list[str]
-    #: Different simulations the search space holds; 0 while it can't be planned.
     combinations: int
     sample: list[SampleAlpha]
-    #: Everything blocking a task, and of those, the ones about the template's text and the
-    #: ones about its settings. A variable's own are on the variable.
     problems: list[str]
     template_problems: list[str]
     settings_problems: list[str]
     warnings: list[str]
-
-
-# --- options and saved templates ------------------------------------------------
 
 
 @router.get("/options")
@@ -254,7 +214,6 @@ async def options(state: State, refresh: bool = False) -> TemplateLabOptions:
     )
 
 
-#: What an example writes for each input an operator names.
 _EXAMPLE_INPUTS = {"x": "rank(x)", "d": "20", "lookback": "20", "group": "industry"}
 
 
@@ -274,7 +233,6 @@ def _saved(row: Template) -> TemplateSummary:
     if doc.get("version") == DOC_VERSION:
         text, variables = str(doc.get("text") or ""), dict(doc.get("variables") or {})
     else:
-        # Saved while templates were built from blocks: its skeleton, as text.
         text, variables = template.from_blocks(row.source or "")
     return TemplateSummary.model_validate(
         {
@@ -390,8 +348,6 @@ def _judged(
     return found
 
 
-#: Templates counted between turns of the event loop: about 3 ms for ten seen for the first
-#: time, far less once seen.
 CHUNK = 10
 
 
@@ -420,7 +376,6 @@ async def _stats(
         if market
         else {}
     )
-    # A field this market lacks still has a dataset, as long as every market agrees on it.
     datasets |= await state.queries.sole_datasets([n for n in names if n not in datasets])
     chosen = {
         d
@@ -526,9 +481,6 @@ async def delete_template(template_id: int, state: State) -> TemplateRemoved:
     return TemplateRemoved(removed=template_id)
 
 
-# --- planning a task -------------------------------------------------------------
-
-
 async def _held(state: Any, names: set[str], region: str, delay: int) -> dict[str, set[str]]:
     """Per fixed data field, the universes of this market that have it."""
     held: dict[str, set[str]] = {name: set() for name in names}
@@ -559,7 +511,6 @@ async def _plan(body: TemplateTask, state: Any) -> dict[str, Any]:
         except ParseError as exc:
             template_problems.append(f"The template can't be read: {exc}")
 
-    # -- the settings searched
     schema = await state.metadata.cached_settings_schema()
     if not schema:
         settings_problems.append("BRAIN's settings list is not loaded. Sign in again.")
@@ -584,7 +535,6 @@ async def _plan(body: TemplateTask, state: Any) -> dict[str, Any]:
             "it keeps 70% of its Sharpe under investability constraints."
         )
 
-    # -- the variables
     given = body.variables
 
     def vector_call(op: str) -> bool:
@@ -604,12 +554,10 @@ async def _plan(body: TemplateTask, state: Any) -> dict[str, Any]:
     if len(used) > template.MAX_VARIABLES:
         template_problems.append(f"A template holds at most {template.MAX_VARIABLES} variables.")
     defined = template.assigned(tree) if tree is not None else set()
-    # Counted over the universes ticked, or every one on offer until some are.
     searched = universes or offered
 
     infos: list[dict[str, Any]] = []
     space_variables: list[dict[str, Any]] = []
-    #: Fixed data fields read, and the variable whose values read each (None: the template).
     reads: dict[str, set[str | None]] = {}
     for name in template.data_names(tree, defined) if tree is not None else []:
         reads.setdefault(name, set()).add(None)
@@ -675,7 +623,6 @@ async def _plan(body: TemplateTask, state: Any) -> dict[str, Any]:
                 }
             )
 
-    # -- fixed data fields: each has to exist here, and a universe without one is left out
     held = await _held(state, set(reads), body.region, body.delay) if reads and searched else {}
 
     def problems_of(reader: str | None) -> list[str]:
@@ -684,7 +631,6 @@ async def _plan(body: TemplateTask, state: Any) -> dict[str, Any]:
         return next(i for i in infos if i["name"] == reader)["problems"]
 
     operator_names = {str(o.get("name")) for o in operators}
-    #: Operators written where a field goes, by who wrote them: ``$ts_op`` used as an input.
     misplaced: dict[str | None, list[str]] = {}
     for name, readers in reads.items() if searched else ():
         if held.get(name):
@@ -740,7 +686,6 @@ async def _plan(body: TemplateTask, state: Any) -> dict[str, Any]:
     sample: list[SampleAlpha] = []
     if not problems:
         picks = template.field_choices(space)
-        # A draw can land two variables on one field, so it is given a few more tries.
         sample = preview_samples(
             lambda rng: template.draw(search.RandomTrial(rng), run, picks)[1], tries=25
         )
@@ -798,6 +743,5 @@ async def add_task(body: TemplateTask, state: State) -> AddedTask:
         batch_size=per_round,
         template_source=body.template.strip(),
         template_name=body.template_name.strip() or "Template",
-        # No test period leaves no train years to score, so the whole period is scored.
         objective="sharpe" if body.test_period == "P0Y0M0D" else None,
     )

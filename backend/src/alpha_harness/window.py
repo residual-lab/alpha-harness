@@ -17,7 +17,6 @@ import sys
 import webbrowser
 from pathlib import Path
 
-#: The browsers that take ``--app``, as each system names its default.
 WINDOWS_EXES = ("chrome.exe", "msedge.exe", "brave.exe", "chromium.exe", "vivaldi.exe")
 MAC_BUNDLES = (
     "com.google.chrome",
@@ -26,7 +25,6 @@ MAC_BUNDLES = (
     "org.chromium.chromium",
     "com.vivaldi.vivaldi",
 )
-#: A Linux default is a ``.desktop`` id; each word it can contain, and the commands it names.
 LINUX_COMMANDS = {
     "chrome": ("google-chrome-stable", "google-chrome"),
     "chromium": ("chromium", "chromium-browser"),
@@ -34,13 +32,8 @@ LINUX_COMMANDS = {
     "brave": ("brave-browser", "brave"),
     "vivaldi": ("vivaldi-stable", "vivaldi"),
 }
-#: Where Windows records the browser a person chose for each scheme.
 WINDOWS_ASSOCIATIONS = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations"
-#: The executable a shell ``open`` command runs, quoted or not: an unquoted path may itself
-#: hold spaces, so it runs to ``.exe`` rather than to the first space.
 WINDOWS_OPENER = re.compile(r'^\s*(?:"([^"]+)"|(.+?\.exe)\b)', re.IGNORECASE)
-#: Lets a process leave the job the Windows launcher runs the app in. A browser started
-#: inside it would be killed when Alpha Harness quits, taking the reader's other windows too.
 BREAKAWAY = 0x01000000
 
 
@@ -52,8 +45,6 @@ def open_window(url: str) -> None:
             detached(command)
             return
         except OSError:
-            # An older Windows launcher's job refuses the breakaway; a tab is what it
-            # always opened, so that is no worse than before.
             pass
     webbrowser.open(url)
 
@@ -92,24 +83,20 @@ def _app_command(url: str) -> list[str] | None:
 
 
 def _windows(url: str) -> list[str] | None:
-    # Narrowed in the positive branch, which is what tells a type checker winreg exists.
     if sys.platform == "win32":
         import winreg
 
-        # https first; a machine with no choice recorded for it may still have one for http.
         for scheme in ("https", "http"):
             choice = rf"{WINDOWS_ASSOCIATIONS}\{scheme}\UserChoice"
             try:
                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, choice) as key:
                     prog_id = str(winreg.QueryValueEx(key, "ProgId")[0])
-                # What the shell runs, e.g. `"C:\...\chrome.exe" --single-argument %1`.
                 opener = winreg.QueryValue(
                     winreg.HKEY_CLASSES_ROOT, rf"{prog_id}\shell\open\command"
                 )
             except OSError:
                 continue
             if match := WINDOWS_OPENER.match(opener):
-                # Some browsers register `%ProgramFiles%\...`, which only the shell expands.
                 exe = Path(os.path.expandvars(match.group(1) or match.group(2)))
                 if exe.name.lower() in WINDOWS_EXES and exe.exists():
                     return [str(exe), f"--app={url}"]
@@ -122,7 +109,6 @@ def _mac(url: str) -> list[str] | None:
         Path.home()
         / "Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist"
     )
-    # No record at all means nothing was ever chosen: Safari, which has no app windows.
     with preferences.open("rb") as handle:
         handlers = plistlib.load(handle).get("LSHandlers", [])
     for handler in handlers:
@@ -134,14 +120,12 @@ def _mac(url: str) -> list[str] | None:
             continue
         if bundle not in MAC_BUNDLES:
             return None
-        # -n: a new copy that hands the window to the running browser, in its profile.
         return ["open", "-n", "-b", bundle, "--args", f"--app={url}"]
     return None
 
 
 def _linux(url: str) -> list[str] | None:
     desktop = ""
-    # xdg-settings is empty on some desktops; the https handler says the same thing.
     for asked in (
         ["xdg-settings", "get", "default-web-browser"],
         ["xdg-mime", "query", "default", "x-scheme-handler/https"],

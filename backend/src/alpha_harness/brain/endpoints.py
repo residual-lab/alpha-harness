@@ -33,22 +33,13 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-# Endpoints pinned to a non-default Accept version.
-V_SETTINGS_SCHEMA = "4.0"  # OPTIONS /simulations
-#: GET /data-fields with all four scope params. Unpaginated in practice: tens of thousands
-#: of rows arrive in one response.
+V_SETTINGS_SCHEMA = "4.0"
 V_FIELDS_ALL = "3.0"
-V_ALPHA_LIST = "4.0"  # GET /users/{id}/alphas
-#: GET /users/self/alphas/summary. Undocumented; 4.0 returns {unsubmitted, active,
-#: decommissioned} where 2.0 returns {is, os, prod}.
+V_ALPHA_LIST = "4.0"
 V_ALPHA_SUMMARY = "4.0"
 
-#: Daily submitted-Alpha counts, the series behind BRAIN's own "Submitted Alphas".
 SUBMISSIONS_PATH = "/users/self/activities/submissions"
 
-#: The simulation types this application sends; their per-type settings trees are merged in.
-#: Region-agnostic is included because its only region, ``ALL``, appears nowhere else — so
-#: merging the two trees is what makes "all regions at once" a market a user can choose.
 SIMULATION_TYPES = ("REGULAR", "REGION_AGNOSTIC")
 
 
@@ -89,8 +80,6 @@ class BrainEndpoints:
     def __init__(self, client: BrainClient) -> None:
         self.client = client
 
-    # -- authentication ------------------------------------------------
-
     async def get_captcha(self) -> Challenge:
         """Fetch an ALTCHA proof-of-work challenge."""
         r = await self.client.request("GET", "/captcha")
@@ -114,13 +103,11 @@ class BrainEndpoints:
         if r.status == 401:
             error = self.client.to_error("GET", "/authentication", r)
             if isinstance(error, BrainVerificationRequired):
-                # Not "no session": the session needs a browser check first.
                 raise error
             return None
         if r.status == 204:
             return None
         if r.status == 429 or r.status >= 500:
-            # Throttled or down, not signed out: callers must not drop the session for it.
             raise self.client.to_error("GET", "/authentication", r)
         if r.status >= 400 or not isinstance(r.body, dict):
             return None
@@ -131,7 +118,6 @@ class BrainEndpoints:
         try:
             await self.client.request("DELETE", "/authentication", raise_for_status=False)
         except BrainError as exc:
-            # Offline: BRAIN lets the session lapse on its own; signing out must not wait for it.
             log.info("brain.logout_unsent", error=str(exc))
         finally:
             self.client.clear_cookies()
@@ -142,8 +128,6 @@ class BrainEndpoints:
         if r.status >= 400 or not isinstance(r.body, dict):
             return {}
         return r.body
-
-    # -- platform metadata ----------------------------------------------
 
     async def settings_schema(self) -> dict[str, Any]:
         """``OPTIONS /simulations`` at 4.0, resolved for the types this application sends.
@@ -179,8 +163,6 @@ class BrainEndpoints:
         raw = r.body if isinstance(r.body, list) else []
         return [Operator.model_validate(o) for o in raw]
 
-    # -- simulations -----------------------------------------------------
-
     async def create_simulation(
         self, payload: SimulationRequest | list[SimulationRequest]
     ) -> BrainResponse:
@@ -198,7 +180,6 @@ class BrainEndpoints:
             body = payload.to_wire()
         r = await self.client.request("POST", "/simulations", json_body=body)
         if r.status != 201:
-            # Only a 201 started a simulation; a redirect (say, to sign-in) did not.
             raise BrainServiceUnavailable(f"POST /simulations answered {r.status}", status=r.status)
         return r
 
@@ -219,8 +200,6 @@ class BrainEndpoints:
             "DELETE", f"/simulations/{simulation_id}", raise_for_status=False
         )
         return r.status < 400 and not (isinstance(r.body, list) and r.body)
-
-    # -- alphas ----------------------------------------------------------
 
     async def get_alpha(self, alpha_id: str) -> Alpha:
         r = await self.client.request("GET", f"/alphas/{alpha_id}")
@@ -269,16 +248,6 @@ class BrainEndpoints:
         r = await self.client.request("PATCH", f"/alphas/{alpha_id}", json_body=properties)
         return r.body if isinstance(r.body, dict) else {}
 
-    # -- the alpha pool --------------------------------------------------
-    #
-    # Listing needs ``version=4.0`` and the filter DSL of
-    # :mod:`alpha_harness.brain.filters`, appended to the path rather than passed as a
-    # params dict — a dict helper encodes the operator into the value and the server then
-    # matches nothing.
-    #
-    # There is deliberately no ``submit`` here: submission is irreversible, and the absence
-    # of the method is the guarantee that no code path reaches it by mistake.
-
     async def list_alphas(self, query: AlphaQuery) -> dict[str, Any]:
         """One page of your alphas, with the total match count."""
         r = await self.client.request("GET", query.path(), version=V_ALPHA_LIST)
@@ -295,8 +264,6 @@ class BrainEndpoints:
         r = await self.client.request("GET", "/users/self/alphas/summary", version=V_ALPHA_SUMMARY)
         return r.body if isinstance(r.body, dict) else {}
 
-    # -- competitions ----------------------------------------------------
-
     async def competitions(self) -> list[dict[str, Any]]:
         """Every competition, past and ongoing, with this account's ``status`` in each."""
         r = await self.client.request("GET", "/competitions")
@@ -308,12 +275,6 @@ class BrainEndpoints:
         r = await self.client.request("GET", f"/competitions/{competition_id}")
         return r.body if isinstance(r.body, dict) else {}
 
-    # -- data catalog ----------------------------------------------------
-
-    #: A market's fields are ~40 MB, and eight scopes download at once. Measured on a first
-    #: sync: every USA delay-1 scope (76,519 fields) blew the client's ordinary 30 s read and
-    #: only landed on its fourth attempt — ``fetch_s=114`` for a transfer that succeeds in
-    #: about forty. The retries were pure waste; this is the ceiling they were hitting.
     ALL_FIELDS_TIMEOUT = 120.0
 
     async def list_data_fields_all(self, **params: Any) -> list[BulkField]:
@@ -333,9 +294,6 @@ class BrainEndpoints:
         )
         if not isinstance(r.body, bytes):
             return []
-        # Peek at the head instead of decoding twice: an envelope would otherwise only
-        # announce itself by failing partway through 40 MB, and stripping the whole body
-        # to find its first byte would copy all of it.
         if r.body[:64].lstrip().startswith(b"{"):
             return BULK_FIELDS_ENVELOPE.decode(r.body).results
         return BULK_FIELDS.decode(r.body)
@@ -370,8 +328,6 @@ class BrainEndpoints:
             if len(page) < ALL_FIELDS_PAGE:
                 return out
             offset += ALL_FIELDS_PAGE
-        # Still handing out full pages at the ceiling: there is more than can be read this
-        # way. Said rather than swallowed — a quietly short catalog is worse than a failed sync.
         raise BrainError(
             f"{dataset_id} has more than {ALL_FIELDS_CEILING:,} fields, which is as far "
             "as BRAIN will page this market."
@@ -411,8 +367,12 @@ class BrainEndpoints:
         unique = {q["name"]: q for q in listed if isinstance(q, dict) and q.get("name")}
         return sorted(unique.values(), key=lambda q: q.get("startDate") or "", reverse=True)
 
-    #: A region's datasets take eight to sixteen seconds, longer than the client's
-    #: ordinary timeout allows for. BRAIN itself gives up at thirty with a 504.
+    async def pyramids_completed(self) -> int | None:
+        """The quarter's completed pyramids as BRAIN's Genius page counts them, if it says."""
+        body = (await self.client.request_retrying("GET", "/users/self/consultant/summary")).body
+        count = (((body or {}).get("performance") or {}).get("current") or {}).get("pyramidCount")
+        return count if isinstance(count, int) and not isinstance(count, bool) else None
+
     ALL_SETS_TIMEOUT = 45.0
 
     async def submission_activity(self) -> list[tuple[str, int]]:

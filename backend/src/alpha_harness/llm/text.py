@@ -4,11 +4,8 @@ import json
 import re
 from typing import Any
 
-#: Roughly four characters per token. Only used to warn before a call, never to bill.
 CHARS_PER_TOKEN = 4
 
-#: A fenced block in a reply, tried when the whole reply is not JSON: some models wrap it in
-#: one even when asked for JSON alone.
 FENCE = re.compile(r"```(?:ya?ml|json)?\s*\n(.*?)```", re.DOTALL)
 
 

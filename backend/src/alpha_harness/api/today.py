@@ -48,7 +48,6 @@ class You(Out):
     email: str | None
     user_id: str | None
     full_name: str | None
-    #: BRAIN's permission codes for the account, as it sends them.
     permissions: list[str]
     can_run_ten_at_once: bool
     verification_url: str | None
@@ -59,9 +58,7 @@ class TodaySimulations(Out):
     used: int
     remaining: int
     queued: int
-    #: What is genuinely still going to waste: not yet run and not yet claimed.
     unspoken: int
-    #: False means "assumed from your allowance", true means "the platform told us".
     exact: bool
     resets_in_seconds: int
     resets_at: str
@@ -74,7 +71,6 @@ class Assistant(Out):
     enabled_keys: int
     requests_remaining_today: int
     budget: list[LLMBudget]
-    #: The soonest any set-up model's day turns over, or null with none set up.
     resets_in_seconds: int | None
     headline: str
 
@@ -84,7 +80,6 @@ class CatalogReadiness(Out):
     synced: bool
     fields: int
     running: SyncRunRow | None
-    #: Some other market is downloaded, so the labs are not blocked outright.
     any_synced: bool
 
 
@@ -111,7 +106,6 @@ class Bar(Out):
     resets_in_seconds: int
 
 
-#: A focused run: about half an hour over eight cores, rather than the hours a whole day takes.
 DEFAULT_RUN = 500
 
 
@@ -121,9 +115,7 @@ class TodayRunRequest(BaseModel):
 
 class TodayRun(Out):
     tasks: list[AddedTask]
-    #: At most this many: a Fields Sampler stops once no swap leads anywhere new.
     simulations: int
-    #: Every fallback and shortfall, each with its reason.
     notes: list[str]
 
 
@@ -133,8 +125,6 @@ async def today(
     region: str = "USA",
     delay: int = 1,
     universe: str = "TOP3000",
-    # Aliased like the catalog's scope: one spelling on the wire, so the frontend has one
-    # scope-to-query-string helper rather than one per route.
     instrument_type: Annotated[str, Query(alias="instrumentType")] = INSTRUMENT_TYPE,
 ) -> Today:
     """Everything the first screen needs, in one call."""
@@ -143,7 +133,6 @@ async def today(
     keys = await state.llm.keys.list_keys()
     enabled_keys = [k for k in keys if k.enabled]
 
-    # The linear flow. Each step is a thing to do, never a thing to choose between.
     if not session.authenticated:
         step = "sign-in"
     elif not enabled_keys:
@@ -334,8 +323,6 @@ async def _catalog(
     try:
         synced = await state.queries.synced_tuples()
     except Exception:  # noqa: BLE001
-        # A catalog that will not open is diagnosed on the data screen; here it simply
-        # means nothing is downloaded yet.
         synced = []
 
     match = next(
@@ -365,8 +352,6 @@ async def _catalog(
 
 async def _you(state: State, session: Any, stored_email: str | None) -> dict[str, Any]:
     granted = list(session.permissions or [])
-    # Falling back to the local part of the email keeps the greeting working when the
-    # profile is unavailable, rather than showing an account id to someone new.
     full_name = session.full_name
     if not full_name and session.authenticated:
         await state.auth.get_user_profile()
@@ -380,8 +365,6 @@ async def _you(state: State, session: Any, stored_email: str | None) -> dict[str
         "userId": session.user_id,
         "fullName": full_name or session.user_id,
         "permissions": granted,
-        # Surfaced separately because it is the one that decides whether a day's work
-        # takes hours or weeks.
         "canRunTenAtOnce": "MULTI_SIMULATION" in granted,
         "verificationUrl": session.verification_url,
     }
@@ -392,7 +375,6 @@ async def simulations_today(state: State) -> dict[str, Any]:
     used = await state.tracker.used_today()
     snapshot = await state.tracker.latest_quota()
 
-    # The platform's own figure wins whenever we have one from today.
     exact = False
     limit, remaining = allowance, max(0, allowance - used)
     if snapshot is not None and snapshot.remaining is not None:
@@ -404,8 +386,6 @@ async def simulations_today(state: State) -> dict[str, Any]:
 
     resets_in = seconds_until_reset(tz=PLATFORM_TZ)
     engine = await state.engine.status()
-    # Queued work has not been sent, so it is not in ``used`` — but it is spoken for, and
-    # counting it as waste would tell someone who just queued their day they did nothing.
     queued = int(engine.get("queuedTotal") or 0)
     unspoken = max(0, remaining - queued)
 

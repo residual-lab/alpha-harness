@@ -1,7 +1,3 @@
-/**
- * Every submittable Alpha from every task, on the same pane a single task's results use.
- */
-
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { PlayIcon, SearchIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -21,10 +17,8 @@ import { type Column, DataTable, type Sort } from '@/ui/table'
 
 type SubmissionPick = components['schemas']['SubmissionPick']
 type Blocked = components['schemas']['Blocked']
-/** A blocked Alpha that passes if submitted first, beside the pick it would go ahead of. */
 type PassesFirst = Blocked & { turn: number; bySharpe: number | null | undefined }
 
-/** A task's columns, minus Checks Failed — every row here has none — plus the task. */
 const OFFER = [...TASK_OFFER.filter((k) => k !== 'failedChecks'), 'taskName']
 
 const DEFAULTS = [
@@ -43,7 +37,6 @@ const DEFAULTS = [
   'testFitness',
 ]
 
-/** The settings an Alpha can be picked by, as the table shows them. */
 const PICKS = [
   { key: 'region', label: 'Region', text: (v: string) => v },
   { key: 'delay', label: 'Delay', text: (v: string) => `D${v}` },
@@ -57,7 +50,6 @@ const PICKS = [
 ] as const
 type PickKey = (typeof PICKS)[number]['key']
 
-/** Bounds as typed; `div` converts the display unit to the fraction BRAIN's figures are in. */
 const BOUNDS = [
   { key: 'sharpe', label: 'Sharpe', div: 1 },
   { key: 'fitness', label: 'Fitness', div: 1 },
@@ -74,11 +66,9 @@ const BOUNDS = [
 type BoundKey = (typeof BOUNDS)[number]['key']
 type Bounds = Partial<Record<BoundKey, { min: string; max: string }>>
 
-/** A Sharpe beyond belief in any period: a straight line or a step, not a signal. */
 const implausible = (r: RankedAlpha) =>
   [r.sharpe, r.trainSharpe, r.testSharpe].some((v) => v != null && Math.abs(v) > IMPLAUSIBLE_SHARPE)
 
-/** A typed bound, or null while the box is empty or not a number. */
 const bound = (text: string | undefined) => {
   const value = Number.parseFloat(text ?? '')
   return text == null || text.trim() === '' || Number.isNaN(value) ? null : value
@@ -97,8 +87,6 @@ export function SubmittableAlphas({
   openAlpha: string | null
 }) {
   const query = useQuery({ queryKey: ['submittable-alphas'], queryFn: labTasks.submittable })
-  // Its own key, refreshed at most every 30s: reading every task's Alphas takes seconds on a
-  // large account, too long to redo on each of the Tasks screen's two-second updates.
   useRefetchOn('studies', ['submittable-alphas'], 30_000)
   const [sort, setSort] = useState<Sort>({ key: 'sharpe', desc: true })
   const [search, setSearch] = useState('')
@@ -129,8 +117,6 @@ export function SubmittableAlphas({
       }),
     [quietBounds],
   )
-  // Power Pool Correlation is measured on request, and costs seconds on a large account: only
-  // while a bound asks for it.
   const pool = usePowerPool(
     useMemo(
       () =>
@@ -148,8 +134,6 @@ export function SubmittableAlphas({
           : (row[key] ?? null),
     [pool.by],
   )
-  // Every filter at once (AND). A bound leaves out the Alphas without that figure yet: they
-  // cannot be shown to meet it, so they are counted beside the bounds instead.
   const rows = useMemo(() => {
     const needle = quietSearch.trim().toLowerCase()
     return all.filter((r, i) => {
@@ -344,11 +328,6 @@ const FIRST_COLUMNS: Column<PassesFirst>[] = [
   },
 ]
 
-/**
- * Submits greedily without submitting: best After-Cost Sharpe first, each pick joining its
- * region's Power Pool before the rest are judged again, as they would be after a real
- * submission and a Portfolio sync.
- */
 function SubmissionOrder({
   alphaIds,
   onOpenAlpha,

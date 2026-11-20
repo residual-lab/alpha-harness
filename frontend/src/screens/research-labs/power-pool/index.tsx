@@ -1,5 +1,3 @@
-/** LLM Power Pool Lab: an LLM writes Power Pool Alphas for your datasets while the task runs in Tasks. */
-
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -53,18 +51,13 @@ interface PowerPoolDraft {
   universe: string
   datasetIds: string[]
   fieldFilter: FieldFilterState | null
-  /** `null` until chosen in the form: until then Settings' default applies. */
   cores: number | null
   simulations: number | null
   model: string | null
   onlyModel: boolean
-  /** Empty keeps every neutralization BRAIN offers for the market. */
   neutralizations: string[]
-  /** Empty draws from every downloaded universe of the market. */
   universes: string[]
-  /** The user's own idea for every LLM call to test; empty lets it explore. */
   hypothesis: string
-  /** Ask the LLM to use this quarter's unused operators where they fit. */
   favourUnused: boolean
 }
 
@@ -87,9 +80,6 @@ const useDraft = create<PowerPoolDraft>()(
     }),
     {
       name: 'alpha-harness-power-pool-lab',
-      // Version 1 leaves cores unchosen, so Settings' default for new tasks applies.
-      // Version 2 adds universes, none chosen: every downloaded one, as before.
-      // Version 3 adds the hypothesis, empty: the LLM explores, as before.
       version: 3,
       migrate: (stored, version) => ({
         ...(stored as PowerPoolDraft),
@@ -120,7 +110,6 @@ export function PowerPoolLabScreen() {
       ? draft.model
       : (options.data?.defaultModel ?? null)
 
-  // BRAIN's legal list for this market; the LLM draws from whatever is chosen, or all of it.
   const scopeOptions = useScopeOptions({
     instrumentType: 'EQUITY',
     region: draft.region,
@@ -128,11 +117,9 @@ export function PowerPoolLabScreen() {
     universe: draft.universe,
   })
 
-  // The Dashboard's own read of the quarter, asked for only once the option is on.
   const usage = useQuery({ ...operatorUsage, enabled: draft.favourUnused })
   const unused = usage.data?.operators.filter((o) => o.alphas === 0).map((o) => o.name) ?? []
   const [showUsage, setShowUsage] = useState(false)
-  // Never added without the operators it was asked to favour.
   const usageBlocked = !draft.favourUnused
     ? null
     : usage.isError

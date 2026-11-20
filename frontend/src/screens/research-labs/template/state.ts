@@ -1,5 +1,3 @@
-/** The Template Lab draft: the template being written, its variables and the task's settings. */
-
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import {
@@ -16,36 +14,24 @@ import type { Investability, VariableDef } from './api'
 export interface TemplateDraft {
   region: string
   delay: number
-  /** The template as typed, `$variables` and all. */
   text: string
-  /** Definitions given here, by name without the `$`. A name without one starts from its
-   *  preset, or from the dataset, subcategory or category it is named after. */
   variables: Record<string, VariableDef>
-  /** Searched, like the variables. Nothing is ticked until the user ticks it. */
   universes: string[]
   neutralizations: string[]
   investability: Investability[]
-  /** As typed, so a number half-way through being typed is not snapped back. */
   decay: string
   truncation: string
   pasteurization: 'ON' | 'OFF'
   nanHandling: 'ON' | 'OFF'
   testYears: string
   testMonths: string
-  /** `null` until chosen in the form: until then Settings' default applies. */
   cores: number | null
-  /** `null` until the user assigns them: a task always has simulations chosen on purpose. */
   simulations: number | null
-  /** The saved template open, or `null` for a new one. */
   templateId: number | null
   name: string
-  /** Changed since it was opened or saved. */
   dirty: boolean
-  /** The template as it was opened or last saved: what Reset puts back. */
   opened: { text: string; variables: Record<string, VariableDef> }
-  /** The variable whose fields are being chosen in the Data Explorer, kept across a reload. */
   picking: string | null
-  /** The same template, typed or built from blocks. */
   view: 'code' | 'blocks'
 }
 
@@ -57,7 +43,6 @@ interface Actions {
     variables: Record<string, VariableDef>,
   ) => void
   write: (text: string) => void
-  /** `null` drops the definition, so the name starts from its default again. */
   define: (name: string, variable: VariableDef | null) => void
   saved: (templateId: number, name: string) => void
 }
@@ -86,7 +71,6 @@ const DRAFT: TemplateDraft = {
   view: 'code',
 }
 
-/** Every variable with its defaults filled in. */
 function whole(variables: Record<string, VariableDef> | undefined): Record<string, VariableDef> {
   return Object.fromEntries(
     Object.entries(variables ?? {}).map(([name, v]) => [
@@ -122,9 +106,6 @@ export const useTemplateLab = create<TemplateDraft & Actions>()(
     }),
     {
       name: 'alpha-harness-template-lab',
-      // Version 3 types templates; a draft of blocks keeps only its market and its size.
-      // Version 4 repairs a version 3 draft holding a variable opened from a saved template
-      // without its defaults: a fields variable with no `dataset_ids` failed the whole screen.
       version: 4,
       migrate: (stored, version) => {
         const old = (stored ?? {}) as Partial<TemplateDraft>

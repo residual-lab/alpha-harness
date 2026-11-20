@@ -32,12 +32,9 @@ class SuperTask(Out):
     universe: str
     neutralization: str
     selection_limit: int = Field(default=30, ge=SUPER_ALPHA_MIN_SELECTION, le=200)
-    #: ``BOTH`` runs every pairing under each Component Activation.
     activation: Literal["IS", "OS", "BOTH"] = "BOTH"
     cores: int = Field(default=SUPER_ALPHA_SLOTS, ge=1, le=SUPER_ALPHA_SLOTS)
     run: bool = False
-    #: The selections and combos to cross: built-in, edited or the consultant's own. Left out,
-    #: every built-in one.
     selections: list[Recipe] | None = Field(default=None, max_length=50)
     combos: list[Recipe] | None = Field(default=None, max_length=50)
 
@@ -101,7 +98,6 @@ async def add_task(body: SuperTask, state: State) -> AddedTask:
             raise refuse(422, f"no_{kind}", f"Tick at least one {kind}.")
         names = [r.name for r in chosen]
         if len(set(names)) < len(names):
-            # A result is named for its selection and combo, so two of one name read as one.
             raise refuse(422, f"duplicate_{kind}", f"Two {kind}s share a name: rename one.")
     found = super_alpha.candidates(
         region=body.region,

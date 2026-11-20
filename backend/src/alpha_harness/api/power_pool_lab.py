@@ -38,19 +38,13 @@ class PowerPoolRequest(BaseModel):
     universe: str
     dataset_ids: list[str] = Field(default_factory=list, max_length=50)
     model: str | None = None
-    #: Never switch to another model when ``model`` cannot answer: wait for it instead.
     only_model: bool = False
-    #: What the LLM draws from. Empty is refused: see ``NO_NEUTRALIZATION``.
     neutralizations: list[str] = Field(default_factory=list, max_length=20)
-    #: The universes each Alpha is drawn from. Empty means every downloaded one.
     universes: list[str] = Field(default_factory=list, max_length=20)
     cores: int = Field(default=search.MAX_CORES, ge=1, le=search.MAX_CORES)
     simulations: int = Field(default=0, ge=0, le=search.MAX_SIMULATIONS)
-    #: The Data Explorer's filter the datasets were chosen under: only fields it shows are used.
     field_filter: FieldFilter | None = None
-    #: An idea of the consultant's own for every call to test; empty lets the LLM explore.
     hypothesis: str = Field(default="", max_length=2000)
-    #: This quarter's unused operators, for the LLM to prefer; empty leaves the choice to it.
     favour_operators: list[Annotated[str, Field(max_length=64)]] = Field(
         default_factory=list[str], max_length=300
     )
@@ -58,7 +52,6 @@ class PowerPoolRequest(BaseModel):
 
 class PowerPoolModel(Out):
     id: str
-    #: How the request names it: provider and id together.
     ref: str
     provider: str
     remaining_today: int
@@ -104,7 +97,6 @@ async def _plan(body: PowerPoolRequest, state: Any) -> dict[str, Any]:
     operators = await account_operators(state, refresh=False)
     if not operators:
         problems.append(OPERATORS_UNREAD)
-    # Only operators the prompt lists: a name it does not would point the LLM nowhere.
     listed = operator_table(operators)
     favour = [name for name in dict.fromkeys(body.favour_operators) if name in listed]
     if not body.dataset_ids:
@@ -130,7 +122,6 @@ async def _plan(body: PowerPoolRequest, state: Any) -> dict[str, Any]:
                 f"{body.delay}. Sync it in the Data Explorer, or choose another."
             )
         universes = chosen
-    # The LLM draws from whichever the reader chose, in BRAIN's order.
     offered = [str(n) for n in choices(legal, "neutralization") if n != "NONE"]
     wanted = set(body.neutralizations)
     neutralizations = [n for n in offered if n in wanted]

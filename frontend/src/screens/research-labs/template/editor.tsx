@@ -1,10 +1,3 @@
-/**
- * The template editor: CodeMirror, with Fast Expression coloured the way VS Code's Dark+ theme
- * colours code, bracket pairs coloured by depth, completions for operators, `$variables`,
- * grouping and data fields, hovers that document whatever is under the pointer, and the
- * preview's problems drawn on the text they are about.
- */
-
 import {
   acceptCompletion,
   autocompletion,
@@ -74,7 +67,6 @@ import {
 } from './fast-expression'
 import { namesIn } from './variables'
 
-/** What the editor reads at the moment it is asked: kept in a ref, so nothing rebuilds it. */
 interface Live {
   reference: OperatorDoc[]
   presets: Record<string, string>
@@ -84,7 +76,6 @@ interface Live {
   onChange: (text: string) => void
 }
 
-/** One colour per kind of name; the rest is VS Code's Dark+ and its bracket pair colours. */
 const COLOUR = {
   operator: '#dcdcaa',
   matrix: '#9cdcfe',
@@ -174,7 +165,6 @@ const theme = EditorView.theme(
     },
     '.cm-fx-doc code': { fontFamily: 'var(--font-mono)', color: '#dcdcaa', whiteSpace: 'pre-wrap' },
     '.cm-fx-doc .cm-fx-kind': { color: '#9d9d9d', fontSize: '12px' },
-    // Only while typing here: left behind, it would sit over the editor.
     '&:not(.cm-focused) .cm-fx-signature': { display: 'none' },
     '.cm-fx-doc code strong': { color: '#ffffff', fontWeight: '700', textDecoration: 'underline' },
     '.cm-fx-doc p': { margin: '0', lineHeight: '1.5' },
@@ -185,22 +175,13 @@ const theme = EditorView.theme(
   { dark: true },
 )
 
-// --- reading the document -------------------------------------------------------------
-
-/** Redraws the names once a field's type arrives. */
 const recolour = StateEffect.define<null>()
 
-/**
- * Colours a local's uses like its definition, and a field by its catalog type, which the text
- * alone cannot tell: a VECTOR or GROUP field reads differently from a MATRIX one.
- */
 function nameColours() {
   return ViewPlugin.fromClass(
     class {
       decorations: DecorationSet
       gone = false
-      /** Names in the text with no type asked yet: looked up once typing pauses, so the
-       *  `c`, `cl`, `clo` on the way to `close` are never asked. */
       unknown = new Set<string>()
       pause: ReturnType<typeof setTimeout> | undefined
       readonly view: EditorView
@@ -261,10 +242,8 @@ const MARK = {
   group: Decoration.mark({ class: 'cm-fx-group' }),
 }
 
-/** A field's type by name, once its lookup has answered. */
 const typed = new Map<string, string | null>()
 
-/** The word under `pos`, `$` included. */
 function wordAt(view: EditorView, pos: number): { from: number; to: number; text: string } | null {
   const line = view.state.doc.lineAt(pos)
   for (const m of line.text.matchAll(/\$?[A-Za-z_]\w*|\.\.\./g)) {
@@ -274,8 +253,6 @@ function wordAt(view: EditorView, pos: number): { from: number; to: number; text
   }
   return null
 }
-
-// --- what the editor tells the reader ---------------------------------------------------
 
 function element(tag: string, text: string, className?: string): HTMLElement {
   const node = document.createElement(tag)
@@ -299,8 +276,6 @@ function operatorDoc(op: OperatorDoc): HTMLElement {
   ])
 }
 
-/** The call the caret is inside, and which of its inputs it is on, read back from the caret
- *  over the code alone: a `;` or the start of the text ends the search. */
 function callAt(text: string, pos: number): { name: string; from: number; input: number } | null {
   const src = code(text)
   let depth = 0
@@ -321,7 +296,6 @@ function callAt(text: string, pos: number): { name: string; from: number; input:
   return null
 }
 
-/** `ts_rank(x, d)` with the input being typed in bold, so a lookback is never put in x's place. */
 function signature(op: OperatorDoc, input: number): HTMLElement {
   const line = document.createElement('code')
   const inputs = inputsOf(op)
@@ -336,7 +310,6 @@ function signature(op: OperatorDoc, input: number): HTMLElement {
   return box
 }
 
-/** The signature of the call the caret is in, above it while typing. */
 const signatures = (live: { current: Live }) =>
   StateField.define<Tooltip | null>({
     create: () => null,
@@ -371,16 +344,12 @@ function describe(name: string, live: Live): string {
   return `Fields from ${from || 'no dataset yet'}${count}`
 }
 
-/** Fields looked up by hovering, by name: each is asked about once. A field is the same
- *  field in every market, so the editor needs none. */
 const looked = new Map<string, Promise<DataFieldDetail | null>>()
 
 function lookUp(name: string): Promise<DataFieldDetail | null> {
   let found = looked.get(name)
   if (!found) {
     found = catalog.fieldAnywhere(name).catch(() => {
-      // A miss is not remembered, so a name that was briefly unreachable, or that a sync has
-      // since brought, is asked again.
       looked.delete(name)
       return null
     })
@@ -391,7 +360,6 @@ function lookUp(name: string): Promise<DataFieldDetail | null> {
 
 async function hover(view: EditorView, pos: number, live: Live): Promise<Tooltip | null> {
   const word = wordAt(view, pos)
-  // A word inside a comment or a string is prose, not code.
   if (!word || !code(view.state.doc.toString()).slice(word.from, word.to).trim()) return null
   const tip = (dom: HTMLElement): Tooltip => ({
     pos: word.from,
@@ -454,7 +422,6 @@ async function hover(view: EditorView, pos: number, live: Live): Promise<Tooltip
 }
 
 async function complete(context: CompletionContext, live: Live): Promise<CompletionResult | null> {
-  // A bare `$` already asks for the variables, as VS Code suggests on a trigger character.
   const word = context.matchBefore(/\$?[A-Za-z_]\w*|\$/)
   if (!word && !context.explicit) return null
   const from = word?.from ?? context.pos
@@ -494,7 +461,6 @@ async function complete(context: CompletionContext, live: Live): Promise<Complet
     })),
     ...WORDS.map((name) => ({ label: name, type: 'keyword' })),
   ]
-  // Data fields from the catalog, once there is enough typed to search on.
   if (typed.length >= 2) {
     try {
       const fields = await catalog.searchAnywhere(typed)
@@ -513,18 +479,12 @@ async function complete(context: CompletionContext, live: Live): Promise<Complet
   return { from, options }
 }
 
-/** Marks a change made from outside the editor, which is not the reader's typing. */
 const outside = Annotation.define<boolean>()
 
-/**
- * Asks the linter to look again though the text is unchanged: new problems arrived. Forcing it
- * is not enough, since CodeMirror only forces a lint that is already pending.
- */
 const relint = StateEffect.define<null>()
 
 function extensions(live: { current: Live }, label: string, readOnly: boolean) {
   return [
-    // Shown, not edited: the colours and hovers stay, the cursor and typing go.
     ...(readOnly ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []),
     lineNumbers(),
     highlightActiveLineGutter(),
@@ -607,7 +567,6 @@ export function TemplateEditor({
     }
   }, [])
 
-  // Opening a template or Reset replaces the text from outside.
   useEffect(() => {
     const editor = view.current
     if (editor && editor.state.doc.toString() !== value)
@@ -617,8 +576,6 @@ export function TemplateEditor({
       })
   }, [value])
 
-  // The preview's problems and the operator list change what is drawn without touching the text,
-  // so the linter is asked again when they arrive rather than waiting for the next keystroke.
   const { problems, reference } = rest
   // biome-ignore lint/correctness/useExhaustiveDependencies: the linter reads both through `live`
   useEffect(() => {

@@ -1,9 +1,3 @@
-/**
- * Floating surfaces on Base UI's headless primitives (focus trap, dismissal, ARIA), styled
- * as lifted Linear surfaces: surface-3/4 with a strong hairline, casting `shadow-float`
- * onto whatever they cover.
- */
-
 import { ContextMenu as BContextMenu } from '@base-ui/react/context-menu'
 import { Dialog as BDialog } from '@base-ui/react/dialog'
 import { Menu as BMenu } from '@base-ui/react/menu'
@@ -15,9 +9,7 @@ import { cn } from '@/lib/cn'
 import type { Choice } from '@/lib/scope'
 import { Button } from './kit'
 
-/** Behind every modal: the page dims and blurs, so what floats is the only thing in focus. */
 export const BACKDROP = 'fixed inset-0 z-50 bg-black/60 backdrop-blur-sm'
-/** Lighter, and unblurred: a sheet is read against the table it was opened from. */
 const SHEET_BACKDROP = 'fixed inset-0 z-50 bg-black/25'
 
 interface DialogProps {
@@ -27,14 +19,8 @@ interface DialogProps {
   description?: ReactNode
   children?: ReactNode
   footer?: ReactNode
-  /** Buttons beside Close in the header. */
   actions?: ReactNode
   className?: string
-  /**
-   * Where to portal to. Needed only inside an element in fullscreen: the browser renders
-   * that element and its descendants and nothing else, so a popup left on `<body>` is
-   * simply not drawn.
-   */
   container?: RefObject<HTMLElement | null> | undefined
 }
 
@@ -91,7 +77,6 @@ export function Dialog({ open, onOpenChange, className, ...frame }: DialogProps)
   )
 }
 
-/** A right-hand detail panel. */
 export function Sheet({ open, onOpenChange, className, container, ...frame }: DialogProps) {
   return (
     <BDialog.Root open={open} onOpenChange={(next) => onOpenChange(next)}>
@@ -110,10 +95,6 @@ export function Sheet({ open, onOpenChange, className, container, ...frame }: Di
   )
 }
 
-/**
- * Previous and next for a sheet opened from a table's rows, `ids` in the order shown: on the
- * buttons, and on K and J as in a mail list (not while typing or in a menu, where they are letters).
- */
 export function SheetSteps({
   ids,
   id,
@@ -133,7 +114,6 @@ export function SheetSteps({
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
       const target = event.target as HTMLElement | null
-      // Nor inside an open menu or list, where a letter jumps to the item it starts.
       if (
         target?.closest(
           'input, textarea, select, [contenteditable="true"], [role="menu"], [role="listbox"], [role="combobox"]',
@@ -177,7 +157,6 @@ export function SheetSteps({
   )
 }
 
-/** Anything that spends quota or asks BRAIN to cancel goes through one of these. */
 export function Confirm({
   open,
   onOpenChange,
@@ -295,7 +274,6 @@ interface MenuItem {
   label: ReactNode
   onClick: () => void
   icon?: ReactNode
-  /** Shown at the row's right edge, as plain text. */
   shortcut?: string
   danger?: boolean
   disabled?: boolean
@@ -345,7 +323,6 @@ function MenuItems({ items }: { items: MenuItem[] }) {
   ))
 }
 
-/** The same items as {@link Menu}, opened by a right-click (or a long press) on `children`. */
 export function ContextMenu({ children, items }: { children: ReactElement; items: MenuItem[] }) {
   return (
     <BContextMenu.Root>

@@ -1,5 +1,3 @@
-/** One stored alpha: PnL, settings, submission checks, and correlations on request. */
-
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { MaximizeIcon } from 'lucide-react'
@@ -36,12 +34,9 @@ const KIND_LABEL: Record<Kind, string> = {
   prod: 'Production Correlation',
 }
 
-/** The Alphas among table rows, in order, for {@link useDetailSheet}. */
 export const alphaIds = (rows: { alphaId?: string | null | undefined }[]): string[] =>
   rows.flatMap((r) => (r.alphaId ? [r.alphaId] : []))
 
-/** The detail sheet and how to open it: `ids` are the rows it was opened from, in the order
- *  shown, so the sheet can step through them without being closed. */
 export function useDetailSheet() {
   const [at, setAt] = useState<{ id: string; ids: string[] } | null>(null)
   return {
@@ -197,8 +192,6 @@ function Body({ alphaId }: { alphaId: string }) {
   )
 }
 
-/** Its own request: the first view of an Alpha downloads its daily PnL from BRAIN, and the
- * rest of the sheet, all stored locally, should not wait for that. */
 function PnlSection({ alphaId }: { alphaId: string }) {
   const q = useQuery({
     queryKey: ['pool', 'pnl', alphaId],
@@ -279,7 +272,6 @@ function CorrelationResult({ alphaId, kind }: { alphaId: string; kind: Kind }) {
     )
   }
 
-  // A run always comes back kept; `cached: false` only answers a cached-only read.
   if (!q.data.cached) return null
   const props = q.data.schema?.properties ?? []
   const rows = q.data.records ?? []
@@ -288,7 +280,6 @@ function CorrelationResult({ alphaId, kind }: { alphaId: string; kind: Kind }) {
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-end gap-3">
         <h3 className="text-body font-medium text-balance text-ink">{label}</h3>
-        {/* A kept answer: self-correlation moves as other Alphas are submitted. */}
         <span className="text-body-compact text-ink-subtle">{fmt.ago(q.data.fetchedAt)}</span>
         {isNum(q.data.min) && <Metric size="sm" label="Min" value={fmt.ratio(q.data.min, 4)} />}
         {isNum(q.data.max) && <Metric size="sm" label="Max" value={fmt.ratio(q.data.max, 4)} />}

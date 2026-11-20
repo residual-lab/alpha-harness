@@ -1,10 +1,3 @@
-/**
- * Paste Alphas (Tools): the Alphas an LLM wrote, each run at the settings it was written with.
- *
- * The output, pasted here, becomes one task. Every Alpha is shown as it will run before
- * anything is queued, with what took BRAIN's default and what stops it running said beside it.
- */
-
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { cn } from '@/lib/cn'
@@ -16,7 +9,6 @@ import { CoresSetting } from '@/screens/research-labs/task-settings'
 import { Empty, ErrorNotice, Notice, Page, PageHeader, Panel, Textarea } from '@/ui/kit'
 import { type PastedAlpha, pasteAlphas } from './api'
 
-/** What a pasted Alpha shows of its settings, in the order Copy Alphas writes them. */
 const SHOWN: [string, string][] = [
   ['region', 'Region'],
   ['universe', 'Universe'],
@@ -88,7 +80,6 @@ function AlphaCard({ alpha }: { alpha: PastedAlpha }) {
 
 export function PasteAlphasScreen() {
   const [text, setText] = useState('')
-  /** `null` until chosen here: until then Settings' default for new tasks applies. */
   const [chosenCores, setCores] = useState<number | null>(null)
   const cores = useCores(chosenCores)
   const typed = useDebounced(text.trim(), 300)

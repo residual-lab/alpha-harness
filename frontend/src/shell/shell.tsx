@@ -1,7 +1,3 @@
-/**
- * The gate and the workspace. `GET /api/today` decides: backend down, sign-in, or work.
- */
-
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Outlet } from '@tanstack/react-router'
 import { RefreshCwIcon, ServerCrashIcon } from 'lucide-react'
@@ -26,8 +22,6 @@ export function Shell() {
   const query = useQuery({
     queryKey: ['today'],
     queryFn: () => today.get(),
-    // While it has never answered, keep asking: a backend restarting after an update, or put
-    // back after a failed one, is down for seconds, and this window should come back by itself.
     refetchInterval: (q) =>
       q.state.data === undefined && q.state.status === 'error' ? 3000 : false,
   })
@@ -41,8 +35,6 @@ export function Shell() {
     )
   }
 
-  // Only a load that never succeeded: a failed background refetch keeps its data, and swapping
-  // the whole workspace for this screen would lose open dialogs and unsaved forms.
   if (query.data === undefined) {
     return (
       <div className="flex h-svh items-center justify-center p-6">
@@ -81,13 +73,6 @@ export function Shell() {
   return <Workspace you={query.data.you} />
 }
 
-/** The top bar over sidebar | workspace, draggable from `lg` up. Dragged below its minimum the
- * sidebar collapses to the icon rail; below `lg` the rail is all there is; Ctrl+B (⌘B) hides it
- * altogether, and hovering its button then peeks it out over the page. The bar spans both
- * columns so that button never moves, and the peek is the docked sidebar drawn in the same
- * place, so the three states differ only in what the page beside it does. One keyed group at
- * every width, so crossing 1024px or hiding the sidebar does not remount the screen and throw
- * away whatever was half-typed in it. */
 function Workspace({ you }: { you: Today['you'] }) {
   const wide = useMediaQuery(WIDE)
   const [dragCollapsed, setDragCollapsed] = useState(false)
@@ -101,7 +86,6 @@ function Workspace({ you }: { you: Today['you'] }) {
     id: 'ah-panels:shell',
     storage: localStorage,
     onlySaveAfterUserInteractions: true,
-    // A layout per panel set, so a hidden sidebar comes back at the width it was dragged to.
     panelIds: hidden ? ['workspace'] : ['sidebar', 'workspace'],
   })
   useEffect(() => {
@@ -158,15 +142,12 @@ function Workspace({ you }: { you: Today['you'] }) {
       </Group>
       {hidden && (
         <>
-          {/* The left edge opens it too, so the pointer need not find the button. */}
           <div
             aria-hidden
             className="fixed top-12 bottom-0 left-0 z-30 w-2"
             onMouseEnter={openPeek}
             onMouseLeave={closePeek}
           />
-          {/* The docked sidebar exactly, over the page rather than beside it: same top, same
-              width, rail or not, so only the page stays where it was. */}
           {peek && (
             <div
               className="fixed top-12 bottom-0 left-0 z-40 shadow-float"
@@ -189,8 +170,6 @@ function Workspace({ you }: { you: Today['you'] }) {
   )
 }
 
-/** BRAIN's identity check, finished in place. It cannot be dismissed: nothing is sent until it
- * is done. */
 function VerificationBanner() {
   const queryClient = useQueryClient()
   const engine = useQuery({ queryKey: ['simulations', 'engine'], queryFn: simulations.engine })

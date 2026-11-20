@@ -41,7 +41,6 @@ class VaultScope(BaseModel):
 class LastSync(Out):
     state: Literal["done", "failed", "cancelled"]
     imported: int
-    #: Only when it failed.
     error: str | None = None
     finished_at: str
 
@@ -49,7 +48,6 @@ class LastSync(Out):
 class VaultOverview(Out):
     counts: VaultCounts
     scopes: list[VaultScope]
-    #: Every tag the stored Alphas carry, for the Stored table's filter.
     tags: list[str]
     backfilling: bool
     last_sync: LastSync | None
@@ -76,12 +74,9 @@ class SubmittableAlpha(Out):
     returns: float | None
     drawdown: float | None
     margin: float | None
-    #: Sharpe over the train years and over the held-out test years, when there was a test.
     train_sharpe: float | None
     test_sharpe: float | None
-    #: BRAIN's own check results, as stored.
     checks: list[dict[str, Any]]
-    #: At most 120 points.
     pnl: list[float]
     brain_url: str
 
@@ -95,20 +90,14 @@ class SubmittableMarket(Out):
 
 
 class SubmittableResponse(Out):
-    #: At most five distinct Alphas that held up in the test years, most stable first.
     shortlist: list[SubmittableAlpha]
     alphas: list[SubmittableAlpha]
     total: int
     markets: list[SubmittableMarket]
-    #: Still being judged by the platform.
     pending: int
-    #: Submittable but left out for an implausible Sharpe (beyond ±10 in any period).
     implausible_hidden: int = 0
-    #: Failing one or two fixable checks; an implausible Sharpe is left out, as above.
     near_misses: int
-    #: The first of them by Sharpe, as many as ``limit``; none when only counts were asked.
     near_miss_alphas: list[SubmittableAlpha]
-    #: Why submittable Alphas are not on the shortlist.
     held_out_failed: int
     unvalidated: int
     correlated_pruned: int
@@ -141,15 +130,12 @@ class AlphaRow(Out):
     short_count: int | None = None
     max_trade: str | None = None
     max_position: str | None = None
-    #: BRAIN's names, e.g. "Power Pool Alpha", and pyramids such as "USA/D1/PV".
     classifications: list[str] = Field(default_factory=list)
     pyramids: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     train_sharpe: float | None = None
     test_sharpe: float | None = None
-    #: The limit each of BRAIN's figure checks names for this Alpha, by check name.
     limits: dict[str, float] = Field(default_factory=dict)
-    #: Picking seeds only: the region a region-agnostic Alpha's figures come from.
     standing_region: str | None = None
 
 
@@ -173,12 +159,9 @@ class AlphaDetail(Out):
 
 
 class AlphaPnl(Out):
-    #: Cumulative PnL, one value per stored trading day.
     pnl: list[float]
-    #: ``YYYY-MM-DD`` for each value in ``pnl``.
     dates: list[str]
     days: int
-    #: Why ``pnl`` is empty, when the download failed.
     problem: str | None
 
 
@@ -224,12 +207,8 @@ async def submittable(
         shortlist=shortlist,
         show_implausible=implausible,
     )
-    # Without a series a candidate cannot be de-correlated against the others.
     state.backfill.schedule_returns(found.pop("pnlMissing"))
     return SubmittableResponse.model_validate(found)
-
-
-# --- the simulations table ------------------------------------------------
 
 
 class AlphaPageRequest(BaseModel):
@@ -242,13 +221,10 @@ class AlphaPageRequest(BaseModel):
     minimum: dict[str, float] = Field(default_factory=dict)
     maximum: dict[str, float] = Field(default_factory=dict)
     search: str | None = None
-    #: Alphas carrying any of these tags, or all of them with ``tags_all``.
     tags: list[str] | None = None
     tags_all: bool = False
-    #: Days on BRAIN's clock, both included.
     created_after: date | None = None
     created_before: date | None = None
-    #: Only Alphas the Evolution Lab can breed from, for when this table is a seed picker.
     evolvable: bool = False
     limit: int = Field(default=100, ge=1, le=500)
     offset: int = Field(default=0, ge=0)
@@ -277,13 +253,10 @@ class NetFigures(Out):
 
 
 class AfterCost(Out):
-    #: By Alpha, only those whose daily PnL and turnover are stored here; nothing is downloaded.
     figures: dict[str, NetFigures]
 
 
-#: The most Alphas one analysis reads, as the Portfolio's own combination takes.
 GROUP_LIMIT = 2000
-#: A tag as BRAIN keeps them: letters, digits, "_" and "-".
 TAG = r"^[A-Za-z0-9_-]{1,40}$"
 
 
@@ -291,7 +264,6 @@ class AlphaGroup(Out):
     """Every Alpha a filter keeps, for analysing them together."""
 
     alpha_ids: list[str]
-    #: More matched than one analysis reads; the newest are the ones listed.
     more: bool
 
 
@@ -421,11 +393,9 @@ async def alpha_pnl(alpha_id: str, state: State) -> AlphaPnl:
     if await state.alphas.series_length(alpha_id) == 0:
         try:
             await state.backfill.fetch_returns(alpha_id)
-        # Any failure is shown to the user as the reason the chart is empty.
         except Exception as exc:  # noqa: BLE001
             problem = f"Could not download the daily PnL: {exc}"
     rows = await state.alphas.pnl_series(alpha_id)
-    # Stored rows are daily PnL; the chart wants the running total, every day with its date.
     values = [round(total, 2) for total in itertools.accumulate(float(r["pnl"]) for r in rows)]
     return AlphaPnl(
         pnl=values, dates=[str(r["date"]) for r in rows], days=len(values), problem=problem

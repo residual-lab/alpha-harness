@@ -1,8 +1,3 @@
-/**
- * Every column an Alpha table can show, grouped as BRAIN's own column picker groups them. A
- * screen names the ones its Alphas have; the table offers those and nothing else.
- */
-
 import { createContext, useContext } from 'react'
 import {
   POWER_POOL_CORRELATION_CEILING,
@@ -23,9 +18,7 @@ export interface Option {
   label: string
   group: Group
   column: Column<AlphaTableRow>
-  /** What the column sorts by; without one it does not sort. */
   value?: (row: AlphaTableRow) => number | string | null | undefined
-  /** The backend's name for it, where the backend sorts. */
   serverKey?: string
 }
 
@@ -35,7 +28,6 @@ export const INVESTABILITY: Record<Investability, string> = {
   none: 'None',
 }
 
-/** The columns After-Cost Mode works out again on PnL net of cost. */
 export const NET_OF_COST = new Set([
   'sharpe',
   'fitness',
@@ -52,7 +44,6 @@ export const NET_OF_COST = new Set([
   'maxPairwiseCorrelation',
 ])
 
-/** The correlation columns, which Show Correlation as Angles turns into angles. */
 const CORRELATIONS = new Set([
   'prodCorrelation',
   'selfCorrelation',
@@ -61,27 +52,22 @@ const CORRELATIONS = new Set([
   'maxPairwiseCorrelation',
 ])
 
-/** The angle whose cosine is ``rho``, in degrees: 0° moves together, 90° unrelated. */
 const angleOf = (rho: number) => (Math.acos(Math.min(1, Math.max(-1, rho))) * 180) / Math.PI
 
-/** Whether the table around a cell shows correlations as angles. */
 export const AnglesContext = createContext(false)
 
-/** A correlation as the table shows it: four decimals, or its angle in degrees. */
 export function Correlation({ value }: { value: number | null | undefined }) {
   const angles = useContext(AnglesContext)
   if (value == null) return DASH
   return angles ? `${angleOf(value).toFixed(2)}°` : fmt.ratio(value, 4)
 }
 
-/** (Long − Short) ÷ (Long + Short) in stocks held, or null without both counts. */
 export function imbalanceOf(r: AlphaTableRow): number | null {
   const { longCount: long, shortCount: short } = r
   if (long == null || short == null || long + short === 0) return null
   return (long - short) / (long + short)
 }
 
-/** A sort value, with correlations read as angles where the table shows them so. */
 export function sortValue(option: Option, row: AlphaTableRow, angles: boolean) {
   const value = option.value?.(row) ?? null
   return angles && CORRELATIONS.has(option.key) && typeof value === 'number'
@@ -124,7 +110,6 @@ type MetricKey = (typeof CORE_ORDER)[number]
 const metric = (key: MetricKey) =>
   option('Performance', key, CORE_METRICS[key].label, {
     align: 'right',
-    // "39.23 bps" is the widest figure; at the shared width it wrapped onto two lines.
     width: key === 'margin' ? 'minmax(100px,1fr)' : 'minmax(84px,1fr)',
     value: (r) => r[key],
     serverKey: key,
@@ -135,8 +120,6 @@ const metric = (key: MetricKey) =>
     ),
   })
 
-/** A ratio column, judged against the cutoff of the core figure it is a version of (`like`),
- *  or, with none, only called out when negative. */
 const ratio = (
   key: keyof AlphaTableRow,
   label: string,
@@ -155,7 +138,6 @@ const ratio = (
     },
   })
 
-/** A correlation, green below the ceiling BRAIN holds it to and amber at or above. */
 const correlation = (key: keyof AlphaTableRow, label: string, title: string, ceiling?: number) =>
   option('Correlation', key, label, {
     header: tip(label, title),
@@ -182,7 +164,6 @@ const correlation = (key: keyof AlphaTableRow, label: string, title: string, cei
     },
   })
 
-/** Marks an Alpha simulated in Quick mode: real figures, but not one BRAIN will take. */
 function QuickBadge({ row }: { row: AlphaTableRow }) {
   if (!row.quick) return null
   return (
@@ -199,7 +180,6 @@ function QuickBadge({ row }: { row: AlphaTableRow }) {
   )
 }
 
-/** Every column, in the order a table shows them. */
 export const OPTIONS: Option[] = [
   option('Summary', 'alphaId', 'Alpha', {
     width: '104px',
@@ -217,7 +197,6 @@ export const OPTIONS: Option[] = [
     ),
   }),
   option('Summary', 'expression', 'Expression', {
-    // Most of any spare width: on a wide screen the whole formula, not gaps between figures.
     width: 'minmax(240px,8fr)',
     cell: (r) => (
       <span className="flex min-w-0 items-center gap-1.5">
@@ -228,7 +207,6 @@ export const OPTIONS: Option[] = [
       </span>
     ),
   }),
-  // What the task searches for, where that is not Sharpe; the screen names it.
   option('Summary', 'value', 'Objective', {
     width: '112px',
     align: 'right',
@@ -285,8 +263,6 @@ export const OPTIONS: Option[] = [
           {failed.map((name, i) => (
             <span
               key={name}
-              // A check that failed without refusing the Alpha is shown, because it did fail,
-              // but not in the colour that means "this is why you cannot submit".
               className={
                 (r.refusedBy ?? []).includes(name) ? 'text-pnl-negative-text' : 'text-ink-subtle'
               }
@@ -314,7 +290,6 @@ export const OPTIONS: Option[] = [
     cell: (r) => (
       <span className="num">
         {text(r.region)}
-        {/* A region-agnostic Alpha's figures are one region's: name it. */}
         {r.standingRegion && <span className="text-ink"> → {r.standingRegion}</span>}
       </span>
     ),
@@ -353,7 +328,6 @@ export const OPTIONS: Option[] = [
   }),
   ...CORE_ORDER.map(metric),
   ratio('trainSharpe', 'Train Sharpe', undefined, 'sharpe'),
-  // The held-out years, where an Alpha that only fits its train years shows its decay.
   ratio('testSharpe', 'Test Sharpe', undefined, 'sharpe'),
   ratio('testFitness', 'Test Fitness', undefined, 'fitness'),
   ratio(

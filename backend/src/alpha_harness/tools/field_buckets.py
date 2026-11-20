@@ -37,13 +37,9 @@ if TYPE_CHECKING:
 _TOKENS = re.compile(r"[a-z]+|\d+")
 ID_WEIGHT, DESCRIPTION_WEIGHT = 0.8, 0.6
 NEIGHBOURS = 15
-#: How much of a field's bucket its neighbours decide, against its own words.
 SPREAD = 0.8
-#: A field whose own contrast is at least this share of the seeds' own is decided by it alone.
 DECISIVE = 0.15
-#: Most fields ordered as picks; the rest of a bucket follows by coverage.
 MOST_PICKS = 50
-#: Members a pick's reach is measured on: a fixed sample, so a bucket of thousands stays quick.
 REACH_SAMPLE = 1000
 
 
@@ -59,8 +55,6 @@ def _tfidf(docs: list[list[str]]) -> tuple[np.ndarray, np.ndarray]:
     those columns are words rather than numbers."""
     n = len(docs)
     df = Counter(w for doc in docs for w in set(doc))
-    # Sorted: in first-seen order the columns followed each run's string hashing, and so did
-    # the last bits of every similarity, which turned near-ties into different picks.
     shared = sorted(w for w, k in df.items() if 1 < k <= max(1, n // 2))
     vocab = {w: i for i, w in enumerate(shared)}
     x = np.zeros((n, len(vocab)), np.float32)
@@ -123,7 +117,6 @@ def _picks(x: np.ndarray, members: list[int], coverage: np.ndarray) -> list[int]
     coverage."""
     if not members:
         return []
-    # Evenly spaced rather than random, so the same Alpha always gets the same picks.
     reach = members[:: max(1, len(members) // REACH_SAMPLE)]
     sim = np.maximum(x[members] @ x[reach].T, 0)
     weight = coverage[members]

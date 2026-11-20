@@ -1,5 +1,3 @@
-/** Pieces the Alpha detail and Submittable tabs share: the expression, check figures, the BRAIN link, re-check. */
-
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { CheckIcon, CopyIcon, EllipsisIcon, ExternalLinkIcon, RefreshCwIcon } from 'lucide-react'
@@ -14,11 +12,9 @@ import { Button } from '@/ui/kit'
 import { Confirm, Menu } from '@/ui/overlay'
 import { type AstKind, tokenizeBrainAst } from './brain-ast'
 
-/** A check's value or limit: turnover as a percentage, the rest as a ratio. */
 export const checkFigure = (name: string, v: number | null | undefined) =>
   name.includes('TURNOVER') ? CORE_METRICS.turnover.show(v) : fmt.ratio(v)
 
-/** The strict submission boundary: submission happens on BRAIN, never here. */
 export function OpenInBrain({ url }: { url: string }) {
   return (
     <Button size="sm" render={<a href={url} target="_blank" rel="noopener noreferrer" />}>
@@ -28,7 +24,6 @@ export function OpenInBrain({ url }: { url: string }) {
   )
 }
 
-/** Re-runs BRAIN's submission checks (never submits) and refreshes what depends on them. */
 export function RecheckButton({
   alphaId,
   label = 'Re-check on BRAIN',
@@ -50,12 +45,9 @@ export function RecheckButton({
       void queryClient.invalidateQueries({
         queryKey: ['pool', 'detail', alphaId],
       })
-      // The Alpha page holds the verdict and checks under its own key.
       void queryClient.invalidateQueries({ queryKey: ['alpha', alphaId, 'page'] })
       void queryClient.invalidateQueries({ queryKey: ['pool', 'submittable'] })
-      // Not under the prefix above: every market's count, which an empty market points to.
       void queryClient.invalidateQueries({ queryKey: ['pool', 'submittable-count'] })
-      // The task tables judge on the same checks.
       void queryClient.invalidateQueries({ queryKey: ['lab-tasks'] })
       void queryClient.invalidateQueries({ queryKey: ['lab-task-top'] })
       void queryClient.invalidateQueries({ queryKey: ['submittable-alphas'] })
@@ -74,13 +66,8 @@ export function RecheckButton({
   )
 }
 
-/** At or below this Sharpe an Alpha is strong the other way round, so its flip is offered. */
 const FLIP_AT = -1
 
-/**
- * Flip Sign for a screen's Alphas: `offer` gives an Alpha's menu the item when its Sharpe is at
- * or below −1, and `dialog` asks before the one simulation is spent.
- */
 export function useFlipSign() {
   const [alphaId, setAlphaId] = useState<string | null>(null)
   const add = useAddTask(() => alpha.flip(alphaId ?? ''))
@@ -94,7 +81,6 @@ export function useFlipSign() {
         title="Flip Sign"
         confirmLabel="Simulate"
         pending={add.isPending}
-        // Closed either way: a task added but not started must not be added again.
         onConfirm={() => add.mutate(true, { onSettled: () => setAlphaId(null) })}
       >
         Simulates the expression of <span className="num text-ink">{alphaId}</span> with its sign
@@ -104,10 +90,6 @@ export function useFlipSign() {
   }
 }
 
-/**
- * Per-Alpha actions that are not one-click enough to earn a button of their own. `links` adds
- * the full page and BRAIN, for a table row, where nothing else on the row offers them.
- */
 export function AlphaActionsMenu({
   alphaId,
   links = false,
@@ -115,7 +97,6 @@ export function AlphaActionsMenu({
 }: {
   alphaId: string
   links?: boolean
-  /** Flip Sign, from {@link useFlipSign}: offered only on a strong negative. */
   onFlip?: () => void
 }) {
   const navigate = useNavigate()
@@ -126,8 +107,6 @@ export function AlphaActionsMenu({
           size="icon-sm"
           variant="ghost"
           aria-label={`More actions for ${alphaId}`}
-          // In the Stored table this button sits inside the row's click target, which would
-          // otherwise open the detail sheet behind the menu.
           onClick={(e) => e.stopPropagation()}
         >
           <EllipsisIcon />
@@ -153,7 +132,6 @@ export function AlphaActionsMenu({
             void navigate({ to: '/tools/settings-sampler', search: { alpha: alphaId } }),
         },
         {
-          // Turnover that came back too high, as a Correlation Breaker result's often does.
           label: 'Sweep Decay',
           onClick: () =>
             void navigate({
@@ -184,7 +162,6 @@ const AST_CLASS: Record<AstKind, string | undefined> = {
   other: undefined,
 }
 
-/** The Alpha's Fast Expression, syntax-coloured and copyable (DESIGN.md ast-editor). */
 export function AstInspector({
   expression,
   className,
@@ -219,9 +196,6 @@ export function AstInspector({
         className,
       )}
     >
-      {/* `pre-wrap`, not the browser's default for `code`, which collapses every run of
-          whitespace: a multi-statement expression is written across lines and reads as one
-          line without it. Still wraps, so a long single line is not pushed off the panel. */}
       <code className="num block min-w-0 flex-1 break-all whitespace-pre-wrap text-body-compact leading-relaxed text-ink selection:bg-primary-subtle">
         {tokens.map((token, i) => (
           <span key={i} className={AST_CLASS[token.kind]}>

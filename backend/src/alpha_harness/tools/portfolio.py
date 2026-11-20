@@ -53,7 +53,6 @@ def compute(
     """Everything the Portfolio page shows for these Alphas. Ids without a series are left
     to the caller to report."""
     ids = [a for a in dict.fromkeys(alpha_ids) if series.get(a)]
-    # Most recently submitted first, so the correlation grid reads newest to oldest.
     ids.sort(key=lambda a: str(meta.get(a, {}).get("date_submitted") or ""), reverse=True)
     if not ids:
         return {
@@ -76,8 +75,6 @@ def compute(
     dates, pnl, turnover = exported(*framed)
     filled = np.nan_to_num(pnl)
     count = len(ids)
-    # BRAIN averages over the Alphas already trading that day: one that has not made its
-    # first trade yet is left out of the count rather than diluting the others with zeros.
     started = np.maximum.accumulate((filled != 0) | (turnover != 0), axis=0)
     live = np.maximum(started.sum(axis=1), 1)
     book = filled.sum(axis=1) / live
@@ -91,14 +88,11 @@ def compute(
         "test_start": split.isoformat() if split else None,
         "stats": _blocks(metrics.windows(dates, book, traded, split)),
         "after_cost": _blocks(metrics.windows(dates, net, traded, split)),
-        # Whole calendar years, without the final days, as BRAIN's yearly rows are.
         "yearly": _yearly(dates, book, traded),
         "dates": [d.isoformat() for d in dates],
         "curve": np.cumsum(book).tolist(),
         "after_cost_curve": np.cumsum(net).tolist(),
         "periods": _periods(dates, book, traded, split),
-        # Without the final days, though BRAIN's window ends with them, as for every pair here:
-        # its correlations match to four decimals that way.
         **_correlation(ids, dates, pnl, metrics.window_start(framed[0][-1])),
     }
 
@@ -182,7 +176,6 @@ def k_ratios(ids: list[str], framed: Framed, wanted: set[str]) -> dict[str, floa
     return found
 
 
-#: Alphas whose series :func:`net_figures_of` holds in memory at once.
 NET_CHUNK = 200
 
 
@@ -225,7 +218,6 @@ def framed_grid(ids: list[str], framed: Framed, current: set[str], extra: PnlGri
         merged[[at[d] for d in dates], : len(names)] = pnl
         merged[[at[d] for d in extra_dates], len(names) :] = extra_pnl
         dates, pnl, names = calendar, merged, [*names, *extra_ids]
-    # Only days one of them traded, as the read would have them.
     traded = ~np.isnan(pnl).all(axis=1)
     return names, [d for d, t in zip(dates, traded, strict=True) if t], pnl[traded]
 
@@ -265,8 +257,6 @@ def _figures(
     }
 
 
-#: Alphas the leave-one-out figures work through at once: one array operation per block
-#: rather than a Python step per Alpha, without a days-by-Alphas copy of every intermediate.
 LEAVE_ONE_OUT_BLOCK = 256
 
 
@@ -330,7 +320,6 @@ def portfolio_correlations(ids: list[str], framed: Framed) -> dict[str, float | 
     """
     if len(ids) < 2:
         return dict.fromkeys(ids)
-    # BRAIN's window ends on the last day it counts, rebuilt or not, as for every pair here.
     start = metrics.window_start(framed[0][-1])
     dates, pnl, turnover = exported(*framed)
     filled = np.nan_to_num(pnl)
@@ -388,9 +377,6 @@ def frame(
     them out, which is what makes them match BRAIN's to four decimals.
     """
     stored = [series[a] for a in ids]
-    # The final days BRAIN counts in each Alpha's IS and test figures but exports in no
-    # recordset (see :func:`metrics.closing_days`), all after its stored days. Worked out from
-    # the arrays: a Python row per stored day was two thirds of the frame's time.
     tails = [metrics.closing_of(s, meta.get(a, {})) for a, s in zip(ids, stored, strict=True)]
     tail_days = np.array([d for tail in tails for d, _, _ in tail], dtype="datetime64[D]")
     calendar = np.unique(np.concatenate([*(days for days, _, _ in stored), tail_days]))
@@ -434,8 +420,6 @@ def _periods(
     }
 
 
-#: Past this many Alphas a full grid is too large to send and draw: only the
-#: most correlated pairs are returned.
 GRID_LIMIT = 150
 TOP_PAIRS = 20
 
@@ -447,8 +431,6 @@ def _correlation(ids: list[str], dates: list[date], pnl: Floats, since: date) ->
     rho = metrics.correlations(pnl[bisect_left(dates, since) :])
     left, right = np.triu_indices(len(ids), k=1)
     measured = ~np.isnan(rho[left, right])
-    # ``None`` rather than a number when no pair shared enough days: zero would read as
-    # "perfectly uncorrelated", the most reassuring thing a failed measurement could claim.
     highest = lowest = None
     if measured.any():
         ends: list[dict[str, Any]] = []
@@ -530,7 +512,6 @@ if __name__ == "__main__":
     }
     last = series["closing"][0][-1].item()
     meta: dict[str, dict[str, Any]] = {
-        # Ends past its last exported day, so BRAIN counts closing days for it.
         "closing": {
             "end_date": last + timedelta(days=6),
             "is_pnl": 2.5e5,

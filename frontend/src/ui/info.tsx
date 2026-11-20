@@ -1,8 +1,3 @@
-/**
- * An "i" beside a control a reader may not know, opening a pane from the right that explains
- * it. The pane's parts are shared too, so every explanation reads and looks the same.
- */
-
 import { ArrowDownIcon, InfoIcon } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { Button } from '@/ui/kit'
@@ -13,7 +8,6 @@ export function InfoButton({
   description,
   children,
 }: {
-  /** Names the feature: the pane's title and the button's accessible name. */
   title: string
   description?: ReactNode
   children: ReactNode
@@ -50,7 +44,6 @@ export type FlowNode =
   | { kind: 'step'; text: ReactNode }
   | { kind: 'decision'; question: ReactNode; branches: { answer: ReactNode; result: ReactNode }[] }
 
-/** Top to bottom: a box per step, a question with its answers side by side, an arrow between. */
 export function Flowchart({ nodes, label }: { nodes: FlowNode[]; label: string }) {
   return (
     <ol aria-label={label} className="flex flex-col items-stretch">

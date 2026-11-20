@@ -54,11 +54,7 @@ class AuthService:
         self.auth = Authenticator(endpoints)
         self._session = SessionInfo.anonymous()
         self._user_profile: dict[str, Any] | None = None
-        #: One session change at a time: a UI sign-in, a silent re-login and a status
-        #: refresh would otherwise overwrite each other, leaving the loser's credential current.
         self._lock = asyncio.Lock()
-        #: The login typed for a sign-in BRAIN paused for an identity check. Stored once the
-        #: check is done (:meth:`verify`), since BRAIN has not accepted it before then.
         self._unverified: tuple[str, str] | None = None
 
     @property
@@ -82,12 +78,9 @@ class AuthService:
                 if full_name:
                     self._session.full_name = full_name
             return profile
-        # The profile is decoration; signing in must not fail over it.
         except Exception as exc:  # noqa: BLE001
             log.warning("brain.user_profile.failed", error=str(exc))
             return {}
-
-    # -- credential storage ----------------------------------------------
 
     async def store_credential(self, email: str, password: str) -> None:
         """Save (or replace) the BRAIN login, sealed at rest."""
@@ -127,15 +120,11 @@ class AuthService:
             if credential is not None:
                 credential.silent_off_at = utcnow()
 
-    # -- session ---------------------------------------------------------
-
     async def restore(self) -> SessionInfo:
         """Reuse a cached cookie jar if it is still valid. Called at startup."""
         cookies = await self._load_cookies()
         restored = await self.auth.restore(cookies)
         if restored is None or not restored.authenticated:
-            # Unauthenticated but restorable (identity verification pending) keeps its
-            # verification link; its cookies are left where they are.
             self._session = restored or SessionInfo.anonymous()
             return self._session
         self._session = restored
@@ -157,7 +146,6 @@ class AuthService:
                 return self._session
             supplied = bool(email and password)
             if not supplied:
-                # A first sign-in still waiting on its check has only the login typed for it.
                 credential = self._unverified or await self.get_credential()
                 if credential is None:
                     raise NoCredentialError(
@@ -169,10 +157,6 @@ class AuthService:
                 raise NoCredentialError("Enter both your BRAIN email and password.")
 
             self._user_profile = None
-            # A pending verification that was completed finishes the sign-in on its own. One
-            # that was not is replaced: pressing Sign in again is how a person asks for a new
-            # check, and Persona expires an inquiry ("Session expired") while BRAIN still calls
-            # it unfinished, so resuming it handed back the same dead link on every press.
             pending = self._session.inquiry
             info = await self.auth.verify(pending) if pending else None
             if info is None or not info.authenticated:
@@ -184,16 +168,10 @@ class AuthService:
                 await self._silence()
             if info.authenticated:
                 self._unverified = None
-                # Stored only once BRAIN accepts it: a mistyped password must not become the
-                # credential that silent re-login keeps retrying.
                 if supplied:
                     await self.store_credential(email, password)
-                # Touched first: _save_cookies files the jar under the most recent sign-in,
-                # so a new email's cookies would otherwise land on the previous account's row.
                 await self._touch_last_login(email)
                 await self._save_cookies()
-                # Warm the profile so the first screen can greet them by name without a
-                # second round trip. Failure is swallowed inside; a missing name is cosmetic.
                 await self.get_user_profile()
                 await self._warm_operators()
             return info
@@ -212,14 +190,10 @@ class AuthService:
         async with self._lock:
             info = await self.auth.verify(inquiry)
             if info is None:
-                # BRAIN would not take the inquiry at all. The session keeps what it had, so
-                # the screen still shows the check rather than a bare failure.
                 return self._session
             self._user_profile = None
             self._session = info
             if info.authenticated:
-                # The login typed for this sign-in, accepted now that the check is done. Filed
-                # before the cookies, which are kept under the most recent sign-in's login.
                 if self._unverified is not None:
                     email, password = self._unverified
                     self._unverified = None
@@ -232,17 +206,11 @@ class AuthService:
 
     async def status(self) -> SessionInfo:
         """The session as the platform sees it now; :attr:`session` is the cheap read."""
-        # Locked: a check still in flight when a sign-in lands would put the old state back.
         async with self._lock:
             fresh = await self.auth.status()
-            # The profile is cached, so re-reading it returns early and would not set the
-            # name again on the new object.
             if fresh.authenticated and not fresh.full_name:
                 fresh.full_name = self._session.full_name
             if not fresh.authenticated and self._session.inquiry:
-                # A refresh that only says "not signed in" must not drop the inquiry the
-                # person is part-way through: the next sign-in would mint a replacement and
-                # strand the link already open in their browser.
                 fresh.inquiry = self._session.inquiry
                 fresh.verification_url = self._session.verification_url
                 fresh.detail = fresh.detail or self._session.detail
@@ -254,7 +222,6 @@ class AuthService:
     async def logout(self) -> None:
         async with self._lock:
             self._user_profile = None
-            # First, so the stored login stays unused even when BRAIN cannot be told.
             await self._silence()
             await self.endpoints.logout()
             await self._clear_cookies()
@@ -271,8 +238,6 @@ class AuthService:
             await self.metadata.refresh_operators()
         except Exception:
             log.warning("operators.refresh_failed", exc_info=True)
-
-    # -- cookie persistence ----------------------------------------------
 
     async def _load_cookies(self) -> list[dict[str, Any]] | None:
         async with self.db.session() as session:
@@ -321,20 +286,11 @@ class AuthService:
             credential = await session.scalar(select(Credential).where(Credential.email == email))
             if credential is not None:
                 credential.last_login_at = utcnow()
-                # A sign-in that worked: the app may use this login by itself again.
                 credential.silent_off_at = None
 
 
-#: How long BRAIN's settings schema is trusted before it is read again.
 SCHEMA_MAX_AGE = timedelta(hours=1)
 
-#: The cached schema is keyed by what produced it, not just by what it is.
-#:
-#: It is a *merge* of the per-type trees this build knows about, so a build that merges a
-#: different set must not read a row written by one that merged another. Without this, an
-#: update that adds a simulation type goes unnoticed for up to :data:`SCHEMA_MAX_AGE` — the
-#: new markets simply do not appear, and the release looks broken. Measured on the release
-#: that added region-agnostic simulations.
 SCHEMA_KEY = f"settings_schema:{'+'.join(SIMULATION_TYPES)}"
 
 
@@ -372,7 +328,6 @@ class PlatformMetadata:
         try:
             return await self.refresh_metadata()
         except BrainError as exc:
-            # An expected failure (offline, signed out): one line, not a traceback each time.
             log.warning("metadata.schema_refresh_failed", error=exc.message)
             return cached
 

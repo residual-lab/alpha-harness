@@ -17,7 +17,6 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-#: Longest a single client may take to accept one message before it is dropped.
 SEND_TIMEOUT = 1.0
 
 
@@ -30,8 +29,6 @@ class Hub:
 
     def __init__(self) -> None:
         self._clients: set[WebSocket] = set()
-        #: Last message per topic, replayed to a client on connect so a freshly opened
-        #: tab shows current state immediately instead of waiting for the next change.
         self._latest: dict[str, dict[str, Any]] = {}
 
     async def connect(self, websocket: WebSocket) -> None:
@@ -65,8 +62,6 @@ class Hub:
         async def send(client: WebSocket) -> None:
             try:
                 await asyncio.wait_for(client.send_text(text), timeout=SEND_TIMEOUT)
-            # A socket that fails to send for any reason is dropped, and closed: left open it
-            # kept its pings, so the browser never reconnected and never saw another update.
             except Exception:  # noqa: BLE001
                 self._clients.discard(client)
                 with contextlib.suppress(Exception):
@@ -79,7 +74,6 @@ class Hub:
         return len(self._clients)
 
 
-#: Topic names shared with the frontend. Keep in sync with ``Topic`` in frontend/src/lib/ws.ts.
 TOPIC_SIMULATIONS = "simulations"
 TOPIC_SYNC = "sync"
 TOPIC_SESSION = "session"

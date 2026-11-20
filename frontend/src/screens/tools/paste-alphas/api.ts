@@ -1,5 +1,3 @@
-/** Paste Alphas: an LLM's output read back into simulations, and their results copied out. */
-
 import type { components } from '@/api/generated'
 import { http } from '@/api/http'
 
@@ -16,7 +14,6 @@ export interface PasteRequest {
 const B = '/api/tools/paste-alphas'
 
 export const pasteAlphas = {
-  /** Free: reads the text, simulates nothing. */
   preview: (body: PasteRequest, signal?: AbortSignal) =>
     http.post<PastePlan>(`${B}/preview`, body, signal),
   addTask: (body: PasteRequest) => http.post<Schemas['AddedTask']>(`${B}/tasks`, body),

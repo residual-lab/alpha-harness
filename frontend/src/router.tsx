@@ -1,7 +1,3 @@
-/**
- * Code-based route tree. Screens are lazy chunks; sub-tabs and ids are typed path params.
- */
-
 import {
   createRootRoute,
   createRoute,
@@ -94,8 +90,6 @@ const toolsIndex = createRoute({
 const settingsSampler = createRoute({
   getParentRoute: () => tools,
   path: 'settings-sampler',
-  // Tools take typed search params: an id belongs in the URL so a link from the Alpha screen
-  // is shareable, unlike the multi-item picks that use a handoff store.
   validateSearch: (search: Record<string, unknown>) => ({
     alpha: typeof search['alpha'] === 'string' ? search['alpha'] : undefined,
     ...(search['sweep'] === 'decay' ? { sweep: 'decay' as const } : {}),
@@ -140,14 +134,12 @@ const tasks = createRoute({ getParentRoute: () => root, path: '/tasks' })
 const tasksIndex = createRoute({
   getParentRoute: () => tasks,
   path: '/',
-  // In the address, so a reload or the way back from a task's results lands where it was.
   validateSearch: (search: Record<string, unknown>): { view?: 'submittable'; task?: number } => ({
     ...(search['view'] === 'submittable' ? { view: 'submittable' as const } : {}),
     ...(typeof search['task'] === 'number' ? { task: search['task'] } : {}),
   }),
   component: lazyRouteComponent(() => import('@/screens/tasks'), 'TasksScreen'),
 })
-/** One task's whole result set, with room for the statistics the card cannot hold. */
 const taskResults = createRoute({
   getParentRoute: () => tasks,
   path: '$taskId',
@@ -180,9 +172,6 @@ const alpha = createRoute({
   component: lazyRouteComponent(() => import('@/screens/alpha'), 'AlphaScreen'),
 })
 
-// The screen belongs to ``/ai`` itself; the two routes below only carry the params it reads.
-// Mounting it on each of them instead remounts the screen when a reply moves the URL to its
-// new thread, losing what that reply just said.
 const ai = createRoute({
   getParentRoute: () => root,
   path: '/ai',
@@ -233,8 +222,6 @@ const routeTree = root.addChildren([
   sync,
 ])
 
-/** A screen that throws says so instead of going blank (CLAUDE.md anti-goal 3), and offers
- * the way back: a render that failed on a half-loaded query succeeds on a second try. */
 function RouteError({ error, reset }: ErrorComponentProps) {
   return (
     <Page>

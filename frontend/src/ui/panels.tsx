@@ -1,8 +1,3 @@
-/**
- * Resizable split panes on react-resizable-panels: wide screens get a draggable hairline
- * gutter, narrow screens stack as a column. Each layout persists per id in localStorage.
- */
-
 import { Children, type ReactNode, useSyncExternalStore } from 'react'
 import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panels'
 import { cn } from '@/lib/cn'
@@ -20,17 +15,12 @@ export function useMediaQuery(query: string): boolean {
   )
 }
 
-/** A number is pixels; a unitless string is a percentage of the group. */
 interface PaneSize {
   default?: number | string
   min?: number | string
   max?: number | string
 }
 
-/**
- * The drag handle. `gutter` keeps the 12px canvas gap between panels with a hairline in it;
- * `edge` sits on an existing border (the sidebar) with a wider invisible hit area.
- */
 export function ResizeHandle({ variant = 'gutter' }: { variant?: 'gutter' | 'edge' }) {
   const edge = variant === 'edge'
   return (
@@ -51,7 +41,6 @@ export function ResizeHandle({ variant = 'gutter' }: { variant?: 'gutter' | 'edg
   )
 }
 
-/** Two panes side by side from 1024px up, stacked below it. Takes exactly two children. */
 export function SplitPane({
   id,
   first,

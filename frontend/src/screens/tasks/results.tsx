@@ -1,11 +1,3 @@
-/**
- * One task's whole result set, with the statistics the task card has no room for.
- *
- * Built for a Settings Sampler sweep, which runs the same expression across many markets: the
- * question there is not "which Alpha is best" but "where does this idea work", and that is a
- * comparison across regions rather than a leaderboard.
- */
-
 import { useQuery } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
 import { ArrowLeftIcon } from 'lucide-react'
@@ -47,23 +39,14 @@ const everyAlphaDefaults = (agent: boolean) => [
   'testFitness',
 ]
 
-/**
- * What a reader can narrow the table by. Three independent questions, each answerable on its
- * own, so any combination of them is a valid thing to ask: the useful one is all three at
- * once, but "which of my refused Alphas still survive costs" is a real question too and a
- * fixed set of presets could not express it.
- */
-/** One row of the across-regions table. */
 interface RegionRow {
   region: string
   alphas: number
   submittable: number
   failed: number
-  /** Per metric, the best any *submittable* Alpha here reached, keyed by its column key. */
   best: Record<string, number | null>
 }
 
-/** One distinct set of failed checks, and how much of the sweep landed on exactly that set. */
 interface CheckSet {
   key: string
   checks: string[]
@@ -71,12 +54,6 @@ interface CheckSet {
   share: number
 }
 
-/**
- * What is actually stopping this idea, counted by the *combination* of checks rather than by
- * check. One Alpha usually trips several at once, so a per-check tally double-counts and
- * makes every sweep look like the same wall of Sharpe failures. The sets separate "only the
- * turnover is wrong", which a decay or a gate can fix, from "the signal is weak everywhere".
- */
 function CheckSets({ rows }: { rows: RankedAlpha[] }) {
   const [sort, setSort] = useState<Sort>({ key: 'alphas', desc: true })
 
@@ -177,7 +154,6 @@ export function TaskResultsScreen() {
 
   const top = useQuery({
     queryKey: ['lab-tasks', id, 'results'],
-    // The sweep's whole result set, not a page of it: the comparison needs every row.
     queryFn: () => labTasks.top(id, TOP_LIMIT),
     enabled: Number.isFinite(id),
   })
@@ -198,8 +174,6 @@ export function TaskResultsScreen() {
       const green = r.submittable || r.pending
       if (green) row.submittable += 1
       else row.failed += 1
-      // Only Alphas nothing refused: a best that BRAIN will not take is not a best, it is a
-      // reason to look in this region and be disappointed.
       if (green) {
         for (const m of METRICS) {
           const value = r[m.key] as number | null
@@ -214,12 +188,6 @@ export function TaskResultsScreen() {
     return [...seen.values()].sort((a, b) => b.submittable - a.submittable || b.alphas - a.alphas)
   }, [rows])
 
-  // Shown only when there is one expression to show. A Settings Sampler sweep is the same
-  // expression everywhere, which is the whole point of it; a Search Lab task is a thousand
-  // different ones and has no single answer to put here.
-  // Read off the task, not the results: a Settings Sampler sweep was *given* an expression
-  // and the four settings it holds still, so those are facts about the task. Recovering them
-  // by scanning a thousand rows for whatever happens to agree is a guess that looks like one.
   const held: [string, string][] = task
     ? (
         [
@@ -227,7 +195,6 @@ export function TaskResultsScreen() {
           ['Truncation', task.truncationAgent ? 'Truncation Agent' : task.truncation],
           ['NaN Handling', task.nanHandling],
           ['Test Period', task.testPeriod],
-          // Which models answered, when a Power Pool task moved between them.
           [
             'Models',
             Object.entries(task.llmModels ?? {})
@@ -238,10 +205,7 @@ export function TaskResultsScreen() {
       ).map(([label, value]) => [label, String(value)])
     : []
 
-  // The download reports progress through the task registry, so the rows refresh as its
-  // broadcasts land rather than on a timer of their own.
   useRefetchOn('tasks', ['lab-tasks', id, 'results'], 5000)
-  // The lab itself reports on its own topic: the task's status, and the rows with it.
   useRefetchOn('studies', ['lab-tasks'], 10_000)
 
   const green = rows.filter((r) => r.submittable || r.pending).length
@@ -251,8 +215,6 @@ export function TaskResultsScreen() {
     <Page>
       <PageHeader
         title={task?.name || task?.templateName || task?.labName || `Task ${taskId}`}
-        // The lab is the title already; repeating it here spent the one line that says
-        // where this task got to.
         description={
           task
             ? `${taskStatus(task).label}${task.alphaId ? ` · ${task.alphaId}` : ''}`

@@ -50,13 +50,8 @@ def is_power_pool(checks: list[dict[str, Any]]) -> bool:
     return any(str(c.get("name", "")).upper() == POWER_POOL_CHECK for c in checks)
 
 
-#: Results that refuse an alpha. ``WARNING`` is not one: a threshold missed by an alpha that
-#: qualifies another way (Power Pool, ATOM) stays ``WARNING`` once BRAIN has finished, and BRAIN
-#: accepts it. A plain alpha's miss reads ``WARNING`` only while other checks are still
-#: ``PENDING``, and becomes ``FAIL`` when they resolve, so the pending state covers it.
 REFUSING = frozenset({"FAIL", "ERROR"})
 
-#: What BRAIN's checks say so far: submittable, still being judged, or refused.
 Verdict = Literal["submittable", "pending", "refused"]
 
 
@@ -82,7 +77,6 @@ def checks_of(checks_json: str | None) -> list[dict[str, Any]]:
     return without_quota_checks([c for c in checks if isinstance(c, dict)])
 
 
-#: The checks a figure is judged against, by the limit each one names for this Alpha.
 LIMITED_CHECKS = ("LOW_SHARPE", "LOW_FITNESS", "LOW_TURNOVER", "HIGH_TURNOVER")
 
 
@@ -164,7 +158,6 @@ def implausible(*sharpes: Any) -> bool:
     return any(isinstance(s, int | float) and abs(s) > IMPLAUSIBLE_SHARPE for s in sharpes)
 
 
-#: Anything past UNSUBMITTED (ACTIVE, DECOMMISSIONED, ...) has been submitted.
 SUBMITTED = "(a.status IS NOT NULL AND a.status <> 'UNSUBMITTED')"
 
 
@@ -174,9 +167,6 @@ def is_submitted(row: dict[str, Any] | None) -> bool:
     return bool(status) and str(status) != "UNSUBMITTED"
 
 
-#: Verdicts nothing refused: submittable now, or still ``PENDING``. A finished simulation
-#: leaves ``SELF_CORRELATION``, ``PROD_CORRELATION`` and ``IS_LADDER_SHARPE`` ``PENDING``
-#: until BRAIN is asked to check it.
 CLEAN = frozenset({"submittable", "pending"})
 
 
@@ -221,8 +211,6 @@ async def submittable(
             clauses.append(f"a.{column} = ?")
             params.append(value)
 
-    # Every row is judged, never a Sharpe-ordered head of the table: a scan capped at a
-    # few hundred rows hid every submittable alpha ranked below it.
     ready_ids, pending, near_ids = await _tally(
         alphas, f"{' AND '.join(clauses)} AND a.checks IS NOT NULL", params
     )
@@ -246,11 +234,9 @@ async def submittable(
     if hidden:
         ready = [r for r in ready if str(r["alpha_id"]) not in flagged]
     if not show_implausible:
-        # A straight line is no near miss worth repairing, and it would top the list.
         near = [r for r in near if plausible(r)]
     total = len(ready)
 
-    # Imported here: both modules read this one's check lists at import time.
     from ..labs.ga import independent, series_of
 
     validated = [r for r in ready if r.get("test_sharpe") is not None]
@@ -258,13 +244,11 @@ async def submittable(
     chosen = ready[:limit]
     by_id = {str(r["alpha_id"]): r for r in ready}
     order = stability_order(held) if shortlist else []
-    # One read for both the ranking and the sparklines.
     wanted = [*order, *(str(r["alpha_id"]) for r in chosen)] if shortlist else []
     days = await alphas.daily_pnl(list(dict.fromkeys(wanted)))
     picks = await asyncio.to_thread(
         independent,
         order,
-        # Each under its own region: Alphas of two markets are never compared.
         {
             a: {str(by_id[a].get("region") or ""): pnl}
             for a in order
@@ -273,7 +257,6 @@ async def submittable(
         SHORTLIST,
         SHORTLIST_MAX_CORRELATION,
     )
-    # Everything the de-correlation walked past before the shortlist filled up.
     walked = order.index(picks[-1]) + 1 if picks else 0
 
     near_shown = near[:limit] if shortlist else []
@@ -310,12 +293,9 @@ async def submittable(
         }
 
     return {
-        #: The few distinct, held-out-validated Alphas worth a consultant's time.
         "shortlist": [entry(by_id[a]) for a in picks],
         "alphas": [entry(row) for row in chosen],
         "total": total,
-        #: Where the submittable Alphas are, most first: a screen showing one market that has
-        #: none can point at the markets that do.
         "markets": [
             {"instrumentType": i, "region": r, "delay": d, "universe": u, "count": n}
             for (i, r, d, u), n in Counter(
@@ -323,22 +303,13 @@ async def submittable(
                 for row in ready
             ).most_common()
         ],
-        #: Still being judged by the platform. Shown so an empty list reads as
-        #: "not yet" rather than "never".
         "pending": pending,
-        #: Submittable but left out for an implausible Sharpe, so the list says so.
         "implausibleHidden": hidden,
-        #: Failing one or two fixable checks, and nothing else.
         "nearMisses": len(near),
-        #: The first of them by Sharpe, each with the checks that refused it.
         "nearMissAlphas": [entry(row) for row in near_shown],
-        #: Submittable, but their Sharpe collapsed in the held-out test years.
         "heldOutFailed": len(validated) - len(held),
-        #: Submittable, but simulated without a test period, so never validated.
         "unvalidated": len(ready) - len(validated),
-        #: Passed over for moving with a better-ranked pick.
         "correlatedPruned": walked - len(picks),
-        #: Held-out Alphas with no stored daily PnL, for the caller to download.
         "pnlMissing": [a for a in order if a not in days],
     }
 
@@ -358,8 +329,6 @@ async def _labs_for(db: Database, alpha_ids: list[str]) -> dict[str, str]:
     return {str(a): lab_of(str(t)) for a, t in rows if a}
 
 
-#: Checks a near miss can plausibly be repaired for. Sharpe is not among them: a signal
-#: that is not there cannot be rewritten into one.
 FIXABLE_CHECKS = frozenset(
     {
         "HIGH_TURNOVER",
@@ -371,14 +340,10 @@ FIXABLE_CHECKS = frozenset(
     }
 )
 
-#: Points in a sparkline. More than this is invisible at the size it is drawn.
 SPARK_POINTS = 120
 
 
-#: alpha_id → ((hash of its checks, simulation mode), verdict, near miss). A verdict changes only
-#: with those two, and parsing every row's JSON on every call cost seconds at 50k Alphas.
 _JUDGED: dict[str, tuple[tuple[int, str | None], Verdict | None, bool]] = {}
-#: Past this many unjudged rows, one scan beats an IN list.
 _RESCAN = 500
 
 
@@ -390,7 +355,6 @@ async def _tally(
     Judged by :func:`verdict`. A near miss is one or two fixable failures and nothing else
     wrong.
     """
-    # Arrow, not a dict per row: this reads every Alpha on every request.
     table = await alphas.catalog.arrow(
         f"SELECT a.alpha_id, hash(a.checks) AS h, a.simulation_mode FROM alpha a WHERE {where}",  # noqa: S608
         params,
@@ -419,14 +383,12 @@ async def _tally(
         )
     else:
         rows = []
-    # Off the event loop: a cold start parses every row's JSON, which takes seconds.
     await asyncio.to_thread(_judge, rows)
 
     ready: list[str] = []
     near: list[str] = []
     pending = 0
     for alpha_id, _, _ in keys:
-        # Absent only if the Alpha was deleted between the two reads.
         if (judged := _JUDGED.get(alpha_id)) is None:
             continue
         _, found, is_near = judged
@@ -449,7 +411,6 @@ def _judge(rows: list[dict[str, Any]]) -> None:
             if str(c.get("result", "")).upper() in REFUSING
             and (name := str(c.get("name", "")).upper()) not in IGNORED_CHECKS
         }
-        # Something must have failed: every Quick-mode Alpha reads "refused", failing or not.
         near = found == "refused" and bool(failed) and failed <= FIXABLE_CHECKS and len(failed) <= 2
         _JUDGED[str(row["alpha_id"])] = ((row["h"], row.get("simulation_mode")), found, near)
 
@@ -461,17 +422,12 @@ def _sparkline(values: list[float]) -> list[float]:
         return cumulative
     step = len(cumulative) / SPARK_POINTS
     thinned = [cumulative[int(i * step)] for i in range(SPARK_POINTS)]
-    # Keep the last point whatever the arithmetic does: the end of the curve is the
-    # number the reader actually looks at.
     thinned[-1] = cumulative[-1]
     return thinned
 
 
-#: Alphas a consultant is shown first. More than a handful is a list to read, not a choice.
 SHORTLIST = 5
-#: Two picks moving together at |correlation| of this or more are one idea shown twice.
 SHORTLIST_MAX_CORRELATION = 0.7
-#: The test-years Sharpe must keep at least this share of the train-years Sharpe.
 HELD_OUT_KEEP = 0.5
 
 

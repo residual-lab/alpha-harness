@@ -1,8 +1,3 @@
-/**
- * Navigation: the six areas, a live count of submittable Alphas, and the account menu.
- * Collapses to icons below `lg`.
- */
-
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useRouterState } from '@tanstack/react-router'
 import {
@@ -34,10 +29,8 @@ import { NAV } from './nav'
 import { SETTINGS_SHORTCUT, useSettings } from './settings'
 import { UpdateBadge, useQuitApp, useUpdateStatus, VersionBadge } from './update'
 
-/** GitHub's own chooser: a bug, a feature, or a security report. */
 const FEEDBACK_URL = 'https://github.com/residual-lab/alpha-harness/issues/new/choose'
 
-/** Areas a new consultant has to open once: Data (download fields) and AI (add a key). They flash until visited. */
 const ONBOARDING: readonly string[] = ['data', 'ai']
 
 const useVisited = create<{
@@ -54,18 +47,11 @@ const useVisited = create<{
   ),
 )
 
-/** Pending close of a peek, so crossing from the button onto the panel does not flicker it shut. */
 let closing: ReturnType<typeof setTimeout> | undefined
 const PEEK_CLOSE_MS = 200
 
-/** The docked sidebar's width until it is first measured. */
 export const SIDEBAR_WIDTH = 248
 
-/**
- * Whether the sidebar is hidden altogether, rail included, and the width it docks at, both kept
- * across reloads; and whether a hidden one is peeking out under the pointer, which is not. The
- * peek is drawn at the docked width, so showing it moves nothing but the page beside it.
- */
 export const useSidebarHidden = create<{
   hidden: boolean
   peek: boolean
@@ -100,7 +86,6 @@ export const useSidebarHidden = create<{
 
 export const SIDEBAR_SHORTCUT = `${MOD}B`
 
-/** Shows or hides the sidebar. Lives in the header, so it stays put whichever it is. */
 export function SidebarToggle() {
   const hidden = useSidebarHidden((s) => s.hidden)
   const toggle = useSidebarHidden((s) => s.toggle)
@@ -121,7 +106,6 @@ export function SidebarToggle() {
         aria-label={label}
         aria-expanded={!hidden}
         onClick={toggle}
-        // Hovered while hidden, the sidebar peeks out over the page; a click pins it.
         onMouseEnter={openPeek}
         onMouseLeave={closePeek}
       >
@@ -139,7 +123,6 @@ export function Sidebar({
 }: {
   you: Today['you']
   collapsed: boolean
-  /** For a hidden sidebar peeking out, which stays open while the pointer is over it. */
   onMouseEnter?: () => void
   onMouseLeave?: () => void
 }) {
@@ -149,7 +132,6 @@ export function Sidebar({
   })
   const visited = useVisited((s) => s.visited)
   const visit = useVisited((s) => s.visit)
-  // Reaching the area any way counts (sidebar, ⌘K or a link), so the flash never outlives the visit.
   useEffect(() => {
     if (ONBOARDING.includes(area)) visit(area)
   }, [area, visit])
@@ -161,10 +143,6 @@ export function Sidebar({
   const signOut = useMutation({
     mutationFn: () => auth.logout(),
     onSuccess: async () => {
-      // Dropped, not invalidated: invalidating would refetch every mounted screen against a
-      // dead session, and leave the last account's data in the cache behind the sign-in screen.
-      // Today is kept and refetched: the shell observes it, and clearing it would leave the
-      // shell watching a query nothing refetches, so the workspace stayed on screen.
       queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== 'today' })
       await queryClient.refetchQueries({ queryKey: ['today'] })
     },
@@ -179,7 +157,6 @@ export function Sidebar({
     .toUpperCase()
 
   return (
-    // A step up from the canvas, so the sidebar reads as its own column without a rule inside it.
     <aside
       className="flex h-full min-h-0 flex-col border-r border-hairline bg-surface-1"
       onMouseEnter={onMouseEnter}
@@ -193,7 +170,6 @@ export function Sidebar({
           <Fragment key={item.to}>
             {item.group &&
               item.group !== NAV[i - 1]?.group &&
-              // A heading on the wide sidebar; on the rail, where it cannot fit, a rule.
               (collapsed ? (
                 <hr className="mx-2 my-2 border-hairline" />
               ) : (
@@ -235,9 +211,6 @@ export function Sidebar({
           <MessageSquareTextIcon className="size-4 shrink-0" aria-hidden />
           {!collapsed && <span className="flex-1 truncate">Give Feedback</span>}
         </a>
-        {/* Both above the account, where someone reading a screenshot looks for them. The
-            update stays on the rail as an icon — it is the one thing here worth interrupting
-            for — while the version hides: 52px has no room for a date. */}
         <UpdateBadge collapsed={collapsed} />
         {!collapsed && (
           <div className="px-1.5 pt-0.5 pb-1">
@@ -266,7 +239,6 @@ export function Sidebar({
                       {you.email ?? you.userId}
                     </span>
                   </span>
-                  {/* Says it opens, which a name and an address alone do not. */}
                   <ChevronsUpDownIcon className="size-4 shrink-0 text-ink-subtle" aria-hidden />
                 </>
               )}
@@ -302,7 +274,6 @@ export function Sidebar({
                   error: (error) => errorMessage(error),
                 }),
             },
-            // Only a launcher keeps a log file; run any other way, the log is the terminal.
             ...(launched
               ? [
                   {
@@ -322,7 +293,6 @@ export function Sidebar({
               disabled: signOut.isPending,
               onClick: () => signOut.mutate(),
             },
-            // Only a launcher can bring the app back, so only a launched app offers to close.
             ...(launched
               ? [
                   {
@@ -338,7 +308,6 @@ export function Sidebar({
       <Dialog
         open={permissions}
         onOpenChange={setPermissions}
-        // Wide enough for the longest code BRAIN sends to sit whole in its tile.
         className="max-w-2xl"
         title="Permissions"
         description={`${you.permissions.length} granted to this account, as BRAIN names them.`}

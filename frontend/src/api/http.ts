@@ -1,9 +1,3 @@
-/**
- * The one way the frontend talks to the local backend. The backend answers errors in three
- * different shapes, and every one is folded into an `ApiError` carrying a stable `code` and a
- * message fit to show.
- */
-
 export interface ApiErrorBody {
   code: string
   message: string
@@ -43,7 +37,6 @@ function describe(status: number): string {
 const text = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value.trim() : undefined
 
-/** BRAIN's own wording often sits in `detail` or `fields.detail`; it is the useful part. */
 function fromObject(status: number, o: Record<string, unknown>): ApiErrorBody {
   const fields = o['fields'] as Record<string, unknown> | undefined
   const fieldDetail = Array.isArray(fields?.['detail'])
@@ -92,16 +85,12 @@ async function request<T>(
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
-  // Serialised before the request: a body that cannot be turned into JSON throws a TypeError
-  // too, which inside the fetch below would read as an unreachable backend.
   const payload = body === undefined ? null : JSON.stringify(body)
   let response: Response
   try {
     response = await fetch(path, {
       method,
-      // A query superseded by a newer one is dropped here rather than read to its end.
       ...(signal ? { signal } : {}),
-      // X-Harness-Client: the backend refuses writes without it (cross-site forms can't set it).
       headers: {
         'X-Harness-Client': '1',
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -109,8 +98,6 @@ async function request<T>(
       body: payload,
     })
   } catch (failure) {
-    // Only a failed fetch is a TypeError; anything else, a cancelled request's AbortError
-    // included, must not be reported as "the backend is not running".
     if (!(failure instanceof TypeError)) throw failure
     throw new ApiError(0, {
       code: 'backend_unreachable',
@@ -136,7 +123,6 @@ async function request<T>(
 
 export const http = {
   get: <T>(path: string, signal?: AbortSignal) => request<T>('GET', path, undefined, signal),
-  /** Bodies default to `{}`: several routes require a body even when every field is optional. */
   post: <T>(path: string, body: unknown = {}, signal?: AbortSignal) =>
     request<T>('POST', path, body, signal),
   put: <T>(path: string, body: unknown = {}) => request<T>('PUT', path, body),
@@ -144,7 +130,6 @@ export const http = {
   del: <T>(path: string) => request<T>('DELETE', path),
 }
 
-/** `?a=1&b=x` from the defined entries, or an empty string. */
 export function qs(params: Record<string, string | number | boolean | null | undefined>): string {
   const entries = Object.entries(params).filter(
     ([, v]) => v !== undefined && v !== null && v !== '',
@@ -154,7 +139,6 @@ export function qs(params: Record<string, string | number | boolean | null | und
     : ''
 }
 
-/** A message for a toast or an Alert, from anything a query or mutation threw. */
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Something went wrong.'
 }

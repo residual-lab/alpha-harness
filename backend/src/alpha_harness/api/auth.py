@@ -33,12 +33,10 @@ class Session(Out):
     full_name: str | None
     permissions: list[str]
     verification_url: str | None
-    #: The Persona inquiry a paused sign-in is waiting on, which `/verify` closes.
     inquiry: str | None
     detail: str | None
     can_multi_simulate: bool
     expires_in_seconds: int | None
-    #: The identity check expired unfinished; ``/new-check`` starts another.
     verification_expired: bool = False
 
 
@@ -48,11 +46,9 @@ class SettingsField(Out):
     type: str | None
     required: bool
     read_only: bool
-    #: ``{value, label}`` as BRAIN lists them; null while a parent field is unset.
     choices: list[dict[str, Any]] | None
     depends_on: list[str]
     blocked: bool
-    #: Durations such as ``testPeriod`` come as ISO-8601 strings (``P6Y0M0D``).
     min: int | float | str | None
     max: int | float | str | None
 
@@ -66,12 +62,7 @@ class SettingsOptions(Out):
 async def _answer(state: State, info: SessionInfo) -> Session:
     """Settle what a completed sign-in changes, then tell every open tab."""
     if info.authenticated:
-        # Batch size follows MULTI_SIMULATION. Startup applies it when it restores a
-        # session; a fresh sign-in has to as well.
         state.engine.configure_from_permissions(info.permissions)
-        # Available regions and universes depend on the account, so refresh the schema now
-        # that permissions are known. Never block sign-in on it, but never fail silently
-        # either: a stale schema offers universes BRAIN has withdrawn.
         try:
             await state.metadata.refresh_metadata()
         except Exception:
@@ -140,7 +131,6 @@ class BrainWindow(Out):
     cookies: list[BrainCookie]
 
 
-#: Where the session's cookies may go: BRAIN's own site and API, nowhere else.
 BRAIN_DOMAIN = "worldquantbrain.com"
 
 
@@ -153,7 +143,6 @@ async def brain_window(state: State, response: Response) -> BrainWindow:
         raise refuse(404, "no_window", "Only the desktop app opens BRAIN in a window of its own.")
     if not state.auth.session.authenticated:
         raise refuse(409, "signed_out", "Sign in to BRAIN here first.")
-    # A secret: never kept by anything between here and the window.
     response.headers["Cache-Control"] = "no-store"
     cookies = [
         BrainCookie(name=c["name"], value=c["value"], domain=c["domain"], path=c["path"] or "/")
@@ -188,8 +177,6 @@ async def settings_options(payload: ResolveOptionsRequest, state: State) -> Sett
     return SettingsOptions.model_validate(
         {
             "fields": resolve_options(schema, payload.settings),
-            # Only values actually chosen are judged — a field the user has not reached yet
-            # is not an error while the form is being filled in.
             "problems": validate_settings(schema, payload.settings),
             "missing": validate_settings(schema, payload.settings, require_all=True),
         }

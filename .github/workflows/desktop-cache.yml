@@ -1,0 +1,25 @@
+name: desktop-cache
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - desktop/**
+      - .github/workflows/desktop.yml
+      - .github/workflows/desktop-cache.yml
+  schedule:
+    - cron: "23 3 * * 1,4"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-cache
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    uses: ./.github/workflows/desktop.yml
+    with:
+      release: false

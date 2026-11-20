@@ -6,7 +6,6 @@ edition = "2024"
 publish = false
 
 [lib]
-# cdylib is the WebAssembly module; rlib lets `cargo test` run natively.
 crate-type = ["cdylib", "rlib"]
 
 [profile.release]

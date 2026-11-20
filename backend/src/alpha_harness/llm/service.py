@@ -39,7 +39,6 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-#: How long a single generation may take before we give up on it.
 TIMEOUT_SECONDS = 180.0
 
 
@@ -125,7 +124,6 @@ def _rejects_temperature(exc: Exception) -> bool:
     return _status(exc) == 400 and "temperature" in str(exc).lower()
 
 
-#: How providers word a refusal of the answer's format rather than of the request.
 _FORMAT_WORDS = ("response_format", "response format", "schema", "json_object", "json mode")
 
 
@@ -147,11 +145,8 @@ def _out_of_credit(text: str) -> bool:
     return "insufficient_quota" in text
 
 
-#: How long a connection to a provider stays open between calls: a fresh one costs about
-#: 0.4 s of set-up, measured against Google, on answers that take two or three seconds.
 KEEPALIVE_SECONDS = 60.0
 
-#: Models that reject ``minimal``: "not supported for Gemini 3.8 Flash" per Google's docs.
 _NO_MINIMAL = ("gemini-3.7", "gemini-3.8")
 
 _EFFORTS: dict[str, ReasoningEffort] = {
@@ -173,12 +168,8 @@ def _effort(model: ModelInfo, thinking: str | None) -> ReasoningEffort:
     return "low" if effort == "minimal" and model.id.startswith(_NO_MINIMAL) else effort
 
 
-#: Providers that take a ``prompt_cache_key``, which keeps requests sharing one on the same
-#: prompt cache: Mistral says it raises the chance of a hit, OpenAI that it steers routing.
 _CACHE_KEYS = frozenset({"mistral", "openai"})
 
-#: Providers whose strict schemas take an array's length. Anthropic refuses ``maxItems`` and a
-#: ``minItems`` above 1 with a 400, Cerebras both, and the rest don't document either.
 _ARRAY_LENGTHS = frozenset({"google", "openai"})
 
 
@@ -216,11 +207,7 @@ class LLMService:
         self.registry = registry
         self.ledger = Ledger(db)
         self.keys = KeyStore(db, sealer, self.ledger)
-        #: Models that refused a temperature. Learned from the refusal, because nothing
-        #: publishes which models take one; forgotten on restart, costing one 400 each.
         self._default_sampling: set[str] = set()
-        #: How many steps down :func:`_formats` each model has gone, learned the same way:
-        #: not every model takes a schema, and Anthropic takes nothing else.
         self._looser: dict[str, int] = {}
         self._http = DefaultAsyncHttpxClient(
             timeout=TIMEOUT_SECONDS, limits=httpx2.Limits(keepalive_expiry=KEEPALIVE_SECONDS)
@@ -229,16 +216,11 @@ class LLMService:
     async def aclose(self) -> None:
         await self._http.aclose()
 
-    # -- plumbing --------------------------------------------------------
-
     def _client(self, provider: str, secret: str) -> OpenAICompatible:
-        # PROVIDERS itself, not get(): a retired provider has a stub there with no endpoint.
         spec = PROVIDERS.get(provider)
         if spec is None:
             gone = get_provider(provider)
             raise LLMError(f"{gone.label} cannot be used. {gone.retired}")
-        # Anthropic's native endpoints (the model list the key check reads) want these two
-        # headers and answer "x-api-key header is required" to Bearer alone.
         headers = (
             {"x-api-key": secret, "anthropic-version": "2023-06-01"}
             if provider == "anthropic"
@@ -283,8 +265,6 @@ class LLMService:
             )
         return model
 
-    # -- the one call ----------------------------------------------------
-
     async def generate(
         self,
         *,
@@ -310,7 +290,6 @@ class LLMService:
         refusal: LLMError | None = None
         effort = _effort(model, thinking)
         formats = _formats(model.provider, response_schema)
-        # One per system prompt: every call of a lab, or of the assistant, starts the same way.
         cache_key = (
             hashlib.sha256(system.encode()).hexdigest()[:16]
             if model.provider in _CACHE_KEYS
@@ -323,7 +302,6 @@ class LLMService:
             try:
                 key_id = await self.keys.choose(model, skip=tried)
             except BudgetExhaustedError as exc:
-                # Every key has been tried: one that was turned away says more than a budget.
                 if refusal is not None:
                     raise refusal from None
                 if tried:
@@ -331,7 +309,6 @@ class LLMService:
                 raise
             tried.add(key_id)
 
-            # Settled however this ends: answered and recorded, failed, or retried.
             try:
                 secret = await self.keys.secret(key_id)
                 client = self._client(model.provider, secret)
@@ -351,7 +328,6 @@ class LLMService:
                     )
                 except TimeoutError as exc:
                     await self.keys.mark(key_id, error="Timed out")
-                    # The provider had the request and may well bill it, so it counts.
                     await self.ledger.record(key_id, model, estimate)
                     raise LLMUnavailable(
                         f"{model.id} did not answer within {TIMEOUT_SECONDS:.0f} seconds. "
@@ -359,14 +335,12 @@ class LLMService:
                     ) from exc
                 except Exception as exc:
                     if sampling is not None and _rejects_temperature(exc):
-                        # The key is fine; the model only wants its own default. Same key again.
                         log.info("llm.temperature_refused", model=model.id)
                         self._default_sampling.add(model.ref)
                         sampling = None
                         tried.discard(key_id)
                         continue
                     if level + 1 < len(formats) and _rejects_format(exc):
-                        # Likewise for the format: the next one down, on the same key.
                         log.info("llm.format_refused", model=model.id, error=str(exc)[:200])
                         self._looser[model.ref] = max(level + 1, self._looser.get(model.ref, 0))
                         tried.discard(key_id)
@@ -379,12 +353,9 @@ class LLMService:
                         else str(exc)[:300],
                     )
                     if limited:
-                        # Google is the authority: mark this pair spent and rotate rather than
-                        # retrying into a limit we evidently mis-tracked.
                         await self.ledger.penalise(key_id, model, daily=daily)
                         log.warning("llm.rate_limited", key_id=key_id, model=model.id, daily=daily)
                         continue
-                    # 5xx is the provider's own trouble ("overloaded"): another model may answer.
                     kind = LLMUnavailable if (_status(exc) or 0) >= 500 else LLMError
                     error = kind(_plain_reason(exc) or f"{model.id} could not be reached: {exc}")
                     if _refused(exc):
@@ -396,8 +367,6 @@ class LLMService:
                 prompt = int(usage.get("prompt_tokens") or 0)
                 output = int(usage.get("completion_tokens") or 0)
                 reported = int(usage.get("total_tokens") or 0)
-                # Google reports no breakdown: its thinking is only what the total holds beyond
-                # the prompt and the answer.
                 thought = int(
                     (usage.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0
                 ) or max(0, reported - prompt - output)
@@ -416,11 +385,8 @@ class LLMService:
             finally:
                 self.ledger.settled(key_id, model)
 
-    # -- health ----------------------------------------------------------
-
     async def _listed(self, provider: str, key_id: int) -> list[str]:
         secret = await self.keys.secret(key_id)
-        # Anthropic pages its list twenty at a time; Google refuses unknown parameters.
         query = {"limit": 1000} if provider == "anthropic" else {}
         return await self._client(provider, secret).models(**query)
 
@@ -434,7 +400,6 @@ class LLMService:
         provider = str(getattr(row, "provider", "google") or "google")
         try:
             names = await self._listed(provider, key_id)
-        # Any provider failure is the key test's answer, stored and shown to the user.
         except Exception as exc:  # noqa: BLE001
             await self.keys.mark(key_id, error=str(exc)[:300])
             return {"keyId": key_id, "ok": False, "error": str(exc)[:300]}
@@ -453,7 +418,6 @@ class LLMService:
             return {"models": [], "error": "Add a Key for this provider first."}
         try:
             return {"models": await self._listed(provider, rows[0].id), "error": None}
-        # The reason is shown beside the field where the id can still be typed.
         except Exception as exc:  # noqa: BLE001
             return {"models": [], "error": str(exc)[:300]}
 

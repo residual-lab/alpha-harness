@@ -18,6 +18,7 @@ from ..brain.filters import PLATFORM_TZ, AlphaQuery, Filter
 from ..brain.platform import (
     ALPHA_LIST_MAX_OFFSET,
     ALPHA_LIST_PAGE,
+    LANGUAGE,
     PYRAMID_MIN_ALPHAS,
     UNCOUNTED_OPERATORS,
 )
@@ -40,43 +41,31 @@ router = APIRouter(prefix="/api/quarter", tags=["quarter"])
 
 
 class QuarterStanding(Out):
-    #: ``2026-Q3``, for a label that needs no explaining.
     label: str
     start: str
     end: str
-    #: Alphas submitted inside the quarter, summed from BRAIN's own daily counts.
     submitted: int
-    #: Pyramids with at least :data:`PYRAMID_MIN_ALPHAS` submitted Alphas in them.
     pyramids_formulated: int
-    #: Pyramids with at least one submitted Alpha but not yet enough to count.
     pyramids_started: int
-    #: How many Alphas a pyramid needs, so the UI can say it without repeating the rule.
     alphas_per_pyramid: int
 
 
 class OperatorUse(Out):
     name: str
-    #: BRAIN's own, e.g. ``Time Series``.
     category: str
-    #: How many of the quarter's submitted Alphas use it.
     alphas: int
 
 
 class OperatorUsage(Out):
     label: str
-    #: The quarter's submitted Alphas whose operators are counted.
     alphas: int
-    #: Submitted, but with an expression the parser could not read, so not counted.
     unreadable: int
-    #: Submitted, but past the most BRAIN lists, so not counted.
     unlisted: int
-    #: Every operator a regular Alpha can use, unused first, then the least used.
     operators: list[OperatorUse]
 
 
 def _quarter() -> tuple[date, date]:
     """The quarter in progress: its first day, and the next quarter's."""
-    # BRAIN's day, as the Pyramids screen counts it: a UTC date starts the next quarter hours early.
     today = datetime.now(PLATFORM_TZ).date()
     return quarter_start(today), next_quarter_start(today)
 
@@ -94,12 +83,11 @@ async def standing(state: State) -> QuarterStanding:
     number of Alphas and cannot stand in for it.
     """
     start, after = _quarter()
-    # Both ends inclusive.
     end = after - timedelta(days=1)
-    days, pyramids = await asyncio.gather(
+    days, pyramids, completed = await asyncio.gather(
         state.endpoints.submission_activity(),
-        # BRAIN's own site asks up to the day after the quarter, so its last day counts.
         state.endpoints.pyramid_alphas(start.isoformat(), after.isoformat()),
+        state.endpoints.pyramids_completed(),
         return_exceptions=True,
     )
     if isinstance(days, BaseException):
@@ -108,6 +96,9 @@ async def standing(state: State) -> QuarterStanding:
     if isinstance(pyramids, BaseException):
         log.warning("quarter.pyramids_failed", exc_info=pyramids)
         pyramids = []
+    if isinstance(completed, BaseException):
+        log.warning("quarter.pyramids_completed_failed", exc_info=completed)
+        completed = None
 
     first, last = start.isoformat(), end.isoformat()
     submitted = sum(count for day, count in days if first <= day <= last)
@@ -117,7 +108,9 @@ async def standing(state: State) -> QuarterStanding:
         start=first,
         end=last,
         submitted=submitted,
-        pyramids_formulated=sum(1 for n in counts if n >= PYRAMID_MIN_ALPHAS),
+        pyramids_formulated=completed
+        if completed is not None
+        else sum(1 for n in counts if n >= PYRAMID_MIN_ALPHAS),
         pyramids_started=sum(1 for n in counts if 0 < n < PYRAMID_MIN_ALPHAS),
         alphas_per_pyramid=PYRAMID_MIN_ALPHAS,
     )
@@ -137,11 +130,13 @@ async def operators(state: State) -> OperatorUsage:
             503, "no_operators", "BRAIN's operator list could not be read. Sign in again and retry."
         )
     alphas, total = await _submitted(state, start, after)
-    # A region-agnostic parent repeats its children's expression; a SuperAlpha has no regular one.
     expressions = [
         a.regular.code
         for a in alphas
-        if a.type != SimulationType.RA_PARENT and a.regular and a.regular.code
+        if a.type != SimulationType.RA_PARENT
+        and a.regular
+        and a.regular.code
+        and (a.settings is None or a.settings.language == LANGUAGE)
     ]
     rows, unreadable = usage(expressions, listed)
     return OperatorUsage(
@@ -166,8 +161,6 @@ async def _submitted(state: AppState, start: date, after: date) -> tuple[list[Al
     ]
     alphas: list[Alpha] = []
     total = 0
-    # shortcut: stops at BRAIN's offset cap, 1,100 Alphas, beyond four submissions a day for a
-    # quarter; page on by date as vault.backfill does if region-agnostic children ever pass it.
     for offset in range(0, ALPHA_LIST_MAX_OFFSET + 1, ALPHA_LIST_PAGE):
         page = await state.endpoints.list_alphas(
             AlphaQuery(
@@ -175,7 +168,6 @@ async def _submitted(state: AppState, start: date, after: date) -> tuple[list[Al
                 offset=offset,
                 order="-dateSubmitted",
                 filters=window,
-                # A submitted Alpha you hid is still submitted.
                 hidden=None,
             )
         )

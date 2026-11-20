@@ -1,23 +1,11 @@
-/** The neutralization chooser every lab shares: two families, pickable whole or one at a time. */
-
 import { cn } from '@/lib/cn'
 import { fmt } from '@/lib/format'
 import { neutralizationLabel, splitNeutralizations } from '@/lib/neutralization'
 import type { Choice } from '@/lib/scope'
 import { Button, Chips, Fieldset } from '@/ui/kit'
 
-/** Named the way people ask for it, so it reads as the fix for too much industry exposure. */
 const RISK_TITLE = 'Risk (FAST, SLOW, … RAM)'
 
-/**
- * Every neutralization the market offers, grouped, with a button per family that ticks or
- * unticks the whole of it.
- *
- * The families are a shortcut, never a restriction: both can be on at once, and any hand-picked
- * mix is legal. A sweep across the risk models and a sweep across the group neutralizations are
- * different experiments, which is what makes the two buttons worth having — but nothing here
- * stops a run that mixes them.
- */
 export function NeutralizationPicker({
   available,
   value,
@@ -26,22 +14,18 @@ export function NeutralizationPicker({
   hint,
   disabled,
 }: {
-  /** The legal values for the scope, from BRAIN's settings schema. */
   available: Choice[]
   value: string[]
   onChange: (value: string[]) => void
   legend?: string
-  /** A note under the picker, e.g. what is missing from the choice. */
   hint?: string | undefined
   disabled?: boolean | undefined
 }) {
   const blocks = splitNeutralizations(available)
   const chosen = new Set(value)
-  // The order BRAIN gave, so a selection reads the same way wherever it is shown.
   const order = available.map((choice) => choice.value)
   const sorted = (values: Iterable<string>) =>
     [...new Set(values)].sort((a, b) => order.indexOf(a) - order.indexOf(b))
-  // All of them on already means the job is to take them off again.
   const toggle = (all: boolean, ids: string[]) =>
     onChange(all ? value.filter((v) => !ids.includes(v)) : sorted([...value, ...ids]))
 
@@ -53,8 +37,6 @@ export function NeutralizationPicker({
           const on = ids.filter((id) => chosen.has(id)).length
           const all = on === ids.length
           return (
-            // A box each, so which family a value belongs to is read from where it sits
-            // rather than from how far it is under a heading.
             <div
               key={group.id}
               className={cn(
@@ -64,9 +46,6 @@ export function NeutralizationPicker({
             >
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-hairline-subtle px-3 py-2">
                 <div className="flex min-w-0 items-baseline gap-2">
-                  {/* The title toggles the family too: a heading over a set of checkboxes is
-                      the thing people reach for, and the button beside it is what tells them
-                      the heading can be reached for at all. */}
                   <button
                     type="button"
                     disabled={disabled}
@@ -89,8 +68,6 @@ export function NeutralizationPicker({
                   size="sm"
                   variant="ghost"
                   disabled={disabled}
-                  // Says what pressing it does, rather than lighting up to report a state the
-                  // count beside it already gives.
                   onClick={() => toggle(all, ids)}
                 >
                   {all ? 'Clear' : 'Select all'}

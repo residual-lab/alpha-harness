@@ -24,11 +24,7 @@ from .scheduler import PENDING_SEND
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-#: Combo smoothing, each pairing at both: lighter keeps fast components' edge, heavier pulls an
-#: over-trading combination under the 40% Turnover ceiling.
 DECAYS = (4, 10)
-#: Applied to the final weighted combination. Lower than an Alpha's usual 0.08: a SuperAlpha
-#: concentrates more easily, and truncation is the documented brake on overfitting.
 TRUNCATION = 0.05
 
 
@@ -70,10 +66,7 @@ def selections(limit: int) -> list[Recipe]:
     ]
 
 
-#: Weighting schemes from BRAIN's own combo examples and their risk-aware variants.
 ROLLING_IR = "stats = generate_stats(alpha);\nmax(ts_ir(stats.returns, 250), 0)"
-#: The same ratio for an account without ``ts_ir``, which BRAIN refuses there as an
-#: "inaccessible or unknown operator". The guard follows Inverse volatility's.
 ROLLING_IR_PORTABLE = (
     "stats = generate_stats(alpha);\n"
     "max(ts_mean(stats.returns, 250) / (ts_std_dev(stats.returns, 250) + 0.0001), 0)"

@@ -1,9 +1,4 @@
 #!/bin/sh
-# Regenerate the frontend's API types from the backend's OpenAPI schema, and platform.ts beside
-# them from the backend's BRAIN platform constants.
-#   generate.sh <output.ts>          write both there
-#   generate.sh --check <current.ts> fail if either is stale
-# Run from the repository root.
 set -eu
 mode=write
 if [ "${1:-}" = "--check" ]; then mode=check; shift; fi

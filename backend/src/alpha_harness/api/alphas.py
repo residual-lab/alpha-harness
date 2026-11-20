@@ -38,21 +38,13 @@ Refresh = Annotated[bool, Query(description="Ask BRAIN again instead of reading 
 CachedOnly = Annotated[
     bool, Query(description="Answer only from the cache; never spend BRAIN's budget.")
 ]
-#: The series BRAIN's Alpha page draws, by the key each copy is kept under.
 RECORDSETS = {"pnl": "pnl", "sharpe": "sharpe", "turnover": "turnover", "yearly-stats": "yearly"}
 Recordset = Literal["pnl", "sharpe", "turnover", "yearly-stats"]
-#: BRAIN adds a submitted Alpha's out-of-sample days as they pass, so its series age.
 GROWING_SERIES_AGE = timedelta(hours=12)
-#: Seconds an Alpha page with a copy to show queues for BRAIN's rate limit before showing it.
 STALE_PAGE_PATIENCE = 0.2
-#: The periods BRAIN reports figures for, each its own block of the Alpha.
 PERIODS = ("train", "test", "is", "os", "prod")
-#: Alphas tagged in one request: a Stored page at its longest.
 MAX_TAGGED = 500
-#: BRAIN requests in flight while tagging.
 TAG_CONCURRENCY = 4
-#: BRAIN's tag for a Power Pool Alpha. An Alpha once tagged stays in the pool's correlation
-#: checks even untagged, so it is added one Alpha at a time, never in bulk.
 POWER_POOL_TAG = "PowerPoolSelected"
 
 
@@ -70,7 +62,6 @@ class AlphaInfo(Out):
     type: str | None
     author: str | None
     code: str | None
-    #: A Super Alpha's two expressions; null on any other.
     selection: str | None
     combo: str | None
     description: str | None
@@ -83,31 +74,23 @@ class AlphaInfo(Out):
     grade: str | None
     date_created: str | None
     date_modified: str | None
-    #: Every simulation setting BRAIN reports, as it named them.
     settings: dict[str, Any]
-    #: Each setting chosen from a list, by BRAIN's label for it: ``Subindustry``.
     setting_labels: dict[str, str]
     classifications: list[AlphaClassification]
     themes: list[dict[str, Any]]
     pyramid_themes: dict[str, Any] | None
-    #: BRAIN's block for each period it reports (train, test, is, os, prod), as sent. The IS
-    #: checks are the last Check Submission's when there was one.
     periods: dict[str, dict[str, Any]]
-    #: A region-agnostic parent's Alphas, one per region.
     children: list[str]
     brain_url: str
 
 
 class AlphaView(Out):
     alpha: AlphaInfo
-    #: Anything that could not be loaded, said plainly.
     problems: list[str]
 
 
 class AlphaDescription(Out):
-    #: In BRAIN's Power Pool template, ready to save.
     description: str
-    #: The model that wrote it.
     model: str
     tokens: int
 
@@ -121,22 +104,15 @@ class AlphaProperties(BaseModel):
 
 
 class TagRequest(BaseModel):
-    #: BRAIN's id shape: each one goes into a BRAIN path.
     alpha_ids: list[Annotated[str, Field(pattern=r"^[A-Za-z0-9]{1,64}$")]] = Field(
         min_length=1, max_length=MAX_TAGGED
     )
-    #: Added beside each Alpha's own tags.
     tags: list[str] = Field(min_length=1, max_length=20)
 
 
 class TagResult(Out):
-    #: The Alphas carrying the tags now, those that already did included.
     tagged: list[str]
-    #: Why each of the rest was not tagged, by Alpha.
     failed: dict[str, str]
-
-
-# -- cache ---------------------------------------------------------------
 
 
 type Fetch = Callable[[], Awaitable[dict[str, Any]]]
@@ -170,7 +146,6 @@ async def _cached(
 
 
 def _copy(row: BrainCache) -> str:
-    # Stored in UTC; unlabelled it read as local.
     return f"showing the copy from {row.fetched_at:%b %d, %H:%M} UTC."
 
 
@@ -194,9 +169,6 @@ async def _kept(
     return BrainPayload(body | {"cached": True, "fetchedAt": fetched.isoformat()})
 
 
-# -- reading BRAIN's shapes ---------------------------------------------------
-
-
 async def _is_checks(
     state: State, alpha_id: str, simulated: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -217,7 +189,6 @@ async def _is_checks(
 
 async def _info(state: State, alpha_id: str, body: dict[str, Any]) -> AlphaInfo:
     regular, combo, selection = (body.get(k) for k in ("regular", "combo", "selection"))
-    # An older Alpha sends its expression as a bare string.
     code = regular.get("code") if isinstance(regular, dict) else regular
     described = next((p for p in (regular, combo, selection) if isinstance(p, dict)), {})
     settings = body.get("settings") or {}
@@ -255,9 +226,6 @@ async def _info(state: State, alpha_id: str, body: dict[str, Any]) -> AlphaInfo:
         children=[str(c) for c in body.get("children") or []],
         brain_url=f"{PLATFORM_ALPHA_URL}{alpha_id}",
     )
-
-
-# -- routes --------------------------------------------------------------------
 
 
 @router.get("/summary")
@@ -365,7 +333,6 @@ async def add_tags(body: TagRequest, state: State) -> TagResult:
                 current = await state.endpoints.alpha_body(alpha_id)
                 had = [t for t in current.get("tags") or [] if isinstance(t, str)]
                 if missing := [t for t in wanted if t not in had]:
-                    # Only ``tags``: BRAIN's own client patches one property at a time too.
                     current = await state.endpoints.update_alpha(alpha_id, {"tags": had + missing})
                     if not current.get("id"):
                         current = await state.endpoints.alpha_body(alpha_id)
@@ -394,7 +361,6 @@ async def flip_sign(alpha_id: str, state: State) -> AddedTask:
     """
     body = await state.endpoints.alpha_body(alpha_id)
     regular, settings = body.get("regular"), body.get("settings")
-    # An older Alpha sends its expression as a bare string.
     code = regular.get("code") if isinstance(regular, dict) else regular
     if not isinstance(code, str) or not code.strip() or not isinstance(settings, dict):
         raise refuse(422, "nothing_to_flip", f"{alpha_id} has no regular expression to flip.")
@@ -419,7 +385,6 @@ async def flip_sign(alpha_id: str, state: State) -> AddedTask:
         template_name=name,
         seeds=settings_sampler.seed_trials([request]),
     )
-    # Tasks names a Paste Alphas task by its lab alone, and this one is a flip.
     async with state.db.session() as session:
         await session.execute(update(Study).where(Study.id == added.id).values(label=name))
     return added
@@ -484,7 +449,6 @@ async def write_description(alpha_id: str, state: State) -> AlphaDescription:
         [by_name.get(name) or {"name": name} for name in description.operators_in(tree)],
     )
     tokens = 0
-    # A part too short is asked for once more, naming it: free models often stop early.
     retried = False
     while True:
         answer = await state.llm.generate(
@@ -532,10 +496,7 @@ async def check_alpha(alpha_id: str, state: State) -> BrainPayload:
     checks = ((body.get("is") or {}).get("checks")) or []
     if checks:
         await state.alphas.save_checks(alpha_id, checks)
-        # Kept whole for the Alpha page, which shows it as BRAIN's own page does after a check.
         await _store(state, f"check:{alpha_id}", body)
-    # A region-agnostic parent answers for its children too, each under its own id: saved, so
-    # every child carries BRAIN's final word rather than the checks it was simulated with.
     for child_id, child_checks in ((body.get("is") or {}).get("subregions") or {}).items():
         if isinstance(child_checks, list) and child_checks:
             await state.alphas.save_checks(str(child_id), child_checks)

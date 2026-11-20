@@ -85,11 +85,8 @@ if TYPE_CHECKING:  # pragma: no cover
 
 log = structlog.get_logger(__name__)
 
-#: How often a running study looks for finished trials.
 POLL_SECONDS = 5.0
-#: How long a study may keep failing for a reason that passes by itself before it is failed.
 TRANSIENT_FOR_SECONDS = 30 * 60
-#: Ticks in a row a study may fail for any other reason: one glitch is not a broken task.
 FAULTS_ALLOWED = 3
 
 
@@ -110,7 +107,6 @@ def _failure_kind(exc: BaseException) -> str:
         | duckdb.TransactionException,
     ):
         return "transient"
-    # Only a lock: the same class also carries a missing table or a full disk.
     if isinstance(exc, OperationalError) and isinstance(exc.orig, sqlite3.OperationalError):
         reason = str(exc.orig).lower()
         if "locked" in reason or "busy" in reason:
@@ -118,22 +114,17 @@ def _failure_kind(exc: BaseException) -> str:
     return "fault"
 
 
-#: Statistics the local Alpha store keeps, so objectives on them need no second BRAIN read.
 VAULT_STATS = frozenset(
     {"sharpe", "fitness", "turnover", "returns", "drawdown", "margin"}
     | {"train_sharpe", "train_fitness"}
 )
-#: How long a finished Alpha may take to reach the local store before BRAIN is asked.
 VAULT_WAIT = timedelta(minutes=5)
-#: How long after its simulation finished a trial keeps waiting for BRAIN to hand its Alpha
-#: back through an outage or a closed session, before it fails for good.
 READ_BACK_PATIENCE = timedelta(hours=1)
 
 
 class Optimizer:
     """Owns every running study."""
 
-    #: Set by ``AppState`` once the assistant exists; LLM Power Pool Lab tasks call it.
     llm: LLMService
 
     def __init__(
@@ -152,22 +143,14 @@ class Optimizer:
         self.endpoints = endpoints
         self.metadata = metadata
         self._on_change = on_change
-        #: Stored alphas: Evolution Lab parents, Power Pool Lab context.
         self.alphas = alphas
         self.backfill = backfill
         self.studies: dict[int, optuna.Study] = {}
-        #: Live Optuna trial objects for the round in flight, keyed study -> our trial
-        #: number. Lost on restart, which :func:`_tell_many` handles by replaying.
         self.open_trials: dict[int, dict[int, Any]] = {}
         self._locks: dict[int, asyncio.Lock] = {}
-        #: Cores no running task holds, while Settings lends them; 0 otherwise. Set each
-        #: tick by :func:`scheduler.start_waiting`, read by :func:`scheduler.advance`.
         self.lendable_cores = 0
-        #: Study id -> ticks in a row it failed, and when the first of them did.
         self._failing: dict[int, tuple[int, float]] = {}
         self._task: asyncio.Task[None] | None = None
-
-    # -- lifecycle -------------------------------------------------------
 
     async def start(self) -> None:
         if self._task is not None:
@@ -207,8 +190,6 @@ class Optimizer:
                     )
                 ).all()
             )
-        # A study is rebuilt from its rows when its task runs again; kept, every task that ever
-        # ran held its whole search in memory for the life of the process.
         for study_id in self.studies.keys() - set(ids):
             del self.studies[study_id]
             self.open_trials.pop(study_id, None)
@@ -249,15 +230,12 @@ class Optimizer:
     def lock(self, study_id: int) -> asyncio.Lock:
         return self._locks.setdefault(study_id, asyncio.Lock())
 
-    # -- control ---------------------------------------------------------
-
     async def set_status(self, study_id: int, status: StudyStatus) -> Study:
         async with self.db.session() as session:
             row = await session.get(Study, study_id)
             if row is None:
                 raise StudyNotFoundError(study_id)
             row.status = status
-            # Only the first start: resuming a paused task continues the same run.
             if status == StudyStatus.RUNNING and row.started_at is None:
                 row.started_at = utcnow()
             if status in (StudyStatus.COMPLETE, StudyStatus.FAILED):
@@ -265,25 +243,19 @@ class Optimizer:
             await session.commit()
             await session.refresh(row)
         if status in (StudyStatus.COMPLETE, StudyStatus.FAILED):
-            # A finished task holds no cores; running it again hands them back.
             await self.engine.set_quota(row.task, 0)
         await self.notify()
         return row
 
-    # -- the round -------------------------------------------------------
-
     async def advance(self, study_id: int) -> dict[str, int]:
         """Harvest what finished, then ask for the next round if there is room."""
         async with self.lock(study_id):
-            # Read once for the whole tick, a Search Lab space being megabytes: the lock holds off
-            # every change to the row that harvesting and asking read.
             row = await self.get(study_id)
             if row is None:
                 return {"told": 0, "asked": 0}
             if row.sampler not in TASK_SAMPLERS:
                 raise ValueError(f"No lab runs studies with the {row.sampler!r} sampler.")
 
-            # Evolution Lab breeds its own children: there is no sampler to tell.
             told = await self._harvest(row, tell=row.sampler in (SEARCH_SAMPLER, TEMPLATE_SAMPLER))
             reason = (
                 await scheduler.doomed(self, study_id)
@@ -347,15 +319,11 @@ class Optimizer:
                 or t.alpha_id
                 for t in open_trials
             ]
-            # A region-agnostic result is scored as its family: it has no statistics of its own.
             saved = await self.alphas.with_families(
                 await self.alphas.by_ids([a for a in wanted if a])
             )
-        #: (live optuna trial | None, stored row, values | None, summary)
         finished: list[tuple[Any, Trial, list[float] | None, dict[str, Any]]] = []
         started: list[int] = []
-        #: Cancelled before they were sent, so they spent nothing and score nothing; each with
-        #: whether its row was another task's, shared because the two asked the same thing.
         unsent: list[tuple[Trial, bool]] = []
         live = self.open_trials.get(study_id, {})
 
@@ -397,8 +365,6 @@ class Optimizer:
                 continue
 
             stored_alpha = saved.get(alpha_id)
-            # Every objective, not just Sharpe: a row stored without its train block has
-            # Sharpe but no Train Fitness, and scoring it would fail the trial for good.
             if stored_alpha is not None and all(
                 stored_alpha.get(o.key) is not None for o in objective_list
             ):
@@ -407,10 +373,8 @@ class Optimizer:
                 finished.append((live.get(trial.number), trial, values, summary))
                 continue
             if record.finished_at is not None and utcnow() - record.finished_at < VAULT_WAIT:
-                continue  # The tracker stores it moments after it finishes.
+                continue
             if stored_alpha is not None and stored_alpha.get("sim_type") == "RA_PARENT":
-                # Asking BRAIN would not help: a parent has no statistics, and its children
-                # have had the wait above to arrive.
                 finished.append(
                     (
                         live.get(trial.number),
@@ -423,9 +387,6 @@ class Optimizer:
 
             try:
                 alpha = await self.endpoints.get_alpha(alpha_id)
-            # A lookup that fails for any reason fails that trial, not the whole study. Unless
-            # it failed only because BRAIN could not be asked: the Alpha is still there, and
-            # failing it for good lost every result that finished during an outage.
             except Exception as exc:  # noqa: BLE001
                 passing = isinstance(exc, BrainAuthError) or (
                     isinstance(exc, BrainError) and exc.retryable
@@ -457,15 +418,11 @@ class Optimizer:
 
         if tell:
             study = await self.optuna_study(study_id, row)
-            # Only a trial asked before a restart is replayed, and only it needs what it was
-            # asked over; the column is deferred, so it is read for those alone.
             replayed = [t.id for asked, t, _, _ in finished if asked is None]
             asked_over = await self._distributions(replayed) if replayed else {}
             loader = _Distributions(scheduler.field_slots(row) if replayed else {})
             await asyncio.to_thread(_tell_many, study, finished, asked_over, loader)
 
-        # A Quick Alpha that passed every check BRAIN ran is owed a run in Full mode, which is
-        # what BRAIN submits. Parked here; the scheduler sends it ahead of the search.
         owed = [
             t for _, t, values, summary in finished if values is not None and passed_quick(summary)
         ]
@@ -487,7 +444,6 @@ class Optimizer:
                             message=scheduler.PENDING_FULL,
                         )
                     )
-            # One read for the lot rather than one per trial.
             stored_by_id = {
                 t.id: t
                 for t in await session.scalars(
@@ -511,8 +467,6 @@ class Optimizer:
             await session.commit()
 
         if row.sampler == PASTE_ALPHAS and self.backfill is not None:
-            # Copied back with figures worked out from the PnL, so every result's is wanted,
-            # not only those nothing refused.
             self.backfill.schedule_returns(
                 [str(s["alphaId"]) for _, _, _, s in finished if s.get("alphaId")]
             )
@@ -561,8 +515,6 @@ class Optimizer:
             )
             await session.commit()
 
-    # -- optuna ----------------------------------------------------------
-
     async def optuna_study(self, study_id: int, row: Study, *, trim: bool = False) -> optuna.Study:
         """The Optuna study, rebuilt from the trial rows on first use.
 
@@ -580,12 +532,9 @@ class Optimizer:
         startup = params_of(row, SearchParams).n_startup_trials
 
         def sampler(dropped: int) -> Any:
-            # Optuna still labels these arguments experimental and says so on every task start,
-            # which only buried real warnings in the log.
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", ExperimentalWarning)
                 return TPESampler(
-                    # What a trim dropped still counts toward the random start.
                     n_startup_trials=max(0, startup - dropped),
                     multivariate=True,
                     group=True,
@@ -619,8 +568,6 @@ class Optimizer:
             )
 
         loader = _Distributions(scheduler.field_slots(row))
-        # Decoded in a worker too: on the event loop, 100,000 trials held it for seconds. The raw
-        # text goes before the rebuild, which otherwise peaked 90 MB higher holding both.
         history = await asyncio.to_thread(_history, rows)
         del rows
         study = await asyncio.to_thread(_rebuild, sampler, history, loader)
@@ -632,8 +579,6 @@ class Optimizer:
         self.studies.pop(study_id, None)
         self._locks.pop(study_id, None)
         self.open_trials.pop(study_id, None)
-
-    # -- reading ---------------------------------------------------------
 
     async def counts(self, study_id: int) -> dict[str, int]:
         async with self.db.session() as session:
@@ -659,9 +604,6 @@ class Optimizer:
 
     async def notify(self) -> None:
         await self._on_change({"kind": "studies"})
-
-
-# --- optuna plumbing, all synchronous ------------------------------------
 
 
 def _history(rows: Sequence[Any]) -> list[dict[str, Any]]:
@@ -705,8 +647,6 @@ def _tell_many(
 
             raw = asked_over.get(stored.id) or {}
             if values is None or not raw:
-                # A failed replayed trial teaches the sampler nothing, and nor does a Full
-                # re-run: the search never asked for it.
                 continue
             distributions = loader.load(raw)
             if distributions is None:
@@ -776,7 +716,6 @@ class _Distributions:
             spaced = value == scheduler.FROM_SPACE
             if spaced and name not in self._slots:
                 return None
-            # A stored distribution is JSON text, so it cannot begin with "@".
             key = f"@{name}" if spaced else str(value)
             if key not in self._made:
                 self._made[key] = (
@@ -788,15 +727,10 @@ class _Distributions:
         return out
 
 
-#: Past ``TRIM_AT`` trials a search keeps ``KEEP_BEST`` best, all of TPE's good group (Optuna's
-#: default gamma stops at 25), and the ``KEEP_LATEST`` latest. Each trial more costs every
-#: suggestion time, and memory per choice of every field slot; TPE weighs older ones down anyway.
 KEEP_BEST = 25
 KEEP_LATEST = 5_000
 TRIM_AT = 6_000
-#: The states TPE learns from, and counts toward its random start.
 LEARNED = frozenset({"COMPLETE", "PRUNED"})
-#: The study attribute counting the learned trials trims have dropped.
 DROPPED = "dropped"
 
 
@@ -860,7 +794,6 @@ def _rebuild(
 
     for entry in history:
         state = state_map.get(str(entry["state"]))
-        # A Full re-run of a Quick Alpha asked nothing of the search.
         if state is None or not entry["distributions"]:
             continue
         distributions = loader.load(entry["distributions"])
@@ -880,8 +813,6 @@ def _rebuild(
         try:
             study.add_trial(_finished(state, params, distributions, values))
         except ValueError:
-            # One unreadable row costs the sampler a point of history; raising would fail
-            # the whole task and leave its sent simulations unscored.
             log.warning("optimize.replay_skipped", params=sorted(params), exc_info=True)
     return _trimmed(study, sampler) if _outgrown(study) else study
 
@@ -938,8 +869,6 @@ def ranked(
     """
     done = [(t, t.values[0]) for t in trials if t.state == TrialState.COMPLETE and t.values]
     done.sort(key=lambda pair: float(pair[1]), reverse=True)
-    # Once its Full run is back, that stands in for a Quick Alpha: the same figures, judged in
-    # full. Keyed by task, because a trial's number is only its place in its own sweep.
     superseded = {
         (t.study_id, full_of)
         for t, _ in done
@@ -952,15 +881,12 @@ def ranked(
         result: dict[str, Any] = t.result or {}
         if current and t.alpha_id in current:
             checks = current[t.alpha_id]
-            # The names follow the checks they come from, or a check BRAIN has since settled, or
-            # a region-agnostic parent now judged on its children, keeps its old refusal.
             failed_now = [str(c.get("name")) for c in checks if c.get("result") == "FAIL"]
             result = {**result, "checks": checks, "failedChecks": failed_now}
         stats = result.get("stats") or {}
         rows.append(
             {
                 "trialId": t.id,
-                # Its place in the sweep, 0-based, as the task queued it.
                 "number": t.number,
                 "alphaId": t.alpha_id,
                 "expression": t.expression,
@@ -972,14 +898,7 @@ def ranked(
                 "returns": stats.get("returns"),
                 "drawdown": stats.get("drawdown"),
                 "margin": stats.get("margin"),
-                # A trial's own list is frozen at simulation time and predates the rule that
-                # a quota check is not the Alpha's business, so it is filtered on the way out
-                # as well as on the way in.
                 "failedChecks": (failed := without_quota_checks_by_name(result)),
-                # Of those, the ones that actually refuse the Alpha. A check in
-                # ``IGNORED_CHECKS`` can FAIL without meaning anything about the Alpha --
-                # ``REGULAR_SUBMISSION`` is your submission quota -- so ``verdict`` skips it
-                # and anything counting refusals has to skip it too, or the two disagree.
                 "refusedBy": [c for c in failed if str(c).upper() not in IGNORED_CHECKS],
                 "submittable": submittable(result),
                 "pending": still_judging(result),
@@ -1059,7 +978,6 @@ if __name__ == "__main__":
     history = history_of(80)
     loader = _Distributions({"field@TOP3000": fields})
     ours = _rebuild(seeded, history, loader)
-    # The same history through Optuna's own create_trial, as it was replayed before.
     theirs = _optuna.create_study(direction="maximize", sampler=seeded())
     for entry in history:
         made = loader.load(entry["distributions"]) or {}
@@ -1089,8 +1007,6 @@ if __name__ == "__main__":
             study.tell(trial, n / 10)
         return points
 
-    # 25 old bests, the last tied by a later trial, then a FAILURE and a thousand worse; the
-    # latest learned trials come last, with Failed ones between them that never count.
     told: list[tuple[str, float | None]] = [("COMPLETE", 50.0 - n) for n in range(KEEP_BEST)]
     told += [("COMPLETE", 50.0 - KEEP_BEST + 1), ("COMPLETE", obj.FAILURE), ("FAIL", None)]
     told += [("COMPLETE", -5.0)] * 1_000

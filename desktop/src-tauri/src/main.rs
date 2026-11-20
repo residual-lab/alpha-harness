@@ -1,7 +1,3 @@
-//! Alpha Harness on the desktop: the app in a window of its own, an icon in the tray, and the
-//! supervisor (see [`supervisor`]) that installs, updates and runs the backend behind them.
-
-// No console window behind the app on Windows; a debug build keeps one for its output.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod supervisor;
@@ -17,7 +13,6 @@ use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder,
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_opener::OpenerExt;
 
-/// The step the supervisor is on, for a start-up page that loads after it was announced.
 #[derive(Default)]
 pub struct Status(pub Mutex<String>);
 
@@ -29,11 +24,8 @@ fn startup_status(window: tauri::WebviewWindow, status: tauri::State<'_, Status>
     status.0.lock().map(|s| s.clone()).unwrap_or_default()
 }
 
-/// Labels for the windows the page opens, each its own: two may be open at once.
 static OPENED: AtomicU32 = AtomicU32::new(0);
 
-/// BRAIN's own pages, its identity check above all: the domain itself or one under it, never a
-/// name that merely ends the same way.
 fn on_brain(url: &Url) -> bool {
     let under = url
         .host_str()
@@ -42,19 +34,13 @@ fn on_brain(url: &Url) -> bool {
     url.scheme() == "https" && under.is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
 }
 
-/// The one window BRAIN opens in from the app, signed in with the app's own session.
 const BRAIN_WINDOW: &str = "brain";
 
-/// Whether a cookie's domain is BRAIN's own, as [`on_brain`] judges a page's.
 fn brain_domain(domain: &str) -> bool {
     Url::parse(&format!("https://{}/", domain.trim_start_matches('.')))
         .is_ok_and(|url| on_brain(&url))
 }
 
-/// Open BRAIN's site at `url`, signed in: the app's session cookies go into the window's store
-/// before it loads, so BRAIN reads the session the app already holds. One window, navigated
-/// again and brought forward on each call. Async, as Windows deadlocks setting cookies in a
-/// synchronous command.
 #[tauri::command]
 async fn open_brain(
     app: AppHandle,
@@ -82,8 +68,6 @@ async fn open_brain(
             .on_document_title_changed(|window, title| {
                 let _ = window.set_title(&title);
             })
-            // The window holds the session: it stays on BRAIN, and anything else goes to the
-            // browser, which holds none of it.
             .on_navigation(move |to| {
                 let stays = on_brain(to) || to.as_str() == "about:blank";
                 if !stays && matches!(to.scheme(), "https" | "http") {
@@ -146,13 +130,6 @@ async fn open_brain(
     Ok(())
 }
 
-/// The main window, built here rather than by the config so that it can answer `window.open`.
-///
-/// With no handler the webview refuses every new window and `window.open` returns `null`, so
-/// BRAIN's identity check never opened and a sign-in that needed one could not finish. BRAIN's
-/// pages open in a window of their own, kept as the page's opener so the sign-in can close it
-/// once BRAIN accepts the check. Every other page goes to the default browser from the page
-/// itself, so anything else asked of this is refused.
 fn main_window(app: &AppHandle) -> tauri::Result<()> {
     let config = app
         .config()
@@ -192,7 +169,6 @@ fn main_window(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Bring the window forward: from the tray, a second launch, or the Dock.
 pub fn show(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -231,14 +207,12 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
                 } else {
                     autostart.enable()
                 };
-                // Said as it now is, whether or not the change took.
                 let _ = toggled.set_checked(autostart.is_enabled().unwrap_or(on));
                 if let Err(error) = done {
                     supervisor::note(&format!("could not change start at login: {error}"));
                 }
             }
             "logs" => {
-                // From the tray, so the log is reachable even when the window will not open.
                 let folder = supervisor::home().to_string_lossy().into_owned();
                 if let Err(error) = app.opener().open_path(folder, None::<&str>) {
                     supervisor::note(&format!("could not open the log folder: {error}"));
@@ -266,7 +240,6 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
 
 fn main() {
     let app = tauri::Builder::default()
-        // First, as the plugin asks: a second launch only brings this one's window forward.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
@@ -284,8 +257,6 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Closing the window keeps Alpha Harness in the tray, so tasks keep simulating. Only
-            // the app's own: the identity check's window closes for good.
             if let WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == "main"
             {
@@ -299,8 +270,6 @@ fn main() {
     app.run(|app, event| match event {
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show(app),
-        // Asked by the system (⌘Q, the Dock's Quit, logging out) rather than by this program, whose
-        // own exit names a code: held until the backend has closed and let go of DuckDB.
         RunEvent::ExitRequested {
             api, code: None, ..
         } => {

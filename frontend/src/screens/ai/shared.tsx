@@ -12,11 +12,6 @@ export const useProviders = () =>
   })
 export const useModels = () => useQuery({ queryKey: ['ai', 'models'], queryFn: llm.models })
 
-/**
- * Set-up models one of the enabled Keys can run, most requests left today first, so the
- * first is never one already spent. A model set up without such a Key cannot answer, so
- * nothing that sends a request offers it. `ready` once both lists have loaded.
- */
 export function useRunnableModels() {
   const keys = useKeys()
   const models = useModels()
@@ -30,7 +25,6 @@ export function useRunnableModels() {
   return { runnable, all: models.data?.models ?? [], ready: keys.isSuccess && models.isSuccess }
 }
 
-/** After a Key or a model changes: everything that shows models or what is left of them. */
 export function useInvalidateKeys() {
   const queryClient = useQueryClient()
   return () => {
@@ -51,7 +45,6 @@ export function useProviderLabel() {
     id
 }
 
-/** Seconds left on a server countdown, ticking locally between refetches. */
 export function useCountdown(seconds: number | undefined, fetchedAt: number): number | undefined {
   const now = useNow(15_000)
   return seconds == null ? undefined : Math.max(0, seconds - (now - fetchedAt) / 1000)

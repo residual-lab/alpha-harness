@@ -26,8 +26,6 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-#: Domain separation for the sealer, matching the pattern used for the BRAIN credentials.
-#: A blob sealed as an API key cannot be substituted in as a password, or the reverse.
 KEY_CONTEXT = "google-api-key"
 
 
@@ -110,7 +108,6 @@ def serialise(
         "id": row.id,
         "label": row.label,
         "provider": row.provider,
-        #: Why this key can no longer be used, or None. Its row stays so the user can delete it.
         "retired": providers.get(row.provider).retired or None,
         "hint": row.hint,
         "enabled": row.enabled,
@@ -130,11 +127,7 @@ class KeyStore:
         self.db = db
         self.sealer = sealer
         self.ledger = ledger
-        # ponytail: one lock for every model; per-model locks if choosing ever shows up in a
-        # profile. Held only for local reads, milliseconds.
         self._choosing = asyncio.Lock()
-
-    # -- storage ---------------------------------------------------------
 
     async def add(
         self,
@@ -151,9 +144,6 @@ class KeyStore:
                 f"{providers.get(provider).label} cannot take a new key. "
                 f"{providers.get(provider).retired}"
             )
-        # A free tier stops on its own; a paid account stops when told to. Refusing the key
-        # outright is the only point at which the app can be sure it was told — afterwards
-        # the key is stored, and anything that reads it can spend money.
         if providers.get(provider).paid and not daily_limit:
             raise LLMError(
                 f"Keys for {providers.get(provider).label} bill your own account, so they "
@@ -217,8 +207,6 @@ class KeyStore:
             if row is None:
                 raise LLMError(f"No key {key_id}.")
             if clear and providers.get(row.provider).paid:
-                # The cap is the only thing between this key and an open-ended bill. It can
-                # be moved, never removed.
                 raise LLMError(
                     f"Keys for {providers.get(row.provider).label} bill your own account, "
                     "so the daily cap cannot be removed. Raise it instead."
@@ -255,8 +243,6 @@ class KeyStore:
                 row.last_error = error[:500]
             await session.commit()
 
-    # -- rotation --------------------------------------------------------
-
     async def choose(self, model: ModelInfo, *, skip: set[int]) -> int:
         """Take a request slot on the key with the most daily budget left for this model,
         other than those in ``skip``: the ones this request has already tried.
@@ -274,8 +260,6 @@ class KeyStore:
             return key_id
 
     async def _pick(self, model: ModelInfo, skip: set[int]) -> int:
-        # Provider first, budget second. A Groq key cannot answer for a Gemini model, so
-        # offering it would spend a retry to learn something already known.
         rows = [r for r in await self.list_keys() if r.enabled and r.provider == model.provider]
         if not rows:
             raise NoKeysError(model.provider)
@@ -305,7 +289,6 @@ class KeyStore:
 
         configured_providers = {r.provider for r in rows}
         budget: list[dict[str, Any]] = []
-        #: Key id -> model id -> requests that key may still send that model today.
         left: dict[int, dict[str, int]] = {}
         for model in models:
             if (
@@ -316,8 +299,6 @@ class KeyStore:
             usable = [r for r in rows if r.enabled and r.provider == model.provider]
             remaining = 0
             allowed = 0
-            # Per key, because a paid key's cap is its owner's own and two of them need not
-            # agree. For the free providers every key shares the model's number.
             for row in usable:
                 state = await self.ledger.headroom(row.id, model, cap=row.daily_limit)
                 remaining += state.daily_remaining
@@ -339,6 +320,5 @@ class KeyStore:
             "keys": [serialise(r, by_key.get(r.id, []), left.get(r.id)) for r in rows],
             "enabled": sum(1 for r in rows if r.enabled and r.provider in providers.PROVIDERS),
             "budget": budget,
-            # The soonest any model's day turns over; each budget row carries its own.
             "resetInSeconds": min((b["resetInSeconds"] for b in budget), default=None),
         }

@@ -13,7 +13,6 @@ from ..brain.platform import MAX_STOCK_WEIGHT_USA, MULTI_COUNTRY_REGIONS, REGION
 
 CEILING = MAX_STOCK_WEIGHT_USA
 BROAD, MID, NARROW = 0.08, 0.06, 0.05
-#: All Regions spans every country at once.
 MULTI_COUNTRY = MULTI_COUNTRY_REGIONS | {REGION_AGNOSTIC_REGION}
 TIGHT = 0.05
 
@@ -27,7 +26,6 @@ def breadth(universe: str) -> int | None:
 def truncation_for(region: str, delay: int, universe: str) -> float:
     """The truncation the agent sets for one market."""
     names = breadth(universe)
-    # Liquidity-filtered universes (MINVOL1M) list no size; they are thousands of names.
     if names is None or names >= 2000:
         value = BROAD
     elif names >= 1000:

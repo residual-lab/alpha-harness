@@ -1,8 +1,3 @@
-/**
- * A dataset choice drawn as the catalog is: one chip per category, an indigo box per
- * subcategory inside it, and a pill per dataset. Used wherever a choice of datasets shows.
- */
-
 import { useQuery } from '@tanstack/react-query'
 import { XIcon } from 'lucide-react'
 import { useMemo } from 'react'
@@ -27,7 +22,6 @@ const CATEGORY_BOX =
 const SUBCATEGORY_BOX =
   'inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-sm border border-primary/40 bg-primary-subtle p-1'
 
-/** A market's dataset rows as the tree's source: every category and subcategory they name. */
 function sourceOf(rows: DatasetRow[]): TreeSource {
   const categories = new Map<string, string | null>()
   const subcategories = new Map<string, string | null>()
@@ -46,18 +40,12 @@ function sourceOf(rows: DatasetRow[]): TreeSource {
   }
 }
 
-/**
- * One market's tree and dataset names, from the same query the Data Explorer and the labs
- * read. Without a full market the tree is empty, and the chips fall back to plain pills.
- */
 export function useDatasetTree(scope: Scope | null) {
   const rows = useQuery({
     queryKey: ['catalog', 'datasets', scope, ''],
     queryFn: () => (scope ? catalog.datasets(scope) : Promise.resolve([])),
     enabled: scope !== null,
   })
-  // Until the rows arrive every choice would read as loose datasets, and a whole category
-  // flashes open into hundreds of pills before it folds back into one chip.
   const ready = scope === null || !rows.isPending
   return useMemo(() => {
     const data = rows.data ?? []
@@ -66,7 +54,6 @@ export function useDatasetTree(scope: Scope | null) {
   }, [rows.data, ready])
 }
 
-/** Removable when given `onRemove`; read-only otherwise. */
 export function DatasetChips({
   tree,
   value,
@@ -78,7 +65,6 @@ export function DatasetChips({
   value: string[]
   nameOf: (id: string) => string
   onRemove?: (ids: string[]) => void
-  /** False while the tree loads: one chip's worth of placeholder, not a pill per dataset. */
   ready?: boolean
 }) {
   if (!ready) return value.length > 0 ? <Skeleton className="h-9 w-40" /> : null
@@ -87,9 +73,6 @@ export function DatasetChips({
   return (
     <div className="flex flex-wrap gap-1.5">
       {summary.map((trunk) =>
-        // Three layers told apart by colour, not grey steps too close to see: a neutral
-        // category, an indigo subcategory inside it, and lifted datasets. A whole
-        // category or subcategory is its own box, removable as one.
         trunk.whole ? (
           <div key={trunk.key} className={CATEGORY_BOX}>
             <Whole pick={trunk.whole} onRemove={onRemove} />
@@ -133,7 +116,6 @@ function Remove({ pick, onRemove }: { pick: Ticked; onRemove: (ids: string[]) =>
   )
 }
 
-/** A whole category or subcategory, drawn as its own box: name, dataset count, remove. */
 function Whole({ pick, onRemove }: { pick: Ticked; onRemove: Remover }) {
   return (
     <span
@@ -149,7 +131,6 @@ function Whole({ pick, onRemove }: { pick: Ticked; onRemove: Remover }) {
   )
 }
 
-/** A level of the path shared by the picks after it: written once, muted. */
 function Step({ name }: { name: string }) {
   return (
     <span className="flex items-center gap-1.5 pl-1.5 text-ink-muted">
@@ -161,7 +142,6 @@ function Step({ name }: { name: string }) {
   )
 }
 
-/** One dataset. */
 function Pick({ pick, onRemove }: { pick: Ticked; onRemove: Remover }) {
   return (
     <span

@@ -1,9 +1,4 @@
 #!/bin/sh
-# Build the browser's Fast Expression parser to WebAssembly, after its tests.
-#   build.sh <output.wasm>          write it there
-#   build.sh --check <current.wasm> fail if <current.wasm> is not what the crate builds
-# Run from the repository root. The crate's rust-toolchain.toml pins Rust and its target, which
-# rustup installs on first use; the build is byte for byte the same on any Linux machine.
 set -eu
 mode=write
 if [ "${1:-}" = "--check" ]; then mode=check; shift; fi

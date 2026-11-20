@@ -28,7 +28,6 @@ log = structlog.get_logger(__name__)
 MULTIPLIERS_TTL = 6 * 3600
 COUNTS_TTL = 600
 
-# In-process rather than persisted: a restart costs two cheap GETs.
 _cache: dict[str, tuple[float, Any]] = {}
 
 
@@ -101,9 +100,6 @@ def assemble(
     for key, found in cells.items():
         found["synced"] = key in synced
 
-    # Both axes rank on the multiplier they average, richest first, ties alphabetical. A
-    # pyramid BRAIN does not offer is absent from the average rather than counted as zero,
-    # so a category in five markets is judged on those five and not punished for the rest.
     by_category: dict[str, list[float]] = {}
     by_column: dict[tuple[str, int], list[float]] = {}
     for found in cells.values():
@@ -127,7 +123,6 @@ def assemble(
     }
 
 
-#: The period that counts every Alpha the account has submitted.
 ALL_TIME = "all"
 
 
@@ -170,7 +165,6 @@ async def pyramid_grid(
         if chosen is None:
             raise UnknownPeriodError(period)
         period, start = chosen["name"], chosen["startDate"]
-        # BRAIN's own site asks up to the day after the quarter, so its last day counts.
         end = (date.fromisoformat(chosen["endDate"]) + timedelta(days=1)).isoformat()
     multipliers = await _cached("multipliers", MULTIPLIERS_TTL, endpoints.pyramid_multipliers)
     counts = await _cached(

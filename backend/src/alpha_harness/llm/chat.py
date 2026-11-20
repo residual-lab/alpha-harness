@@ -30,14 +30,10 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-#: How much of a conversation is replayed to the model. Long enough to hold a thread,
-#: short enough that prompt tokens do not eat the per-minute budget.
 HISTORY_TURNS = 12
 
 type Reasoning = Literal["quick", "normal", "careful", "deep"]
 
-#: Reasoning effort, in words rather than token counts. The mapping is to Google's own
-#: thinking levels; the labels are what a consultant sees.
 REASONING: dict[Reasoning, dict[str, Any]] = {
     "quick": {
         "level": "MINIMAL",
@@ -71,8 +67,6 @@ def reasoning_options() -> list[dict[str, Any]]:
     return [{"value": key, **value} for key, value in REASONING.items()]
 
 
-#: What the assistant returns when asked to pick fields. Kept small on purpose: a
-#: consultant needs a handful of things to run, not a survey.
 FIELD_PICK_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -91,7 +85,6 @@ FIELD_PICK_SCHEMA: dict[str, Any] = {
         },
         "datasets": {"type": "array", "items": {"type": "string"}},
     },
-    # A strict schema requires every key: no picks is an empty list, as the prompt asks.
     "required": ["reply", "picks", "datasets"],
     "additionalProperties": False,
 }
@@ -104,8 +97,6 @@ class ChatService:
         self.db = db
         self.llm = llm
         self.queries = queries
-
-    # -- threads ---------------------------------------------------------
 
     async def threads(self, limit: int = 30) -> list[ChatThread]:
         async with self.db.session() as session:
@@ -154,8 +145,6 @@ class ChatService:
                 await session.delete(thread)
                 await session.commit()
 
-    # -- the turn --------------------------------------------------------
-
     async def say(
         self,
         thread_id: int | None,
@@ -181,7 +170,6 @@ class ChatService:
         info = self.llm.model_for(model)
         transcript = _transcript(history)
         message = f"THEIR MESSAGE:\n{text}"
-        # The fields get what the model's prompt allows once everything else is in.
         room = (
             info.prompt_tokens * CHARS_PER_TOKEN
             - len(ASSISTANT)
@@ -210,8 +198,6 @@ class ChatService:
         )
 
         parsed = _parse(answer.text)
-        # Drop anything not really in the catalog: a hallucinated field costs a simulation
-        # to discover.
         kept = [p for p in parsed["picks"] if p.get("field") in available]
         dropped = [p["field"] for p in parsed["picks"] if p.get("field") not in available]
         if dropped:
@@ -225,8 +211,6 @@ class ChatService:
             "assistant",
             parsed["reply"],
             picks=kept,
-            # Stored, not just returned, so reopening the conversation still shows which
-            # fields the model invented.
             datasets=parsed["datasets"],
             dropped=dropped,
             catalogNote=catalog_note,
@@ -247,8 +231,6 @@ class ChatService:
             "model": answer.model,
             "reasoning": reasoning,
         }
-
-    # -- helpers ---------------------------------------------------------
 
     async def _field_menu(
         self, scope: Tuple4, dataset_ids: list[str] | None, room: int
@@ -326,8 +308,6 @@ def _transcript(history: list[ChatMessage]) -> str:
         if m.role == "user":
             lines.append(f"  They: {m.text.strip()[:600]}")
             continue
-        # Replay its own picks, so "why the second one?" can be answered: the reply names
-        # them in prose the model no longer sees.
         picks = ", ".join(str(p.get("field")) for p in (m.meta or {}).get("picks") or [])
         said = f"  You: {m.text.strip()[:600]}"
         lines.append(f"{said} [picked: {picks}]" if picks else said)
@@ -348,7 +328,6 @@ def _parse(text: str) -> dict[str, Any]:
     datasets = payload.get("datasets")
     return {
         "reply": str(payload.get("reply") or "").strip() or text.strip(),
-        # A field named by anything but a string is no field: kept, it fails the catalog lookup.
         "picks": [
             p
             for p in picks

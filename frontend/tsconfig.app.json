@@ -7,7 +7,6 @@
     "types": ["vite/client"],
     "skipLibCheck": true,
 
-    /* Bundler mode */
     "moduleResolution": "bundler",
     "verbatimModuleSyntax": true,
     "moduleDetection": "force",
@@ -15,7 +14,6 @@
     "jsx": "react-jsx",
     "paths": { "@/*": ["./src/*"] },
 
-    /* Linting */
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noUnusedLocals": true,

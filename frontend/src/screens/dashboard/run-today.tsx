@@ -1,9 +1,3 @@
-/**
- * The Dashboard's one click: a focused run of today's simulations, now, with nothing to choose.
- * It builds on the best Top pick and searches the pyramids not yet formulated; the full
- * allowance is one disclosure away.
- */
-
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { PlayIcon } from 'lucide-react'
@@ -13,17 +7,13 @@ import type { Today } from '@/api/types'
 import { fmt } from '@/lib/format'
 import { Button, Disclosure, ErrorNotice, Input, LINK, Notice, Panel } from '@/ui/kit'
 
-/** The backend's DEFAULT_RUN: about half an hour over eight cores. */
 const DEFAULT_RUN = 500
 
 export function RunToday({ today }: { today: Today | undefined }) {
   const queryClient = useQueryClient()
-  // The typed text, not the number sent: binding the field to the clamped value would rewrite
-  // it mid-keystroke.
   const [typed, setTyped] = useState<string | null>(null)
   const run = useMutation({
     mutationFn: (simulations: number) => todayApi.run(simulations),
-    // Said below the button, not in a toast as well.
     meta: { inline: true },
     onSuccess: () => {
       for (const queryKey of [['simulations'], ['bar'], ['today'], ['lab-tasks']])
@@ -31,7 +21,6 @@ export function RunToday({ today }: { today: Today | undefined }) {
     },
   })
 
-  // Getting Started owns the one action until something is synced.
   if (!today?.catalog.anySynced) return null
   const left = today.simulations.unspoken
   const typedNumber = typed === null ? null : Number.parseInt(typed, 10)
@@ -70,7 +59,6 @@ export function RunToday({ today }: { today: Today | undefined }) {
                 max={left}
                 value={typed ?? String(size)}
                 onChange={(e) => setTyped(e.currentTarget.value)}
-                // Held to what the day allows once the field is left, never mid-keystroke.
                 onBlur={() => setTyped(String(size))}
                 className="w-28"
               />
@@ -80,7 +68,6 @@ export function RunToday({ today }: { today: Today | undefined }) {
           </Disclosure>
         </Panel>
       )}
-      {/* Always mounted, so the outcome is announced when it arrives. */}
       <div aria-live="polite" className="flex flex-col gap-2">
         {run.isSuccess && (
           <>

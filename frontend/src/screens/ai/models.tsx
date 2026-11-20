@@ -1,8 +1,3 @@
-/**
- * Models the assistant may use. Nothing is built in: the user picks a model their Key
- * lists, or types one, and copies its limits from their own provider account.
- */
-
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { ExternalLinkIcon, PlusIcon } from 'lucide-react'
 import { useState } from 'react'
@@ -25,25 +20,20 @@ import { Confirm, Dialog, Select } from '@/ui/overlay'
 import { type Column, DataTable } from '@/ui/table'
 import { useInvalidateKeys, useKeys, useModels, useProviderLabel, useProviders } from './shared'
 
-/** Where a provider's first model starts; later ones start from the zone chosen for it before. */
 const DEFAULT_TIME_ZONE = 'America/Los_Angeles'
 
-/** A zone's offset right now, e.g. "UTC-7", so a name can be recognised by its hours. */
 const offset = (timeZone: string) => {
   const parts = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'shortOffset' })
   const name = parts.formatToParts(new Date()).find((p) => p.type === 'timeZoneName')?.value
   return (name ?? 'GMT').replace('GMT', 'UTC')
 }
 
-/** Every time zone this browser knows. Some browsers leave UTC itself out of the list. */
 const TIME_ZONES = ['UTC', ...Intl.supportedValuesOf('timeZone').filter((z) => z !== 'UTC')].map(
   (zone) => ({ value: zone, label: `${zone} · ${offset(zone)}` }),
 )
 
-/** Rows the model list draws. Some providers list thousands; typing narrows the rest. */
 const SHOWN = 100
 
-/** A limit as typed: a whole number of at least one, or nothing yet. */
 const MAX_PER_DAY = 1_000_000
 
 const requests = (text: string, max = Number.POSITIVE_INFINITY) => {
@@ -51,14 +41,12 @@ const requests = (text: string, max = Number.POSITIVE_INFINITY) => {
   return text.trim() !== '' && Number.isInteger(n) && n >= 1 && n <= max ? n : null
 }
 
-/** Set one model up, or change the limits of one that is. */
 export function ModelSetupForm({
   provider,
   model,
   onSaved,
 }: {
   provider: LLMProvider
-  /** Editing this one: its id is fixed, only the limits change. */
   model?: LLMModel | undefined
   onSaved: (saved: LLMModel) => void
 }) {
@@ -91,7 +79,6 @@ export function ModelSetupForm({
 
   const perMinute = requests(rpm)
   const perDay = requests(rpd, MAX_PER_DAY)
-  // Optional: empty is the default, anything else has to be a real ceiling.
   const promptTokens = maxTokens.trim() === '' ? null : requests(maxTokens)
   const tokensInvalid = maxTokens.trim() !== '' && promptTokens === null
   const chosen = id.trim()
@@ -292,7 +279,6 @@ interface Editing {
   provider?: string
 }
 
-/** The form in a dialog, with a provider to choose when more than one has a Key. */
 function ModelDialog({ editing, onClose }: { editing: Editing | null; onClose: () => void }) {
   const providers = useProviders()
   const keys = useKeys()

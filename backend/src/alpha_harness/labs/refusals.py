@@ -18,10 +18,8 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
-#: How the engine's message for a refused batch begins (engine.slots).
 REFUSED = "BRAIN rejected these settings"
 
-#: ``(region, delay, universe, setting, value as JSON)``.
 type Refusal = tuple[str, int, str, str, str]
 
 _NAMED = re.compile(r"\bsettings\.(\w+)")

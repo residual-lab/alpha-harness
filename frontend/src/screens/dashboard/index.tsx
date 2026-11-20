@@ -1,9 +1,3 @@
-/**
- * Dashboard (spec §4.1): the day in one sentence, the one-click run, the Submittable Alphas
- * counter, today's allowance and queue, and the work in flight. The live matrix has its own
- * screen.
- */
-
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { AwardIcon, CpuIcon, LayersIcon, SendIcon, SquareFunctionIcon } from 'lucide-react'
@@ -25,7 +19,6 @@ import { RunToday } from './run-today'
 import { WorkInFlight } from './work'
 
 const DAY_SECONDS = 24 * 60 * 60
-/** A hint that wraps moves its link down whole rather than splitting its name. */
 const TILE_LINK = cn(LINK, 'whitespace-nowrap')
 
 export function DashboardScreen() {
@@ -33,8 +26,6 @@ export function DashboardScreen() {
   useRefetchOn('simulations', ['today'], 10_000)
   const sims = day.data?.simulations
 
-  // The quarter BRAIN judges on: submitted Alphas and the pyramids they formed. It moves
-  // only when something is submitted, which is rare, so it is not worth polling hard.
   const quarter = useQuery({
     queryKey: ['quarter'],
     queryFn: () => http.get<QuarterStanding>('/api/quarter'),
@@ -57,7 +48,6 @@ export function DashboardScreen() {
       <RunToday today={day.data} />
       {day.isError && <ErrorNotice error={day.error} title="Today's figures could not load" />}
 
-      {/* Five across only where every label still fits on one line. */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
         <StatTile
           icon={<AwardIcon />}
@@ -100,7 +90,6 @@ export function DashboardScreen() {
               <Progress
                 value={sims.limit ? sims.used / sims.limit : 0}
                 label="Simulation quota depletion"
-                // A fill left of the mark is allowance falling behind the day.
                 mark={{
                   at: 1 - sims.resetsInSeconds / DAY_SECONDS,
                   label: `${fmt.pct(1 - sims.resetsInSeconds / DAY_SECONDS, 0)} of the quota day gone`,
@@ -219,16 +208,11 @@ export function DashboardScreen() {
   )
 }
 
-/**
- * The day in one sentence, as the page's heading, greeted by the account's name from
- * `/api/today` (BRAIN profile, falling back to the email). Figures keep tabular digits.
- */
 function Hero({ name, text }: { name?: string | null | undefined; text: string }) {
   const parts = text.split(/(~?\d[\d,.]*%?)/)
   return (
     <header className="flex flex-col px-1 pt-2 pb-1">
       {name && <p className="text-display text-ink">Welcome, {name}</p>}
-      {/* text-wrap beats the base h1 balance rule, which splits this into an extra short line. */}
       <h1 className="text-display text-wrap text-ink-muted">
         {parts.map((part, i) =>
           i % 2 === 1 ? (
@@ -244,7 +228,6 @@ function Hero({ name, text }: { name?: string | null | undefined; text: string }
   )
 }
 
-/** One layout for every tile: icon + label on top, the figure, then a hint. */
 function StatTile({
   icon,
   label,
@@ -290,7 +273,6 @@ function StatTile({
   )
 }
 
-/** Ticks locally between refetches, in its own component so the page does not re-render. */
 function ResetCountdown({ seconds, since }: { seconds: number; since: number }) {
   const now = useNow(1000)
   return <span className="num">{fmt.countdown(seconds - Math.max(0, (now - since) / 1000))}</span>

@@ -1,8 +1,3 @@
-/**
- * ⌘K: jump to any screen, sub-tab or lab. cmdk owns filtering, ranking and keyboard
- * navigation; a Base UI dialog owns focus trap and dismissal. Styled with tokens only.
- */
-
 import { Dialog as BDialog } from '@base-ui/react/dialog'
 import { useQuery } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
@@ -25,16 +20,13 @@ export const useCommandMenu = create<{
   setOpen: (open) => set({ open }),
 }))
 
-/** Somewhere to go, or, for what floats over the page rather than replacing it, something to open. */
 interface Destination {
   label: string
   href?: string
   run?: () => void
-  /** Other words for it, so a search for what it does finds it too. */
   also?: string[]
 }
 
-/** What a destination is for, in the words someone looking for it would type. */
 const ALSO: Record<string, string[]> = {
   '/dashboard': ["Dispatch Today's Simulations"],
   '/matrix': ['View Live Simulation Matrix'],
@@ -44,7 +36,6 @@ const ALSO: Record<string, string[]> = {
   '/data': ['Explore Data Catalog'],
 }
 
-/** Shaped like a BRAIN Alpha id: letters and digits, with a digit or a capital past the first. */
 const ALPHA_ID = /^(?=[A-Za-z0-9]{7,8}$).(?=.*[0-9A-Z])/
 
 export function CommandMenu() {
@@ -63,13 +54,11 @@ export function CommandMenu() {
   }, [setOpen])
 
   const [query, setQuery] = useState('')
-  // Each opening starts empty, as cmdk's own input would.
   useEffect(() => {
     if (!open) setQuery('')
   }, [open])
   const typed = query.trim()
   const id = alphaIdOf(typed)
-  // The Tasks screen's own list, read when the menu opens, so a task is found by its name.
   const tasks = useQuery({ queryKey: ['lab-tasks'], queryFn: labTasks.list, enabled: open })
   const groups = useMemo<[string, Destination[]][]>(
     () => [
@@ -171,8 +160,6 @@ export function CommandMenu() {
                       {destinations.map((destination) => (
                         <Command.Item
                           key={destination.href ?? destination.label}
-                          // Unique across groups: cmdk selects by value, and a screen offered as
-                          // both a quick action and a destination lit up twice.
                           value={destination.label}
                           keywords={[
                             ...(destination.href ? [destination.href] : []),

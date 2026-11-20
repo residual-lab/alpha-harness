@@ -1,9 +1,3 @@
-/**
- * What the Truncation Agent does, for a reader who has never met it. Written in ASD-STE100
- * Simplified Technical English: short sentences, one idea each, active voice. The rules repeat
- * the backend's `labs/truncation.py`; change both together.
- */
-
 import { Flowchart, InfoButton, InfoSection } from '@/ui/info'
 
 const EXAMPLES: [string, string][] = [

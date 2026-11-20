@@ -1,8 +1,3 @@
-/**
- * The Alpha page's sections, each showing what BRAIN's own page shows. Correlations and the
- * performance comparison are BRAIN jobs: a kept answer shows for free, only a click spends.
- */
-
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ChevronDownIcon, InfoIcon, MinusIcon, RefreshCwIcon, TriangleIcon } from 'lucide-react'
@@ -55,16 +50,12 @@ import {
 } from './brain'
 import { PairChart } from './chart'
 
-// ── Shared parts ───────────────────────────────────────────────────────────────────────────
-
-/** BRAIN's explanation of a figure, under BRAIN's heading for it, behind a dot. */
 export function Tip({
   title,
   label = title,
   children,
 }: {
   title: string
-  /** Names the dot for a screen reader where the heading alone repeats. */
   label?: string
   children: ReactNode
 }) {
@@ -88,7 +79,6 @@ export function Tip({
   )
 }
 
-/** BRAIN's words, its bold figures kept bold. */
 export function Sentence({ parts }: { parts: Part[] }) {
   return parts.map((part, i) =>
     part.href ? (
@@ -127,13 +117,8 @@ function PeriodTabs({
   )
 }
 
-/**
- * BRAIN's six figures, sized to the section rather than the screen: six across when they fit,
- * else three and three. The section's own width decides, as the page may set it in a column.
- */
 export const FIGURE_GRID = 'grid grid-cols-3 gap-x-3 gap-y-3 @2xl:grid-cols-6'
 
-/** BRAIN's six figures in a row, under the label it gives the row. */
 function Figures({
   label,
   note,
@@ -171,7 +156,6 @@ function Figures({
   )
 }
 
-/** BRAIN colours a yearly row by the period it fell in. */
 const STAGE_EDGE: Record<string, string> = {
   TRAIN: 'border-l-status-running',
   TEST: 'border-l-status-warning',
@@ -221,13 +205,10 @@ function Table({ columns, rows }: { columns: Column[]; rows: Record<string, unkn
   )
 }
 
-/** A recordset's rows as objects, keyed by its column names. */
 const rowsOf = (set: Recordset | null | undefined) => {
   const names = (set?.schema?.properties ?? []).map((p) => p.name)
   return (set?.records ?? []).map((r) => Object.fromEntries(names.map((n, i) => [n, r[i]])))
 }
-
-// ── Testing Status ─────────────────────────────────────────────────────────────────────────
 
 const RESULT_TONE: Record<string, Tone> = {
   PASS: 'profit',
@@ -304,7 +285,6 @@ export function TestingStatus({
       {byResult(checks ?? []).map(([result, group]) => (
         <Disclosure
           key={result}
-          // Opened on arrival: these are why it cannot be submitted.
           defaultOpen={result === 'FAIL'}
           summary={
             <span className={cn('font-medium', TEXT_TONE[RESULT_TONE[result] ?? 'neutral'])}>
@@ -319,8 +299,6 @@ export function TestingStatus({
   )
 }
 
-// ── Summary ────────────────────────────────────────────────────────────────────────────────
-
 const words = (value: string) => value.charAt(0) + value.slice(1).toLowerCase().replaceAll('_', ' ')
 
 function Match({ tip, about, children }: { tip: string; about: Part[]; children: ReactNode }) {
@@ -334,7 +312,6 @@ function Match({ tip, about, children }: { tip: string; about: Part[]; children:
   )
 }
 
-/** The grade, themes, classifications and pyramids BRAIN tags the Alpha with. */
 function Matches({ alpha }: { alpha: AlphaInfo }) {
   const pyramids = alpha.pyramidThemes?.['pyramids']
   const effective = alpha.pyramidThemes?.['effective']
@@ -379,7 +356,6 @@ function Matches({ alpha }: { alpha: AlphaInfo }) {
   return tagged.length > 0 && <div className="flex flex-wrap gap-2">{tagged}</div>
 }
 
-/** A block's own figures: OS dates its row, every other period calls it Aggregate Data. */
 function Aggregate({ period, block }: { period: Period; block: Record<string, unknown> }) {
   return period === 'os' ? (
     <Figures
@@ -401,7 +377,6 @@ function Yearly({
   alpha: AlphaInfo
   period: Period
   block: PeriodBlock
-  /** While the test period hides, TRAIN shows only its own years. */
   trainOnly: boolean
 }) {
   const yearly = useQuery({
@@ -438,7 +413,6 @@ function Subsection({ title, children }: { title: string; children: ReactNode })
   )
 }
 
-/** BRAIN's regions inside a global or region-agnostic Alpha, each with its own figures. */
 const regionsOf = (block: PeriodBlock): [string, Record<string, unknown>][] => {
   const subregions = block['subregions']
   if (subregions && typeof subregions === 'object')
@@ -463,7 +437,6 @@ export function Summary({
   const [period, setPeriod] = useState(() => firstPeriod(alpha.stage, testControl, testShown))
   const [yearsShown, setYearsShown] = useState(true)
   const block = alpha.periods[period]
-  // A region-agnostic Alpha has no yearly figures of its own, only its regions'.
   const yearly = block !== undefined && block['subregions'] === undefined
   return (
     <Panel
@@ -530,8 +503,6 @@ export function Summary({
     </Panel>
   )
 }
-
-// ── Regional Child Alphas ──────────────────────────────────────────────────────────────────
 
 const CHILD_METRICS = METRICS.map((m) =>
   m.id === 'drawdown' ? { ...m, title: 'Max Drawdown' } : m,
@@ -608,7 +579,6 @@ function ChildAlpha({ alpha }: { alpha: AlphaInfo }) {
   )
 }
 
-/** A region-agnostic parent's Alphas, one per region, as BRAIN lists them. */
 export function RegionalChildren({ alpha }: { alpha: AlphaInfo }) {
   const children = useQueries({
     queries: alpha.children.map((child) => ({
@@ -643,12 +613,6 @@ export function RegionalChildren({ alpha }: { alpha: AlphaInfo }) {
   )
 }
 
-// ── BRAIN jobs: run on a click, kept after ─────────────────────────────────────────────────
-
-/**
- * Kept answers show on load for free; the refresh button is what spends the budget. One
- * query per job, keyed by what it holds, so a run replaces the kept answer in place.
- */
 function useBudgeted<T extends { cached: boolean }>(
   key: unknown[],
   fetch: (mode: Read) => Promise<T>,
@@ -668,7 +632,6 @@ function useBudgeted<T extends { cached: boolean }>(
   return { kept, run }
 }
 
-/** Last Run, the refresh that runs it again, and the arrow that opens the answer. */
 function RunBar({
   what,
   lastRun,
@@ -715,9 +678,6 @@ function RunBar({
   )
 }
 
-// ── Correlation ────────────────────────────────────────────────────────────────────────────
-
-/** Each correlation's heading in BRAIN's explanation, and whom it compares the Alpha with. */
 const COMPARED_WITH = {
   self: ['Self Correlation', 'all other alphas submitted by the same user'],
   'power-pool': [
@@ -762,7 +722,6 @@ function Extreme({
   )
 }
 
-/** The columns BRAIN shows of each correlated Alpha, in the order the answer lists them. */
 const SHOWN = new Set([
   'name',
   'universe',
@@ -858,11 +817,9 @@ function CorrelatedAlphas({
   )
 }
 
-/** Highcharts' log-axis labels: 1, 100, 10k, 1M, 100M. */
 const decade = (n: number) => (n >= 1e6 ? `${n / 1e6}M` : n >= 1e3 ? `${n / 1e3}k` : String(n))
 const ONE_DECIMAL = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1 })
 
-/** How many production Alphas fall in each band of correlation, on a log scale. */
 function Histogram({ data }: { data: { schema?: Recordset['schema']; records?: unknown[][] } }) {
   const properties = data.schema?.properties ?? []
   const at = (name: string) => properties.findIndex((p) => p.name === name)
@@ -872,7 +829,6 @@ function Histogram({ data }: { data: { schema?: Recordset['schema']; records?: u
     alphas: isNum(r[count]) ? r[count] : 0,
   }))
   const most = Math.max(1, ...bars.map((b) => b.alphas))
-  // Ticks every two decades, as BRAIN's axis has them, up to the first above the tallest bar.
   const decades = Math.max(2, Math.ceil(Math.log10(most) / 2) * 2)
   const ticks = Array.from({ length: decades / 2 + 1 }, (_, i) => 10 ** (i * 2))
   const [width, height, left, bottom] = [600, 240, 52, 56]
@@ -914,7 +870,6 @@ function Histogram({ data }: { data: { schema?: Recordset['schema']; records?: u
         ))}
         {bars.map((b, i) => {
           const x = left + i * step
-          // A band of one Alpha is a sliver rather than nothing, so it can still be seen.
           const top = b.alphas > 0 ? Math.min(y(b.alphas), height - bottom - 2) : height - bottom
           return (
             <g key={b.band}>
@@ -985,7 +940,6 @@ function CorrelationRow({
             open={open}
             onRun={() => run.mutate()}
             onToggle={() => {
-              // Opening an answer never asked for asks for it, as BRAIN's arrow does.
               if (!data && !run.isPending) run.mutate()
               setOpen(!open)
             }}
@@ -993,7 +947,6 @@ function CorrelationRow({
         </div>
       </div>
       {error && !unanswered && <ErrorNotice error={error} title={`${title} did not run`} />}
-      {/* BRAIN's own answer when the correlation does not apply, shown wherever it comes from. */}
       {unanswered && (
         <p className="text-body text-ink-subtle">
           {platformStatus(error) === 412 ? 'Invalid alpha PnL.' : none}
@@ -1030,10 +983,6 @@ export function Correlation({ alpha }: { alpha: AlphaInfo }) {
   )
 }
 
-// ── Performance Comparison ─────────────────────────────────────────────────────────────────
-
-/** BRAIN's competition scores, each before and after, when the answer carries them; with
- *  BRAIN's explanation of the before, after and change. */
 const SCORES: { key: string; title: string; tips: [string, string, string] }[] = [
   {
     key: 'score',
@@ -1086,7 +1035,6 @@ const COMPARED = YEARLY.slice(0, 7).map((c) => c.id)
 const unit = (type: string | undefined) =>
   type === 'percent' ? ' %' : type === 'permyriad' ? ' bps' : ''
 
-/** A figure as BRAIN's comparison prints it: scaled, with the unit set apart. */
 const bare = (value: number, type: string | undefined) =>
   brainValue(value, type ?? 'decimal').replace(/%$| bps$/, '')
 

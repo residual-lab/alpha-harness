@@ -88,7 +88,6 @@ ANSWER
 Only JSON: {"alphas": [{"expression": "..."}]} holding exactly 20 different expressions.
 """
 
-#: Every prompt the application sends, as AI › Prompts lists them.
 POWER_POOL_DESCRIPTION = """\
 You write the description BRAIN requires before it takes a Power Pool Alpha: the idea behind \
 the Alpha, why its data suits that idea, and what its operators do.

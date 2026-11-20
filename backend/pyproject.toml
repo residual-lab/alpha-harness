@@ -9,8 +9,6 @@ description = "Local Research Studio for the WorldQuant BRAIN Platform"
 requires-python = ">=3.14"
 dependencies = [
     "aiosqlite>=0.22.1",
-    # Below 49: from 49 cryptography ships macOS wheels for Apple Silicon only, and an Intel
-    # Mac then fails building it from source. 48 is universal2, macOS 10.9 and up.
     "cryptography>=46,<49",
     "duckdb>=1.5.5",
     "fastapi>=0.141.1",
@@ -43,48 +41,38 @@ target-version = "py314"
 line-length = 100
 src = [ "src" ]
 lint.select = [
-    "A",     # builtins shadowing
-    "ANN",   # missing annotations
-    "ARG",   # unused arguments
-    "ASYNC", # blocking calls in async code
-    "B",     # bugbear
-    "BLE",   # blind except
-    "C4",    # comprehensions
-    "DTZ",   # naive datetimes
-    "E",     # pycodestyle errors
-    "ERA",   # commented-out code
-    "F",     # pyflakes
-    "FAST",  # FastAPI
-    "FURB",  # refurb
-    "I",     # isort
-    "N",     # pep8-naming
-    "PERF",  # perflint
-    "PTH",   # pathlib
-    "RET",   # return statements
-    "RUF",   # ruff-specific
-    "S",     # bandit
-    "SIM",   # simplify
-    "T20",   # print
-    "TC",    # type-checking-only imports
-    "UP",    # pyupgrade
-    "W",     # pycodestyle warnings
+    "A",
+    "ANN",
+    "ARG",
+    "ASYNC",
+    "B",
+    "BLE",
+    "C4",
+    "DTZ",
+    "E",
+    "ERA",
+    "F",
+    "FAST",
+    "FURB",
+    "I",
+    "N",
+    "PERF",
+    "PTH",
+    "RET",
+    "RUF",
+    "S",
+    "SIM",
+    "T20",
+    "TC",
+    "UP",
+    "W",
 ]
-# `random` drives search sampling and retry jitter only; secrets go through `cryptography`.
-# ANN401: JSON payloads at the BRAIN and API boundaries are honestly `Any`.
-# N818: exception names read as outcomes (BrainForbidden, SubmissionFailed, SyncCancelled);
-# an "Error" suffix would make them clumsier, not clearer.
 lint.ignore = [ "ANN401", "N818", "S311" ]
 # S608 is suppressed per line (`# noqa: S608`), never per file, so new dynamic SQL still
 # trips the linter. Each noqa site is audited: values are bound `?` params; interpolated
-# SQL is only module constants, literal columns, placeholder lists, or whitelist lookups
-# (SORTABLE, ALPHA_METRICS, _KEYS).
-# FastAPI resolves route signatures at runtime; ruff can't see that through `@router.get`.
 lint.per-file-ignores."src/alpha_harness/api/*" = [ "TC" ]
-# `type_annotation_map` is SQLAlchemy's documented declarative idiom.
 lint.per-file-ignores."src/alpha_harness/db/models.py" = [ "RUF012" ]
-# "›" is the category breadcrumb separator shown in the UI.
 lint.allowed-confusables = [ "›" ]
-# Pydantic and SQLAlchemy resolve annotations at runtime; their imports must stay real.
 lint.flake8-type-checking.runtime-evaluated-base-classes = [
     "pydantic.BaseModel",
     "sqlalchemy.orm.DeclarativeBase",
@@ -95,7 +83,6 @@ indent = 4
 keep_full_version = true
 generate_python_version_classifiers = false
 
-# pyrefly is the sub-second loop (pre-commit); basedpyright strict stays in `check`.
 [tool.pyrefly]
 project-includes = [ "src" ]
 # Honor the audited `# pyright: ignore[...]` sites instead of duplicating them.
@@ -107,10 +94,7 @@ venv = ".venv"
 venvPath = "."
 typeCheckingMode = "strict"
 include = [ "src" ]
-# pyarrow ships no stubs; its values are Unknown like duckdb's.
 reportMissingTypeStubs = false
-# Unknown leaks come from JSON payloads and un-stubbed duckdb/optuna; casting them away would
-# be type theater. Re-enable per module once those boundaries sit behind typed wrappers.
 reportUnknownArgumentType = false
 reportUnknownLambdaType = false
 reportUnknownMemberType = false

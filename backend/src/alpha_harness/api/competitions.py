@@ -26,7 +26,6 @@ class CompetitionStanding(Out):
 class Competition(Out):
     id: str
     name: str
-    #: BRAIN's word for your place in it, e.g. ``ACCEPTED`` or ``EXCLUDED``.
     status: str
     enrolled: bool
     ongoing: bool
@@ -35,7 +34,6 @@ class Competition(Out):
     end_date: str | None
     sign_up_end_date: str | None
     faq: str | None
-    #: Only for an ongoing competition you are enrolled in.
     standing: CompetitionStanding | None
 
 
@@ -65,8 +63,6 @@ async def competitions(state: State) -> Competitions:
     listed = await state.endpoints.competitions()
     now = datetime.now(UTC)
     ongoing = [c for c in listed if _is_ongoing(c, now)]
-    # One competition BRAIN will not show (restricted, or a passing error) costs only its rank,
-    # not the page.
     details = await asyncio.gather(
         *(state.endpoints.competition(str(c["id"])) for c in ongoing), return_exceptions=True
     )
@@ -98,8 +94,6 @@ async def competitions(state: State) -> Competitions:
 
     rows = [row(c) for c in listed]
 
-    # Ongoing first, soonest to end; then the rest, most recent first. By the moment, not the
-    # text: BRAIN's offsets change with daylight saving, and text sorts ignore them.
     def ends(r: Competition) -> datetime:
         return _when(r.end_date) or datetime.min.replace(tzinfo=UTC)
 

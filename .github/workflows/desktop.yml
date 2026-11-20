@@ -1,0 +1,234 @@
+name: desktop
+
+on:
+  workflow_call:
+    inputs:
+      release:
+        description: Bundle, check and upload the installers; otherwise compile and save caches
+        type: boolean
+        required: true
+      version:
+        description: The checked version, as the wheel job read it from the tag
+        type: string
+        default: ""
+      wheel-sha256:
+        description: The wheel the first install is held to
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+            builds: >-
+              [{"target": "x86_64-pc-windows-msvc", "bundle": "nsis",
+                "built": "nsis/*-setup.exe", "asset": "AlphaHarness-windows-x64-setup.exe"}]
+          - os: macos-latest
+            name: macos
+            builds: >-
+              [{"target": "aarch64-apple-darwin", "macos": "11.0", "bundle": "app,dmg",
+                "built": "dmg/*.dmg", "asset": "AlphaHarness-macOS-arm64.dmg"},
+               {"target": "x86_64-apple-darwin", "macos": "10.15", "bundle": "app,dmg",
+                "built": "dmg/*.dmg", "asset": "AlphaHarness-macOS-x86_64.dmg",
+                "uv-sha256": "2e4108f5395397c8bc5d43bf83d3bdbb2d0e92b90d0efa607756be704905fa33"}]
+          - os: ubuntu-24.04
+            name: linux
+            builds: >-
+              [{"target": "x86_64-unknown-linux-gnu", "bundle": "deb",
+                "built": "deb/*.deb", "asset": "AlphaHarness-linux-amd64.deb"}]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      ALPHA_HARNESS_VERSION: ${{ inputs.version }}
+      ALPHA_HARNESS_WHEEL_SHA256: ${{ inputs.wheel-sha256 }}
+      UV_VERSION: "0.12.18"
+      BUILDS: ${{ matrix.builds }}
+      DEBS: ${{ github.workspace }}/.debs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
+        with:
+          version: ${{ env.UV_VERSION }}
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with:
+          package_json_file: desktop/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: frontend/.node-version
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+      - run: |
+          cd desktop/src-tauri
+          rustup toolchain install
+          while IFS= read -r -u 3 target; do rustup target add "$target"; done 3< <(jq -r '.[].target' <<<"$BUILDS")
+          rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: desktop/src-tauri -> target
+          shared-key: desktop-${{ matrix.name }}
+          save-if: ${{ !inputs.release }}
+
+      - name: Restore WebKitGTK's packages
+        if: runner.os == 'Linux'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .debs
+          key: debs-${{ env.ImageOS }}-${{ env.ImageVersion }}-${{ hashFiles('.github/workflows/desktop.yml') }}
+          restore-keys: debs-${{ env.ImageOS }}-
+      - name: Install WebKitGTK and the tray's indicator library
+        if: runner.os == 'Linux'
+        run: |
+          packages=(libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev)
+          apt=(sudo apt-get -o Dir::Cache::Archives="$DEBS" -o APT::Sandbox::User=root)
+          mkdir -p "$DEBS/partial"
+          sudo apt-get update
+          if ! timeout 240 "${apt[@]}" install -y --no-install-recommends --download-only "${packages[@]}"; then
+            echo "::warning::the package mirror was slow; fetching from mirrors.edge.kernel.org instead"
+            sudo sed -i -E 's#https?://[^ ]*/ubuntu/?#http://mirrors.edge.kernel.org/ubuntu/#g' /etc/apt/sources.list.d/ubuntu.sources
+            sudo apt-get update
+            "${apt[@]}" install -y --no-install-recommends --download-only "${packages[@]}"
+          fi
+          "${apt[@]}" install -y --no-install-recommends "${packages[@]}"
+          sudo chown -R "$(id -u):$(id -g)" "$DEBS"
+          rm -rf "$DEBS/partial" "$DEBS/lock"
+      - name: Keep WebKitGTK's packages
+        if: runner.os == 'Linux' && !inputs.release
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .debs
+          key: debs-${{ env.ImageOS }}-${{ env.ImageVersion }}-${{ hashFiles('.github/workflows/desktop.yml') }}
+
+      - name: Bundle uv
+        env:
+          UV_PATH: ${{ steps.uv.outputs.uv-path }}
+        run: |
+          cd desktop/src-tauri
+          ext=""
+          if [ "$RUNNER_OS" = Windows ]; then ext=.exe; fi
+          mkdir -p binaries
+          while IFS= read -r -u 3 build; do
+            target=$(jq -r .target <<<"$build")
+            sha=$(jq -r '."uv-sha256" // ""' <<<"$build")
+            sidecar="binaries/alpha-harness-uv-$target$ext"
+            if [ -z "$sha" ]; then
+              cp "${UV_PATH%.exe}$ext" "$sidecar"
+              "./$sidecar" --version
+            else
+              curl -fsSL -o "$RUNNER_TEMP/uv.tar.gz" \
+                "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-$target.tar.gz"
+              echo "$sha  $RUNNER_TEMP/uv.tar.gz" | shasum -a 256 -c -
+              tar -xzf "$RUNNER_TEMP/uv.tar.gz" -C "$RUNNER_TEMP"
+              cp "$RUNNER_TEMP/uv-$target/uv" "$sidecar"
+              file "$sidecar"
+            fi
+          done 3< <(jq -c '.[]' <<<"$BUILDS")
+
+      - name: Build
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          [ -n "$ALPHA_HARNESS_VERSION" ] || unset ALPHA_HARNESS_VERSION
+          [ -n "$ALPHA_HARNESS_WHEEL_SHA256" ] || unset ALPHA_HARNESS_WHEEL_SHA256
+          IFS=. read -r year month day second <<<"$(grep -oE '^[0-9]+(\.[0-9]+)*' <<<"${ALPHA_HARNESS_VERSION:-0.0.0}")"
+          version="$year.$month.$day${second:++$second}"
+          pnpm --dir desktop install --frozen-lockfile
+          mkdir -p out
+          while IFS= read -r -u 3 build; do
+            target=$(jq -r .target <<<"$build")
+            config="$RUNNER_TEMP/version-$target.json"
+            if [ "$RUNNER_OS" = macOS ]; then
+              floor=$(jq -r .macos <<<"$build")
+              export MACOSX_DEPLOYMENT_TARGET="$floor"
+              printf '{"productName": "AlphaHarness", "version": "%s", "bundle": {"macOS": {"minimumSystemVersion": "%s"}}}\n' \
+                "$year.$month.$day" "$floor" > "$config"
+            else
+              printf '{"version": "%s"}\n' "$version" > "$config"
+            fi
+            cat "$config"
+            if [ "$RELEASE" = true ]; then
+              bundles=(--bundles "$(jq -r .bundle <<<"$build")")
+            else
+              bundles=(--no-bundle)
+            fi
+            pnpm --dir desktop exec tauri build --target "$target" "${bundles[@]}" \
+              --config "$config" -- --locked
+            if [ "$RELEASE" = true ]; then
+              built=$(jq -r .built <<<"$build")
+              # shellcheck disable=SC2086 # `built` is a glob, as nsis/*-setup.exe, to expand here.
+              cp "desktop/src-tauri/target/$target/release/bundle/"$built "out/$(jq -r .asset <<<"$build")"
+            fi
+          done 3< <(jq -c '.[]' <<<"$BUILDS")
+
+      - name: Check the oldest macOS it runs on
+        if: runner.os == 'macOS' && inputs.release
+        run: |
+          while IFS= read -r -u 3 build; do
+            TARGET=$(jq -r .target <<<"$build") MACOS_FLOOR=$(jq -r .macos <<<"$build") python3 - <<'PY'
+          import os, pathlib, struct, sys
+
+          FLOOR = tuple(int(n) for n in os.environ["MACOS_FLOOR"].split("."))
+
+          def minimums(data):
+              """Each architecture's minimum macOS, from a thin or fat Mach-O's load commands."""
+              if data[:4] == b"\xca\xfe\xba\xbe":
+                  count = struct.unpack(">I", data[4:8])[0]
+                  arches = [struct.unpack(">5I", data[8 + 20 * i : 28 + 20 * i]) for i in range(count)]
+                  return [v for _, _, at, size, _ in arches for v in minimums(data[at : at + size])]
+              if data[:4] != b"\xcf\xfa\xed\xfe":
+                  return []
+              found, at = [], 32
+              for _ in range(struct.unpack("<I", data[16:20])[0]):
+                  command, size = struct.unpack("<II", data[at : at + 8])
+                  offset = {0x32: 12, 0x24: 8}.get(command)
+                  if offset:
+                      value = struct.unpack("<I", data[at + offset : at + offset + 4])[0]
+                      found.append((value >> 16, (value >> 8) & 0xFF))
+                  at += size
+              return found
+
+          bundles = pathlib.Path("desktop/src-tauri/target", os.environ["TARGET"], "release/bundle")
+          built = list((bundles / "macos").glob("*.app"))
+          if len(built) != 1:
+              sys.exit(f"::error::expected one .app, found {built}")
+          app = built[0]
+          too_new = sorted(
+              {(version, file.name)
+               for file in app.rglob("*")
+               if file.is_file() and not file.is_symlink()
+               for version in minimums(file.read_bytes())
+               if version > FLOOR}
+          )
+          for (major, minor), name in too_new:
+              print(f"::error::{name} needs macOS {major}.{minor}; the floor is {FLOOR[0]}.{FLOOR[1]}")
+          sys.exit(1 if too_new else 0)
+          PY
+          done 3< <(jq -c '.[]' <<<"$BUILDS")
+
+      - name: Check the app may use the camera
+        if: runner.os == 'macOS' && inputs.release
+        run: |
+          while IFS= read -r -u 3 target; do
+            codesign -d --entitlements - "desktop/src-tauri/target/$target/release/bundle/macos/"*.app 2>&1 \
+              | grep -q com.apple.security.device.camera \
+              || { echo "::error::the $target app is signed without the camera entitlement"; exit 1; }
+          done 3< <(jq -r '.[].target' <<<"$BUILDS")
+
+      - if: inputs.release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: desktop-${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error

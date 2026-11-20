@@ -1,8 +1,3 @@
-/**
- * Ticking datasets for a lab without leaving it: the Data Explorer's tree and availability
- * filters, with the fields they leave counted, and the way to the Explorer for the rest.
- */
-
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { FilterIcon } from 'lucide-react'
 import { type ReactNode, useMemo } from 'react'
@@ -30,10 +25,8 @@ export function DatasetPicker({
   setDatasetIds: (ids: string[]) => void
   filter: FieldFilterState
   setFilter: (change: (f: FieldFilterState) => FieldFilterState) => void
-  /** Field types chosen by a control of the caller's own; left out, the filter's own count. */
   types?: string[]
   onMoreFilters: () => void
-  /** The caller's own controls, given the fields of each type that match. */
   children?: (byType: Map<string, number> | null) => ReactNode
 }) {
   const active: FieldFilterState = {
@@ -41,7 +34,6 @@ export function DatasetPicker({
     ...(types ? { field_types: types } : {}),
     dataset_ids: datasetIds,
   }
-  // The market's whole tree, so ticking a category takes every dataset in it.
   const source = useQuery({
     queryKey: ['catalog', 'facets', scope, {}],
     queryFn: ({ signal }) => catalog.facets(scope, {}, signal),
@@ -62,7 +54,6 @@ export function DatasetPicker({
         .filter(([type]) => !types || types.includes(type))
         .reduce((sum, [, n]) => sum + n, 0)
     : null
-  // Coverage and the rest of the Data Explorer's filters, less what has a control here.
   const more = describeFilter(
     {
       ...filter,
