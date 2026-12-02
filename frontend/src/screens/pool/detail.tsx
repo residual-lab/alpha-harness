@@ -20,8 +20,15 @@ import {
   Notice,
   Skeleton,
 } from '@/ui/kit'
-import { Sheet } from '@/ui/overlay'
-import { AlphaActionsMenu, AstInspector, checkFigure, OpenInBrain, RecheckButton } from './shared'
+import { Sheet, SheetSteps } from '@/ui/overlay'
+import {
+  AlphaActionsMenu,
+  AstInspector,
+  checkFigure,
+  OpenInBrain,
+  RecheckButton,
+  useFlipSign,
+} from './shared'
 
 type Kind = 'self' | 'prod'
 const KIND_LABEL: Record<Kind, string> = {
@@ -29,12 +36,45 @@ const KIND_LABEL: Record<Kind, string> = {
   prod: 'Production Correlation',
 }
 
-export function DetailSheet({ alphaId, onClose }: { alphaId: string | null; onClose: () => void }) {
+/** The Alphas among table rows, in order, for {@link useDetailSheet}. */
+export const alphaIds = (rows: { alphaId?: string | null | undefined }[]): string[] =>
+  rows.flatMap((r) => (r.alphaId ? [r.alphaId] : []))
+
+/** The detail sheet and how to open it: `ids` are the rows it was opened from, in the order
+ *  shown, so the sheet can step through them without being closed. */
+export function useDetailSheet() {
+  const [at, setAt] = useState<{ id: string; ids: string[] } | null>(null)
+  return {
+    openId: at?.id ?? null,
+    open: (id: string, ids: string[] = []) => setAt({ id, ids }),
+    sheet: (
+      <DetailSheet
+        alphaId={at?.id ?? null}
+        ids={at?.ids ?? []}
+        onStep={(id) => setAt((now) => now && { ...now, id })}
+        onClose={() => setAt(null)}
+      />
+    ),
+  }
+}
+
+export function DetailSheet({
+  alphaId,
+  onClose,
+  ids = [],
+  onStep,
+}: {
+  alphaId: string | null
+  onClose: () => void
+  ids?: string[]
+  onStep?: (alphaId: string) => void
+}) {
   return (
     <Sheet
       open={alphaId !== null}
       onOpenChange={(o) => !o && onClose()}
       title={<span className="num">{alphaId ?? 'Alpha'}</span>}
+      actions={onStep && <SheetSteps ids={ids} id={alphaId} onStep={onStep} noun="Alpha" />}
     >
       {alphaId && <Body key={alphaId} alphaId={alphaId} />}
     </Sheet>
@@ -73,6 +113,7 @@ function Body({ alphaId }: { alphaId: string }) {
     retry: false,
   })
   const [kinds, setKinds] = useState<Kind[]>([])
+  const flip = useFlipSign()
 
   if (detail.isPending) return <Skeleton className="h-60" />
   if (detail.isError) return <ErrorNotice error={detail.error} title="Could not load this Alpha" />
@@ -92,7 +133,8 @@ function Body({ alphaId }: { alphaId: string }) {
         </Button>
         <OpenInBrain url={d.brainUrl} />
         <RecheckButton alphaId={d.alphaId} />
-        <AlphaActionsMenu alphaId={d.alphaId} />
+        <AlphaActionsMenu alphaId={d.alphaId} {...flip.offer(d.alphaId, d.sharpe)} />
+        {flip.dialog}
       </div>
 
       <PnlSection alphaId={d.alphaId} />

@@ -6,11 +6,10 @@ from typing import Annotated, Any, Self
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
 
-from ..brain.schemas import REGION_AGNOSTIC_REGION
-from ..brain.settings_schema import valid_values
-from ..catalog.pyramids import pyramid_grid
+from ..brain.platform import INSTRUMENT_TYPE, REGION_AGNOSTIC_REGION
+from ..catalog.pyramids import UnknownPeriodError, pyramid_grid
 from ..catalog.queries import FieldFilter, Tuple4
-from ..catalog.sync import SyncTarget
+from ..catalog.sync import SyncTarget, offered_markets
 from ..schemas import Out, SyncAllRun
 from .deps import State, refuse
 
@@ -21,7 +20,7 @@ def scope(
     region: Annotated[str, Query(description="e.g. USA, EUR, GLB")],
     delay: Annotated[int, Query(ge=0, le=1)],
     universe: Annotated[str, Query(description="e.g. TOP3000")],
-    instrument_type: Annotated[str, Query(alias="instrumentType")] = "EQUITY",
+    instrument_type: Annotated[str, Query(alias="instrumentType")] = INSTRUMENT_TYPE,
 ) -> Tuple4:
     """The (instrumentType, region, delay, universe) scope every query needs."""
     return Tuple4(instrument_type=instrument_type, region=region, delay=delay, universe=universe)
@@ -64,25 +63,27 @@ class PyramidCell(Out):
     region: str
     delay: int
     multiplier: float | None
+    #: Submitted in the grid's period.
     alpha_count: int
-    #: 3+ alphas this quarter.
-    lit: bool
     synced: bool
 
 
 class Quarter(Out):
-    """Calendar quarter in platform time; ``end`` is the next quarter's first day."""
+    """A quarter as BRAIN names it, ``2026-Q4``, with both dates inclusive."""
 
+    name: str
     start: str
     end: str
-    today: str
 
 
 class PyramidGrid(Out):
     columns: list[PyramidColumn]
     categories: list[PyramidCategory]
     cells: list[PyramidCell]
-    quarter: Quarter
+    #: The quarter the counts cover, or ``all`` for every Alpha ever submitted.
+    period: str
+    #: Newest first, so the first is the quarter in progress.
+    quarters: list[Quarter]
     #: Submitted Alphas a pyramid needs before BRAIN counts it as formulated.
     alphas_per_pyramid: int
 
@@ -196,6 +197,7 @@ class AvailabilityCounts(BaseModel):
 
     region_agnostic: int
     region_exclusive: int
+    fast_d1: int
 
 
 class CatalogFacets(BaseModel):
@@ -248,14 +250,7 @@ async def _markets(state: State) -> list[SyncTarget]:
     schema = (
         await state.metadata.cached_settings_schema() or await state.metadata.refresh_metadata()
     )
-    # EQUITY only, the one instrument type the Data Explorer offers.
-    base: dict[str, Any] = {"instrumentType": "EQUITY"}
-    return [
-        SyncTarget(instrument_type="EQUITY", region=region, delay=int(delay), universe=universe)
-        for region in valid_values(schema, "region", base)
-        for delay in valid_values(schema, "delay", {**base, "region": region})
-        for universe in valid_values(schema, "universe", {**base, "region": region, "delay": delay})
-    ]
+    return offered_markets(schema)
 
 
 @router.get("/markets")
@@ -313,9 +308,16 @@ async def cancel_run(run_id: int, state: State) -> Cancelled:
 
 
 @router.get("/pyramids")
-async def pyramids(state: State) -> PyramidGrid:
-    """Every pyramid: its multiplier, this quarter's alpha count, and download state."""
-    return PyramidGrid.model_validate(await pyramid_grid(state.endpoints, state.catalog))
+async def pyramids(state: State, period: str | None = None) -> PyramidGrid:
+    """Every pyramid: its multiplier, its Alphas submitted in ``period``, and download state.
+
+    ``period`` is a quarter BRAIN names, ``all``, or left out for the quarter in progress.
+    """
+    try:
+        grid = await pyramid_grid(state.endpoints, state.catalog, period)
+    except UnknownPeriodError:
+        raise refuse(404, "unknown_period", f"BRAIN offers no quarter named {period}.") from None
+    return PyramidGrid.model_validate(grid)
 
 
 @router.get("/scopes")
@@ -379,6 +381,27 @@ async def field_detail(field_id: str, scope: Scope, state: State) -> DataFieldDe
     if row is None:
         raise HTTPException(404, f"{field_id} is not in the catalog for {scope.label}")
     return DataFieldDetail.model_validate(row)
+
+
+@router.get("/fields/{field_id}/anywhere")
+async def field_anywhere(field_id: str, state: State) -> DataFieldDetail:
+    """A field as any market describes it, for whatever only needs to know what it is."""
+    row = await state.queries.field_anywhere(field_id)
+    if row is None:
+        raise HTTPException(404, f"{field_id} is not in the catalog")
+    return DataFieldDetail.model_validate(row)
+
+
+@router.get("/field-search")
+async def field_search(
+    state: State,
+    search: Annotated[str, Query(min_length=1, max_length=200)],
+    limit: Annotated[int, Query(ge=1, le=200)] = 40,
+) -> list[DataFieldRow]:
+    """Fields named or described by ``search`` in any market, each once, the most used first."""
+    return [
+        DataFieldRow.model_validate(r) for r in await state.queries.fields_anywhere(search, limit)
+    ]
 
 
 @router.get("/fields/{field_id}/availability")

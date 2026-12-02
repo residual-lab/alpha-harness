@@ -4,25 +4,26 @@
  */
 
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { DatabaseIcon, FilterIcon, PencilIcon, RotateCcwIcon } from 'lucide-react'
-import { useMemo, useState } from 'react'
-import { catalog, type DatasetRow } from '@/api/catalog'
+import { DatabaseIcon, PencilIcon, RotateCcwIcon } from 'lucide-react'
+import { useState } from 'react'
+import { catalog, type DataFieldRow, type DatasetRow, type FieldFilter } from '@/api/catalog'
 import type { Scope } from '@/api/types'
 import { cn } from '@/lib/cn'
 import { fmt } from '@/lib/format'
-import { AvailabilityFilters } from '@/screens/data/availability'
+import { useDebounced } from '@/lib/use-debounced'
 import { DatasetChips, useDatasetTree } from '@/screens/data/dataset-chips'
-import { datasetNames } from '@/screens/data/dataset-tree'
+import { DatasetPicker } from '@/screens/data/dataset-picker'
 import { describeFilter, type FieldFilterState } from '@/screens/data/state'
-import { DatasetTree } from '@/screens/data/tree-view'
 import {
   Badge,
   Button,
+  Checkbox,
   Chips,
   Empty,
   ErrorNotice,
   Field,
   Fieldset,
+  Input,
   Panel,
   Segmented,
   Skeleton,
@@ -309,16 +310,34 @@ function VariableEditor({
     initial?.kind === 'fields' ? (initial.vector_operators ?? []) : [],
   )
   const [values, setValues] = useState(initial?.kind === 'values' ? initial.values : '')
+  // The dataset of each field picked here. A variable searches only its datasets, so a picked
+  // field brings its own along, and unticking that dataset drops the field again.
+  const [homes, setHomes] = useState<Record<string, string>>({})
+  const picked = filter.field_ids ?? []
+  const brought = picked.flatMap((id) => homes[id] ?? [])
+  const datasets = [...new Set([...datasetIds, ...brought])]
+  const pickFields = (ids: string[], field?: DataFieldRow) => {
+    const home = field?.dataset_id
+    if (field && home) setHomes((h) => ({ ...h, [field.field_id]: home }))
+    setFilter(({ field_ids: _, ...f }) => (ids.length ? { ...f, field_ids: ids } : f))
+  }
+  const tickDatasets = (ids: string[]) => {
+    setDatasetIds(ids.filter((id) => datasetIds.includes(id) || !brought.includes(id)))
+    pickFields(picked.filter((id) => !homes[id] || ids.includes(homes[id])))
+  }
 
   // Types not chosen here follow where the template writes the variable, as the preview read it.
   const own = (filter.field_types ?? []).filter((t): t is FieldType =>
     TYPES.includes(t as FieldType),
   )
-  const types = own.length ? own : ((info?.fieldTypes ?? ['MATRIX']) as FieldType[])
+  // Matrix until the preview has read them: an undefined variable comes back with none.
+  const types = (
+    own.length ? own : info?.fieldTypes.length ? info.fieldTypes : ['MATRIX']
+  ) as FieldType[]
   const both = types.includes('MATRIX') && types.includes('VECTOR')
   const fields: FieldsVariable = {
     kind: 'fields',
-    dataset_ids: datasetIds,
+    dataset_ids: datasets,
     filter: Object.keys(filter).length ? filter : null,
     vector_operators: both ? wraps : [],
   }
@@ -405,8 +424,8 @@ function VariableEditor({
         ) : (
           <FieldsChoice
             scope={scope}
-            datasetIds={datasetIds}
-            setDatasetIds={setDatasetIds}
+            datasetIds={datasets}
+            setDatasetIds={tickDatasets}
             filter={filter}
             setFilter={setFilter}
             types={types}
@@ -414,6 +433,8 @@ function VariableEditor({
             vector={vector}
             wraps={wraps}
             setWraps={setWraps}
+            picked={picked}
+            onPick={pickFields}
             onMoreFilters={() => onMoreFilters(fields)}
           />
         )}
@@ -433,6 +454,8 @@ function FieldsChoice({
   vector,
   wraps,
   setWraps,
+  picked,
+  onPick,
   onMoreFilters,
 }: {
   scope: Scope
@@ -445,106 +468,175 @@ function FieldsChoice({
   vector: string[]
   wraps: string[]
   setWraps: (ops: string[]) => void
+  picked: string[]
+  onPick: (ids: string[], field?: DataFieldRow) => void
   onMoreFilters: () => void
 }) {
-  const active: FieldFilterState = { ...filter, field_types: types, dataset_ids: datasetIds }
-  // The market's whole tree, so ticking a category takes every dataset in it.
-  const source = useQuery({
-    queryKey: ['catalog', 'facets', scope, {}],
-    queryFn: () => catalog.facets(scope, {}),
-  })
-  const counts = useQuery({
-    queryKey: ['catalog', 'facets', scope, active],
-    queryFn: () => catalog.facets(scope, active),
+  return (
+    <DatasetPicker
+      scope={scope}
+      datasetIds={datasetIds}
+      setDatasetIds={setDatasetIds}
+      filter={filter}
+      setFilter={setFilter}
+      types={types}
+      onMoreFilters={onMoreFilters}
+    >
+      {(byType) => (
+        <>
+          <Fieldset legend="Field Type">
+            <Chips
+              label="Field Type"
+              value={types}
+              onChange={setTypes}
+              items={TYPES.map((t) => ({
+                value: t,
+                label: (
+                  <span>
+                    {TYPE_LABELS[t]}{' '}
+                    <span className="num text-ink-subtle">
+                      {fmt.int(byType ? (byType.get(t) ?? 0) : null)}
+                    </span>
+                  </span>
+                ),
+              }))}
+            />
+          </Fieldset>
+          {types.includes('MATRIX') && types.includes('VECTOR') && (
+            <Fieldset
+              legend="Vector Operators"
+              hint="A vector field is reduced with one of these; matrix fields are used as they are."
+            >
+              <Chips
+                label="Vector Operators"
+                value={wraps}
+                onChange={setWraps}
+                items={vector.map((op) => ({ value: op, label: op }))}
+              />
+            </Fieldset>
+          )}
+          <FieldPicker
+            scope={scope}
+            filter={filter}
+            types={types}
+            picked={picked}
+            onChange={onPick}
+          />
+        </>
+      )}
+    </DatasetPicker>
+  )
+}
+
+/**
+ * Exact fields, found by searching every dataset of the market. Matches are only fields the
+ * variable can take: of its types, and under its other filters.
+ */
+function FieldPicker({
+  scope,
+  filter,
+  types,
+  picked,
+  onChange,
+}: {
+  scope: Scope
+  filter: FieldFilterState
+  types: FieldType[]
+  picked: string[]
+  /** With the field just ticked, so its dataset can come along. */
+  onChange: (ids: string[], ticked?: DataFieldRow) => void
+}) {
+  const [search, setSearch] = useState('')
+  const typed = useDebounced(search.trim(), 250)
+  const body: FieldFilter = {
+    ...filter,
+    search: typed,
+    search_mode: 'smart',
+    dataset_ids: [],
+    field_ids: [],
+    field_types: types,
+    // The most used first: ranked by relevance, `close` falls behind every id that repeats it.
+    sort_by: 'alpha_count',
+    limit: 50,
+  }
+  const found = useQuery({
+    queryKey: ['catalog', 'fields', scope, body],
+    queryFn: ({ signal }) => catalog.fields(scope, body, signal),
+    enabled: typed !== '',
     placeholderData: keepPreviousData,
   })
-  const datasets = useQuery({
-    queryKey: ['catalog', 'datasets', scope, ''],
-    queryFn: () => catalog.datasets(scope),
-  })
-  const names = useMemo(() => datasetNames(datasets.data ?? []), [datasets.data])
-  const byType = new Map(counts.data?.types.map((t) => [t.id, t.n]))
-  const matching = datasetIds.length
-    ? types.reduce((sum, t) => sum + (byType.get(t) ?? 0), 0)
-    : null
-  // Region Exclusive, coverage and the rest of the Data Explorer's filters, less what has
-  // its own control here.
-  const more = describeFilter(
-    { ...filter, field_types: [], region_exclusive: false, region_agnostic: false },
-    scope.region,
-  )
+  const rows = found.data?.results ?? []
+  const total = found.data?.total ?? 0
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <span className="text-body text-ink">
-          {matching === null ? (
-            'Tick categories, subcategories or datasets.'
-          ) : (
-            <>
-              <span className="num font-medium">{fmt.int(matching)}</span> field
-              {matching === 1 ? '' : 's'} match
-            </>
-          )}
-        </span>
-        <Button size="sm" variant="ghost" onClick={onMoreFilters}>
-          <FilterIcon />
-          More Filters in Data Explorer
-        </Button>
-      </div>
-      {more.length > 0 && (
-        <p className="text-body-compact text-ink-subtle">Also narrowed by {more.join(' · ')}</p>
-      )}
-      <Fieldset legend="Field Type">
+    <Fieldset
+      legend="Exact Fields"
+      hint="Search every dataset in this market and tick fields: with any ticked, the variable takes only those."
+    >
+      {picked.length > 0 && (
         <Chips
-          label="Field Type"
-          value={types}
-          onChange={setTypes}
-          items={TYPES.map((t) => ({
-            value: t,
+          label="Exact Fields"
+          value={picked}
+          onChange={(kept) => onChange(kept)}
+          items={picked.map((id) => ({
+            value: id,
+            title: 'Remove this field',
             label: (
-              <span>
-                {TYPE_LABELS[t]}{' '}
-                <span className="num text-ink-subtle">
-                  {fmt.int(counts.data ? (byType.get(t) ?? 0) : null)}
-                </span>
-              </span>
+              <>
+                <span className="num">{id}</span> <span className="text-ink-subtle">×</span>
+              </>
             ),
           }))}
         />
-      </Fieldset>
-      {types.includes('MATRIX') && types.includes('VECTOR') && (
-        <Fieldset
-          legend="Vector Operators"
-          hint="A vector field is reduced with one of these; matrix fields are used as they are."
-        >
-          <Chips
-            label="Vector Operators"
-            value={wraps}
-            onChange={setWraps}
-            items={vector.map((op) => ({ value: op, label: op }))}
-          />
-        </Fieldset>
       )}
-      <AvailabilityFilters
-        scope={scope}
-        counts={counts.data?.availability}
-        value={filter}
-        onChange={(change) => setFilter((f) => ({ ...f, ...change }))}
+      <Input
+        placeholder="Search Field ID or Description"
+        aria-label="Search fields to pick"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
       />
-      {source.isError && <ErrorNotice error={source.error} title="Could not load the datasets" />}
-      {source.data ? (
-        <DatasetTree
-          scope={scope}
-          source={source.data}
-          counts={counts.data}
-          names={names}
-          value={datasetIds}
-          onChange={setDatasetIds}
-        />
-      ) : (
-        !source.isError && <Skeleton className="h-40" />
-      )}
-    </div>
+      {typed !== '' &&
+        (found.isError ? (
+          <ErrorNotice error={found.error} title="Could not search the fields" />
+        ) : (
+          <div
+            role="group"
+            aria-label="Matching fields"
+            className="flex max-h-60 flex-col overflow-y-auto rounded-md border border-hairline py-1"
+          >
+            {found.isPending ? (
+              <Skeleton className="mx-3 my-2 h-12" />
+            ) : rows.length === 0 ? (
+              <p className="px-3 py-2 text-body-compact text-ink-subtle">No field matches.</p>
+            ) : (
+              rows.map((row) => (
+                <Checkbox
+                  key={row.field_id}
+                  className="flex px-3 py-1.5 hover:bg-surface-2"
+                  checked={picked.includes(row.field_id)}
+                  onChange={(on) =>
+                    on
+                      ? onChange([...picked, row.field_id], row)
+                      : onChange(picked.filter((id) => id !== row.field_id))
+                  }
+                  label={
+                    <>
+                      <span className="num truncate text-body-compact">{row.field_id}</span>
+                      <span className="truncate text-caption text-ink-subtle">
+                        {[row.dataset_id, row.description].filter(Boolean).join(' · ')}
+                      </span>
+                    </>
+                  }
+                />
+              ))
+            )}
+            {total > rows.length && (
+              <p className="px-3 py-1.5 text-caption text-ink-subtle">
+                The first {fmt.int(rows.length)} of {fmt.int(total)}: type more to narrow them.
+              </p>
+            )}
+          </div>
+        ))}
+    </Fieldset>
   )
 }

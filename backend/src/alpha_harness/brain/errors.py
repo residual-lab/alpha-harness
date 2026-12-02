@@ -7,6 +7,8 @@ them to HTTP responses in exactly one place.
 from typing import Any
 from urllib.parse import quote, urljoin
 
+from .platform import PLATFORM_SIGN_IN
+
 DAILY_LIMIT_DETAIL = "DAILY_SIMULATION_LIMIT_EXCEEDED"
 
 #: BRAIN's 403 ``detail`` for an inquiry that is unfinished rather than dead: complete it,
@@ -15,10 +17,6 @@ INQUIRY_INCOMPLETE_DETAIL = "INQUIRY_INCOMPLETE"
 
 #: Where an inquiry is completed and closed.
 PERSONA_PATH = "/authentication/persona"
-
-#: Fallback only, for a 401 that carried no inquiry location: it cannot resume a specific
-#: inquiry.
-PLATFORM_SIGN_IN = "https://platform.worldquantbrain.com/sign-in"
 
 
 def persona_url(base_url: str, inquiry: str) -> str:
@@ -161,6 +159,11 @@ class BrainRateLimited(BrainError):
         self.retry_after = retry_after
 
 
+class BrainBusy(BrainError):
+    """Never sent: the endpoint's rate limit would have kept it queued longer than its caller
+    agreed to wait."""
+
+
 class BrainDailyLimitReached(BrainRateLimited):
     """429 with ``DAILY_SIMULATION_LIMIT_EXCEEDED``.
 
@@ -200,6 +203,13 @@ class BrainTransportError(BrainError):
     def __init__(self, message: str, *, maybe_delivered: bool) -> None:
         super().__init__(message)
         self.maybe_delivered = maybe_delivered
+
+
+class BrainPaused(BrainError):
+    """Never sent: a background request while BRAIN cannot be asked anything (offline, or the
+    session waits on the person). Retried once the connection is back (``brain.connection``)."""
+
+    retryable = True
 
 
 class BrainPollTimeout(BrainError):

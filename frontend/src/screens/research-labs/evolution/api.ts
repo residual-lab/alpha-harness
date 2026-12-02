@@ -25,6 +25,8 @@ export interface EvolutionRequest {
   /** `null`: sized from the simulations. */
   population: number | null
   mutation_rate: number
+  /** Off, a mutation may give a child a decay neither parent has. */
+  keep_decay: boolean
   /** Needed to add a task; a preview uses it to size the population. */
   simulations?: number
 }
@@ -35,7 +37,8 @@ export const evolutionLab = {
   /** The markets holding Alphas, and what a task can be set to. */
   options: () => http.get<EvolutionOptions>(`${B}/options`),
   /** Free; queues nothing. */
-  preview: (body: EvolutionRequest) => http.post<EvolutionPreview>(`${B}/preview`, body),
+  preview: (body: EvolutionRequest, signal?: AbortSignal) =>
+    http.post<EvolutionPreview>(`${B}/preview`, body, signal),
   /** Chooses seeds in the background. Downloads daily PnL where missing; never simulates. */
   autoSeeds: (body: { region: string; delay: number; universe: string; count: number }) =>
     http.post<Schemas['AutoSeedsStarted']>(`${B}/seeds/auto`, body),

@@ -2,10 +2,11 @@
 
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { CopyIcon } from 'lucide-react'
+import { useState } from 'react'
 import { toast } from 'sonner'
 import { type AlphaCheck, type Scope, scopeLabel } from '@/api/types'
 import { cn } from '@/lib/cn'
-import { fmt, isNum } from '@/lib/format'
+import { CORE_METRICS, fmt, isNum } from '@/lib/format'
 import { marketKey, useScope } from '@/lib/scope'
 import { useRefetchOn } from '@/lib/ws'
 import {
@@ -22,10 +23,11 @@ import {
   Disclosure,
   Empty,
   ErrorNotice,
+  figureTone,
+  type Limits,
   Metric,
   Panel,
   Skeleton,
-  type Tone,
 } from '@/ui/kit'
 import { Tooltip } from '@/ui/overlay'
 import { ScopePicker } from '@/ui/scope-picker'
@@ -44,13 +46,13 @@ const hiddenReasons = (data: SubmittableResponse) =>
     .filter(Boolean)
     .join('; ')
 
-const pass = (ok: boolean | null): Tone => (ok === null ? 'neutral' : ok ? 'profit' : 'loss')
-
 export function Submittable({ onOpen }: { onOpen: (alphaId: string) => void }) {
   const [scope, setScope] = useScope('pool-submittable')
+  const [implausible, setImplausible] = useState(false)
+  const [showNear, setShowNear] = useState(false)
   const q = useQuery({
-    queryKey: ['pool', 'submittable', scope],
-    queryFn: () => pool.submittable(scope),
+    queryKey: ['pool', 'submittable', scope, implausible],
+    queryFn: () => pool.submittable(scope, 200, implausible),
     placeholderData: keepPreviousData,
   })
   useRefetchOn('simulations', ['pool', 'submittable'], 5000)
@@ -70,15 +72,55 @@ export function Submittable({ onOpen }: { onOpen: (alphaId: string) => void }) {
             value={fmt.int(data.total)}
             tone={data.total > 0 ? 'profit' : 'neutral'}
           />
-          <Metric
-            boxed
-            label="Not Submittable"
-            value={fmt.int(data.nearMisses)}
-            tone={data.nearMisses > 0 ? 'warn' : 'neutral'}
-          />
+          <button
+            type="button"
+            className="text-left enabled:hover:[&>div]:border-ink-subtle"
+            aria-expanded={showNear}
+            aria-controls="near-misses"
+            disabled={data.nearMisses === 0}
+            onClick={() => setShowNear((open) => !open)}
+          >
+            <Metric
+              boxed
+              label="Near Misses"
+              value={fmt.int(data.nearMisses)}
+              hint={
+                data.nearMisses > 0
+                  ? `Refused by only one or two fixable checks, such as Turnover or Fitness · ${showNear ? 'Hide them' : 'Show them'}`
+                  : 'Refused by only one or two fixable checks, such as Turnover or Fitness'
+              }
+              tone={data.nearMisses > 0 ? 'warn' : 'neutral'}
+            />
+          </button>
         </div>
       )}
+      {data && showNear && data.nearMisses > 0 && (
+        <section id="near-misses" aria-label="Near Misses" className="flex flex-col gap-2">
+          <h3 className="font-semibold text-body text-ink">Near Misses</h3>
+          <p className="text-body-compact text-ink-subtle">
+            Each was refused only by checks a re-run can often fix: try Sweep Decay for Turnover or
+            Fitness, and Correlation Breaker for Self-Correlation, from its menu.
+            {data.nearMissAlphas.length < data.nearMisses &&
+              ` The first ${fmt.int(data.nearMissAlphas.length)} of ${fmt.int(data.nearMisses)}, by Sharpe.`}
+          </p>
+          <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+            {data.nearMissAlphas.map((a) => (
+              <Card key={a.alphaId} alpha={a} onOpen={onOpen} />
+            ))}
+          </div>
+        </section>
+      )}
       {q.isError && <ErrorNotice error={q.error} title="Could not read submittable Alphas" />}
+      {(implausible || (data?.implausibleHidden ?? 0) > 0) && (
+        <p className="flex flex-wrap items-center gap-x-2 text-body-compact text-ink-subtle">
+          {implausible
+            ? 'Including Alphas with a Sharpe beyond ±10 in some period, which are almost always straight lines rather than signals.'
+            : `${fmt.int(data?.implausibleHidden ?? 0)} left out for a Sharpe beyond ±10 in some period: almost always a straight line, not a signal.`}
+          <Button variant="ghost" size="sm" onClick={() => setImplausible((on) => !on)}>
+            {implausible ? 'Hide them' : 'Show them'}
+          </Button>
+        </p>
+      )}
 
       {q.isPending ? (
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
@@ -175,10 +217,17 @@ function Card({
   alpha: SubmittableAlpha
   onOpen: (alphaId: string) => void
 }) {
-  const d0 = a.settings.delay === 0
-  const sharpeBar = limitOf(a.checks, 'LOW_SHARPE') ?? (d0 ? 2.69 : 1.58)
-  const fitnessBar = limitOf(a.checks, 'LOW_FITNESS') ?? (d0 ? 1.5 : 1.0)
-  const passed = a.checks.filter((c) => c.result === 'PASS')
+  // The limits BRAIN set this Alpha, as its own checks name them: they differ by market.
+  const limits: Limits = Object.fromEntries(
+    a.checks.flatMap((c) => (isNum(c.limit) ? [[c.name, c.limit]] : [])),
+  )
+  const [sharpeBar, fitnessBar] = [limits['LOW_SHARPE'], limits['LOW_FITNESS']]
+  const [turnoverLow, turnoverHigh] = [limits['LOW_TURNOVER'], limits['HIGH_TURNOVER']]
+  // Failures first: on a near miss they are why it is shown.
+  const shown = [
+    ...a.checks.filter((c) => c.result === 'FAIL'),
+    ...a.checks.filter((c) => c.result === 'PASS'),
+  ]
 
   const copy = () =>
     navigator.clipboard.writeText(a.expression ?? '').then(
@@ -205,35 +254,37 @@ function Card({
           boxed
           size="sm"
           label="Sharpe"
-          hint={`≥ ${fmt.ratio(sharpeBar)}`}
+          {...(sharpeBar !== undefined ? { hint: `≥ ${fmt.ratio(sharpeBar)}` } : {})}
           value={fmt.ratio(a.sharpe)}
-          tone={pass(isNum(a.sharpe) ? a.sharpe >= sharpeBar : null)}
+          tone={figureTone('sharpe', a.sharpe, limits)}
         />
         <Metric
           boxed
           size="sm"
           label="Fitness"
-          hint={`≥ ${fmt.ratio(fitnessBar)}`}
+          {...(fitnessBar !== undefined ? { hint: `≥ ${fmt.ratio(fitnessBar)}` } : {})}
           value={fmt.ratio(a.fitness)}
-          tone={pass(isNum(a.fitness) ? a.fitness >= fitnessBar : null)}
+          tone={figureTone('fitness', a.fitness, limits)}
         />
         <Metric
           boxed
           size="sm"
           label="Turnover"
-          hint="1%–70%"
-          value={fmt.pct(a.turnover)}
-          tone={pass(isNum(a.turnover) ? a.turnover >= 0.01 && a.turnover <= 0.7 : null)}
+          {...(turnoverLow !== undefined && turnoverHigh !== undefined
+            ? { hint: `${fmt.pct(turnoverLow, 0)}–${fmt.pct(turnoverHigh, 0)}` }
+            : {})}
+          value={CORE_METRICS.turnover.show(a.turnover)}
+          tone={figureTone('turnover', a.turnover, limits)}
         />
         <Metric
           boxed
           size="sm"
           label="Returns"
-          value={fmt.pct(a.returns)}
-          tone={isNum(a.returns) && a.returns !== 0 ? pass(a.returns > 0) : 'neutral'}
+          value={CORE_METRICS.returns.show(a.returns)}
+          tone={figureTone('returns', a.returns)}
         />
-        <Metric boxed size="sm" label="Drawdown" value={fmt.pct(a.drawdown)} />
-        <Metric boxed size="sm" label="Margin" value={fmt.bps(a.margin)} />
+        <Metric boxed size="sm" label="Drawdown" value={CORE_METRICS.drawdown.show(a.drawdown)} />
+        <Metric boxed size="sm" label="Margin" value={CORE_METRICS.margin.show(a.margin)} />
       </div>
       {isNum(a.testSharpe) && (
         <div className="grid grid-cols-3 gap-2">
@@ -244,7 +295,7 @@ function Card({
             label="Test Sharpe"
             hint="held-out years"
             value={fmt.ratio(a.testSharpe)}
-            tone={pass(a.testSharpe > 0)}
+            tone={figureTone('sharpe', a.testSharpe, limits)}
           />
         </div>
       )}
@@ -253,9 +304,9 @@ function Card({
           <Sparkline values={a.pnl} label={`Cumulative PnL of ${a.alphaId}`} />
         </div>
       )}
-      {passed.length > 0 && (
+      {shown.length > 0 && (
         <div className="flex flex-wrap gap-1">
-          {passed.map((c, i) => (
+          {shown.map((c, i) => (
             <CheckBadge key={`${c.name}-${i}`} check={c} />
           ))}
         </div>
@@ -271,12 +322,6 @@ function Card({
       </div>
     </article>
   )
-}
-
-/** The limit BRAIN reported for a check, e.g. LOW_SHARPE → 1.58. */
-const limitOf = (checks: AlphaCheck[], name: string) => {
-  const limit = checks.find((c) => c.name === name)?.limit
-  return isNum(limit) ? limit : null
 }
 
 function CheckBadge({ check }: { check: AlphaCheck }) {

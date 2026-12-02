@@ -15,15 +15,12 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from ..brain.platform import GLB_REGION, GLB_SLOTS, INSTRUMENT_TYPE, MULTI_SIMULATION_SIZE, RA_SLOTS
 from ..brain.schemas import FULL_MODE, SimulationType
-from .lifecycle import GLB_REGION, GLB_SLOTS, RA_SLOTS
 from .reconcile import same_value, squash
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-
-#: A multi-simulation may carry at most this many children.
-MAX_BATCH = 10
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,7 +76,7 @@ class BatchKey:
         # and the task's cores (at most three) are what bounds them.
         if self.region_agnostic or self.sim_type == SimulationType.SUPER:
             return 1
-        return MAX_BATCH
+        return MULTI_SIMULATION_SIZE
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,7 +107,7 @@ def key_of(payload: dict[str, Any]) -> BatchKey:
     settings = payload.get("settings") or {}
     return BatchKey(
         sim_type=str(payload.get("type", "REGULAR")),
-        instrument_type=str(settings.get("instrumentType", "EQUITY")),
+        instrument_type=str(settings.get("instrumentType", INSTRUMENT_TYPE)),
         region=str(settings.get("region", "")),
         delay=int(settings.get("delay", 1)),
         language=str(settings.get("language", "FASTEXPR")),
@@ -122,7 +119,7 @@ def pack(
     items: Sequence[WorkItem],
     *,
     free_slots: int,
-    max_batch: int = MAX_BATCH,
+    max_batch: int = MULTI_SIMULATION_SIZE,
     task_capacity: dict[str, int] | None = None,
 ) -> list[Batch]:
     """Choose what to submit next.
@@ -132,8 +129,8 @@ def pack(
     core is one ordinary simulation; a GLB one costs two and a region-agnostic one three, and
     the latter never shares a batch (see :attr:`BatchKey.cost` and :attr:`BatchKey.max_batch`).
 
-    ``task_capacity`` caps how many batches each named task may open in this round; a task
-    absent from the mapping is unconstrained. A batch belongs to the task that opened it,
+    ``task_capacity`` caps the cores each named task may take in this round; a task absent
+    from the mapping is unconstrained. A batch belongs to the task that opened it,
     which holds its core. Seats it leaves empty go to other tasks' simulations that share its
     key, oldest first: they ride in a core already held, so no task holds more cores than it
     was given, and each keeps its own task, so its result is still scored where it belongs.
@@ -184,9 +181,9 @@ def pack(
         if taken + key.cost > free_slots:
             continue
         if task in remaining:
-            if remaining[task] <= 0:
+            if remaining[task] < key.cost:
                 continue
-            remaining[task] -= 1
+            remaining[task] -= key.cost
         opened.append((task, key, members))
         taken += key.cost
 
@@ -206,10 +203,11 @@ def allocate_slots(
     quotas: dict[str, int],
     in_flight: dict[str, int] | None = None,
     lend: bool = False,
+    ceilings: dict[str, int] | None = None,
 ) -> dict[str, int]:
     """Divide free slots between tasks that want them.
 
-    ``demand`` is how many batches each task could fill right now, ``quotas`` the
+    ``demand`` is how many cores each task's queued work could fill right now, ``quotas`` the
     configured ceiling on *concurrent* slots per task, and ``in_flight`` how many each
     already holds. A task with no quota is unconstrained.
 
@@ -220,7 +218,8 @@ def allocate_slots(
     tasks with more work than that, so a one-core task does not leave seven idle while
     nothing else wants them. A task at quota 0 is paused or finished and borrows nothing.
     Nothing is taken back mid-batch: a task that starts later waits for borrowed batches
-    to come back, a few minutes at most.
+    to come back, a few minutes at most. ``ceilings`` caps what a task may hold even then,
+    for work BRAIN itself limits.
     """
     if free_slots <= 0:
         return {}
@@ -239,10 +238,16 @@ def allocate_slots(
     allocation: dict[str, int] = defaultdict(int)
     granted = _round_robin(allocation, headroom, free_slots)
     if lend and granted < free_slots:
+        ceiling = ceilings or {}
         beyond = {
-            task: wanted - allocation[task]
+            task: room
             for task, wanted in demand.items()
-            if quotas.get(task, 1) > 0 and wanted > allocation[task]
+            if quotas.get(task, 1) > 0
+            and (
+                room := min(wanted, ceiling.get(task, wanted) - running.get(task, 0))
+                - allocation[task]
+            )
+            > 0
         }
         _round_robin(allocation, beyond, free_slots - granted)
 
@@ -271,7 +276,7 @@ def _round_robin(allocation: dict[str, int], headroom: dict[str, int], free: int
 
 
 def demand_by_task(items: Sequence[WorkItem], max_batch: int) -> dict[str, int]:
-    """How many batches each task could fill right now."""
+    """How many cores each task's queued work could fill right now."""
     counts: dict[tuple[str, BatchKey], int] = defaultdict(int)
     for item in items:
         counts[(item.task, item.key)] += 1
@@ -279,7 +284,7 @@ def demand_by_task(items: Sequence[WorkItem], max_batch: int) -> dict[str, int]:
     demand: dict[str, int] = defaultdict(int)
     for (task, key), n in counts.items():
         size = min(max_batch, key.max_batch)
-        demand[task] += -(-n // size)  # ceiling division
+        demand[task] += -(-n // size) * key.cost  # ceiling division
     return dict(demand)
 
 
@@ -305,13 +310,17 @@ def match_children(
     resolved: dict[int, dict[str, Any]] = {}
     unmatched: list[tuple[str, dict[str, Any]]] = []
     for child_id, body in children:
-        match = next(
+        echoed = (body.get("settings") or {}).keys()
+        # Of the rows that fit, the one that pinned the most of what BRAIN echoed: a row that
+        # left a setting to BRAIN's default fits a sibling's child as well as its own.
+        match = max(
             (
                 record_id
                 for record_id, payload in payloads.items()
                 if record_id not in resolved and _asked_for(payload, body)
             ),
-            None,
+            key=lambda record_id: len((payloads[record_id].get("settings") or {}).keys() & echoed),
+            default=None,
         )
         if match is not None:
             resolved[match] = {"platform_id": child_id, "body": body}

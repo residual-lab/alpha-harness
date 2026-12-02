@@ -9,13 +9,15 @@ import { ClockIcon, EllipsisIcon } from 'lucide-react'
 import { type KeyboardEvent, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { simulations } from '@/api/core'
+import { MULTI_SIMULATION_SIZE, SIMULATION_SLOTS } from '@/api/platform'
 import type { SimulationRow } from '@/api/types'
 import { cn } from '@/lib/cn'
 import { DASH, fmt, secondsSince } from '@/lib/format'
 import { useCores, useLive } from '@/lib/live'
-import { blockLabel, type Cell, type CoreBlock, coreBlocks } from '@/lib/matrix'
+import { blockLabel, type Cell, type CoreBlock, coreBlocks, EMPTY } from '@/lib/matrix'
 import { useNow } from '@/lib/now'
 import { useRefetchOn } from '@/lib/ws'
+import { pausesOf } from '@/shell/pause'
 import {
   Button,
   ErrorNotice,
@@ -116,8 +118,8 @@ function SimulationMatrix() {
 
   const active = live ?? fallback.data
   const status = engine.data
-  const slots = status?.slots ?? 8
-  const maxBatch = status?.maxBatch ?? 10
+  const slots = status?.slots ?? SIMULATION_SLOTS
+  const maxBatch = status?.maxBatch ?? MULTI_SIMULATION_SIZE
   const { cores, overflow } = useCores(active, slots, maxBatch)
   // One row per run rather than per core: a GLB run holds two cores and a region-agnostic one
   // three, and drawing the rest as idle rows would show a matrix with room it does not have.
@@ -132,11 +134,17 @@ function SimulationMatrix() {
   const [target, setTarget] = useState<SimulationRow | null>(null)
   const cancel = useMutation({
     // Always the parent record: a batch child cannot be cancelled on BRAIN.
-    mutationFn: (row: SimulationRow) => simulations.cancel(row.id),
-    onSuccess: (result, row) => {
+    mutationFn: ({ row, force }: { row: SimulationRow; force: boolean }) =>
+      simulations.cancel(row.id, force),
+    onSuccess: (result, { row, force }) => {
       const what = `${row.isBatch ? 'batch' : 'simulation'} ${row.platformId ?? row.id}`
       if (result.acknowledged) toast.success(`BRAIN acknowledged the cancel of ${what}.`)
-      else toast.error(`BRAIN did not acknowledge the cancel of ${what}. It may still be running.`)
+      else if (force) toast.success(`Freed the core held by ${what}.`)
+      // A batch BRAIN has wedged refuses every cancel, so the second press frees it here.
+      else
+        toast.error(`BRAIN did not acknowledge the cancel of ${what}. It may still be running.`, {
+          action: { label: 'Free its core', onClick: () => cancel.mutate({ row, force: true }) },
+        })
       for (const queryKey of [['simulations'], ['bar'], ['today']])
         void queryClient.invalidateQueries({ queryKey })
     },
@@ -169,18 +177,13 @@ function SimulationMatrix() {
       }
       bodyClassName="flex flex-col gap-4"
     >
-      {status?.dailyLimitHit && (
-        <Notice tone="warn" title="BRAIN's daily simulation limit is reached">
-          Nothing more will be sent until the allowance resets at midnight US Eastern. Queued work
-          stays queued.
-        </Notice>
-      )}
-      {status?.sessionLost && (
-        <Notice tone="warn" title="BRAIN is not accepting your session">
-          Sending is paused and queued work stays queued. It resumes by itself once the session is
-          renewed, or as soon as you sign in again.
-        </Notice>
-      )}
+      {pausesOf(status)
+        .filter((pause) => pause.key !== 'identity')
+        .map((pause) => (
+          <Notice key={pause.key} tone="warn" title={pause.title}>
+            {pause.body}
+          </Notice>
+        ))}
       {engine.isError && (
         <ErrorNotice error={engine.error} title="The engine status could not load" />
       )}
@@ -189,10 +192,9 @@ function SimulationMatrix() {
       )}
       {overflow > 0 && (
         <Notice tone="warn">
-          <span className="num">{fmt.int(overflow)}</span> more running{' '}
-          {overflow === 1 ? 'slot holder' : 'slot holders'} than the{' '}
-          <span className="num">{slots}</span> cores; only the oldest{' '}
-          <span className="num">{slots}</span> are drawn.
+          <span className="num">{fmt.int(overflow)}</span> running{' '}
+          {overflow === 1 ? 'simulation does' : 'simulations do'} not fit in the{' '}
+          <span className="num">{slots}</span> cores and {overflow === 1 ? 'is' : 'are'} not drawn.
         </Notice>
       )}
 
@@ -217,7 +219,9 @@ function SimulationMatrix() {
         >
           {blocks.map((block, i) => (
             <CoreRow
-              key={block.start}
+              // By what it runs: a row keyed by position handed an open menu to the next batch
+              // when the one it was opened on finished.
+              key={block.holder ? `sim-${block.holder.id}` : `idle-${block.start}`}
               block={block}
               maxBatch={maxBatch}
               onCancel={setTarget}
@@ -236,7 +240,7 @@ function SimulationMatrix() {
         cancelLabel="Keep running"
         danger
         pending={cancel.isPending}
-        onConfirm={() => target && cancel.mutate(target)}
+        onConfirm={() => target && cancel.mutate({ row: target, force: false })}
       >
         {target?.isBatch ? (
           <>
@@ -363,7 +367,7 @@ function CoreRow({
         className="grid min-w-0 gap-1.5"
         style={{ gridTemplateColumns: `repeat(${maxBatch}, minmax(0, 1fr))` }}
       >
-        {(core?.cells ?? []).map((cell, j) => {
+        {(core?.cells ?? Array.from({ length: maxBatch }, () => EMPTY)).map((cell, j) => {
           const drawn = holder !== null && cell.state !== 'EMPTY'
           const at = drawn ? cellNumber++ : null
           return <MatrixCell key={j} cell={cell} holder={holder} at={at} roving={roving} />

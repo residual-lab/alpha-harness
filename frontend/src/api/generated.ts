@@ -24,6 +24,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/alphas/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Tags
+         * @description Add tags to each Alpha on BRAIN, beside the ones it has, and change nothing else.
+         *
+         *     Each Alpha's tags are read from BRAIN first: saving replaces the whole list, and the
+         *     vault's copy can be older than an edit made on BRAIN since.
+         */
+        post: operations["add_tags_api_alphas_tags_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/alphas/{alpha_id}": {
         parameters: {
             query?: never;
@@ -45,36 +68,6 @@ export interface paths {
          *     a blank name or category become null; an empty description is left out.
          */
         patch: operations["update_properties_api_alphas__alpha_id__patch"];
-        trace?: never;
-    };
-    "/api/alphas/{alpha_id}/after-cost": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * After Cost
-         * @description This Alpha's PnL, gross and after a trading cost of ``costBps`` on every dollar traded.
-         *
-         *     The cost is charged per day against *that day's* turnover and the statistics are then
-         *     computed from the resulting series — never the gross mean with an average cost subtracted.
-         *     The two differ: turnover is not constant, so a cost changes the volatility of the series
-         *     and not only its mean, and a Sharpe taken from ``mean - c * turnover`` over the gross
-         *     standard deviation flatters a high-turnover Alpha.
-         *
-         *     It is the Portfolio page's own arithmetic over a book of one, so an Alpha reads the same
-         *     on both screens. Its daily turnover is downloaded the first time, since the cost of a day
-         *     cannot be known without it.
-         */
-        get: operations["after_cost_api_alphas__alpha_id__after_cost_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
         trace?: never;
     };
     "/api/alphas/{alpha_id}/check": {
@@ -124,6 +117,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/alphas/{alpha_id}/description": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write Description
+         * @description A Power Pool description in BRAIN's template, by the model chosen in Settings.
+         *
+         *     The model sees the expression and only the fields and operators it uses, each with BRAIN's
+         *     own description. Nothing is saved: the page puts it in the editor, and Save sends it.
+         *     Automatic, the choice when none is made, takes whichever model a Key can run that has the
+         *     most requests left today.
+         */
+        post: operations["write_description_api_alphas__alpha_id__description_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/alphas/{alpha_id}/flip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Flip Sign
+         * @description Add a task simulating the Alpha's expression with its sign flipped, at its own settings.
+         *
+         *     One simulation, in Full mode so a winner needs no second run before it can be submitted.
+         *     Negated through the parser: only the last statement is the Alpha, so the steps before it
+         *     keep their sign. Added as every tool adds its task; the screen starts it once confirmed.
+         */
+        post: operations["flip_sign_api_alphas__alpha_id__flip_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/alphas/{alpha_id}/page": {
         parameters: {
             query?: never;
@@ -133,11 +175,10 @@ export interface paths {
         };
         /**
          * Page
-         * @description Everything the Alpha page shows, in one call.
+         * @description The Alpha as BRAIN's own page shows it; its series come from :func:`recordset`.
          *
-         *     The Alpha is read from BRAIN on every open — its checks and properties change — and
-         *     falls back to the last copy if BRAIN cannot answer. Its PnL and yearly series are fixed
-         *     for the in-sample period, so they come from the cache unless ``refresh``.
+         *     Read from BRAIN on every open, since its checks and properties change, falling back to
+         *     the last copy when BRAIN cannot answer, or at once when a download holds its rate limit.
          */
         get: operations["page_api_alphas__alpha_id__page_get"];
         put?: never;
@@ -160,6 +201,30 @@ export interface paths {
          * @description Your pool's stats before and after this Alpha joins it, kept until refreshed.
          */
         get: operations["performance_api_alphas__alpha_id__performance_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/alphas/{alpha_id}/recordsets/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Recordset
+         * @description One of the Alpha's series as BRAIN sends it, for the chart and the yearly table.
+         *
+         *     An in-sample series never changes, so it is read once. A submitted Alpha's grows a day
+         *     at a time, so its copy is read again once it is :data:`GROWING_SERIES_AGE` old. A copy
+         *     that could not be refreshed comes back with ``problem`` saying so.
+         */
+        get: operations["recordset_api_alphas__alpha_id__recordsets__name__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -202,6 +267,29 @@ export interface paths {
         put?: never;
         /** Logout */
         post: operations["logout_api_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/new-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * New Check
+         * @description Start a new identity check once the last one expired unfinished.
+         *
+         *     Signs in again with the login already given, which BRAIN answers with a fresh check. Only
+         *     on the person's press: each sign-in spends BRAIN's lockout budget.
+         */
+        post: operations["new_check_api_auth_new_check_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -319,6 +407,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/catalog/field-search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Field Search
+         * @description Fields named or described by ``search`` in any market, each once, the most used first.
+         */
+        get: operations["field_search_api_catalog_field_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/catalog/fields": {
         parameters: {
             query?: never;
@@ -379,6 +487,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/catalog/fields/{field_id}/anywhere": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Field Anywhere
+         * @description A field as any market describes it, for whatever only needs to know what it is.
+         */
+        get: operations["field_anywhere_api_catalog_fields__field_id__anywhere_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/catalog/fields/{field_id}/availability": {
         parameters: {
             query?: never;
@@ -431,7 +559,9 @@ export interface paths {
         };
         /**
          * Pyramids
-         * @description Every pyramid: its multiplier, this quarter's alpha count, and download state.
+         * @description Every pyramid: its multiplier, its Alphas submitted in ``period``, and download state.
+         *
+         *     ``period`` is a quarter BRAIN names, ``all``, or left out for the quarter in progress.
          */
         get: operations["pyramids_api_catalog_pyramids_get"];
         put?: never;
@@ -601,7 +731,8 @@ export interface paths {
         };
         /**
          * Options
-         * @description The two choices a conversation offers: which model, and how hard to think.
+         * @description How hard a conversation may think. Its other choice, the model, is one of those a Key
+         *     can run, which the screen reads with the Keys.
          */
         get: operations["options_api_chat_options_get"];
         put?: never;
@@ -658,6 +789,46 @@ export interface paths {
         get: operations["competitions_api_competitions_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/diagnostics/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export
+         * @description Save the version, the system and the end of the log, scrubbed, as a zip in Downloads.
+         */
+        post: operations["export_api_diagnostics_export_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/diagnostics/open-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open Logs
+         * @description Show the folder the launcher keeps its log in.
+         */
+        post: operations["open_logs_api_diagnostics_open_logs_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -818,6 +989,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/lab-tasks/power-pool-order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Power Pool Order
+         * @description How many of these Alphas could be submitted one after another: each pick joins its
+         *     region's Power Pool, and the rest are judged again against it, as BRAIN would after a
+         *     submission and a Portfolio sync. Nothing is submitted and nothing is downloaded.
+         */
+        post: operations["power_pool_order_api_lab_tasks_power_pool_order_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/lab-tasks/power-pool-workflow": {
         parameters: {
             query?: never;
@@ -840,6 +1033,26 @@ export interface paths {
          *     refuses is requests spent on nothing. None of it spends quota.
          */
         post: operations["power_pool_workflow_api_lab_tasks_power_pool_workflow_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lab-tasks/power-pool-workflow/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Power Pool Workflow
+         * @description Stop the workflow. PnL and turnover already downloaded stay.
+         */
+        post: operations["stop_power_pool_workflow_api_lab_tasks_power_pool_workflow_stop_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -987,7 +1200,7 @@ export interface paths {
         put?: never;
         /**
          * Pause
-         * @description Queue nothing more for now. Simulations already sent finish; the rest come off.
+         * @description Queue nothing more for now. Simulations already sent finish; the rest wait for Run.
          */
         post: operations["pause_api_lab_tasks__task_id__pause_post"];
         delete?: never;
@@ -1255,6 +1468,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/portfolio/markdown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Markdown
+         * @description These Alphas as BRAIN shows them; see :func:`copied_alphas`.
+         */
+        post: operations["markdown_api_portfolio_markdown_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/portfolio/members": {
         parameters: {
             query?: never;
@@ -1264,7 +1497,8 @@ export interface paths {
         };
         /**
          * Members
-         * @description Every submitted Alpha stored locally.
+         * @description Every submitted Alpha stored locally. With ``costBps``, its figures and correlations are
+         *     worked out on its daily PnL net of that cost instead of read from BRAIN.
          */
         get: operations["members_api_portfolio_members_get"];
         put?: never;
@@ -1371,6 +1605,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/preferences/correlation-breaker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Breaker
+         * @description Null until the screen first saves, which is when it uploads the copy it kept itself.
+         */
+        get: operations["read_breaker_api_preferences_correlation_breaker_get"];
+        /** Write Breaker */
+        put: operations["write_breaker_api_preferences_correlation_breaker_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/preferences/super-lab": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Super Lab
+         * @description Null until the screen first saves, which is when it uploads the copy it kept itself.
+         */
+        get: operations["read_super_lab_api_preferences_super_lab_get"];
+        /** Write Super Lab */
+        put: operations["write_super_lab_api_preferences_super_lab_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/preferences/tag-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Tag Groups
+         * @description Null until the screen first saves, which is when it uploads the copy it kept itself.
+         */
+        get: operations["read_tag_groups_api_preferences_tag_groups_get"];
+        /** Write Tag Groups */
+        put: operations["write_tag_groups_api_preferences_tag_groups_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/quarter": {
         parameters: {
             query?: never;
@@ -1387,6 +1684,29 @@ export interface paths {
          *     number of Alphas and cannot stand in for it.
          */
         get: operations["standing_api_quarter_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quarter/operators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Operators
+         * @description How many of the quarter's submitted Alphas use each of the account's operators.
+         *
+         *     The unused lead: BRAIN ranks the distinct operators a consultant used in the quarter, so
+         *     they are the ones worth a try.
+         */
+        get: operations["operators_api_quarter_operators_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1528,9 +1848,10 @@ export interface paths {
         post?: never;
         /**
          * Drop Queue
-         * @description Discard queued work that has not been submitted yet.
+         * @description Pause the tasks whose simulations are queued, and drop queued work no task owns.
          *
-         *     Safe by construction: a queued row has no platform id because nothing was sent.
+         *     Paused rather than only emptied: a running task queues the same work again at once. Its
+         *     simulations wait for it to run again; nothing queued was sent, so nothing was spent.
          */
         delete: operations["drop_queue_api_simulations_queue_delete"];
         options?: never;
@@ -1552,7 +1873,8 @@ export interface paths {
          * @description Cancel a running simulation.
          *
          *     Uses the stored platform id — the reason that id is written to disk before the
-         *     submission request is even sent.
+         *     submission request is even sent. ``force`` is the second press, after BRAIN refused:
+         *     the row ends here anyway, so its core is freed.
          */
         post: operations["cancel_api_simulations__record_id__cancel_post"];
         delete?: never;
@@ -1572,7 +1894,8 @@ export interface paths {
         put?: never;
         /**
          * Plan
-         * @description What a task with these settings would run, without running anything.
+         * @description What a task with these settings would run, without running anything. Lists the
+         *     built-in selections and combos whatever was chosen, so a screen can offer them all.
          */
         post: operations["plan_api_super_lab_plan_post"];
         delete?: never;
@@ -1745,26 +2068,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/template-lab/tree": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Tree
-         * @description The template as blocks, read with the same grammar every task runs on.
-         */
-        post: operations["tree_api_template_lab_tree_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/today": {
         parameters: {
             query?: never;
@@ -1808,6 +2111,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/today/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Today
+         * @description Run some of today's unclaimed simulations now, with nothing to choose.
+         *
+         *     Half goes to a Fields Sampler swapping the fields of the best Top pick, which builds on
+         *     what already held up; half to Search Lab over the pyramids not yet formulated this
+         *     quarter, so the day does not only clone what exists. Either takes the whole run when the
+         *     other has nothing to do. Every task is planned before any is added.
+         */
+        post: operations["run_today_api_today_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tools/correlation-breaker/preview": {
         parameters: {
             query?: never;
@@ -1844,6 +2172,109 @@ export interface paths {
          * @description Queue one simulation per chosen recipe, every one at the Alpha's own settings.
          */
         post: operations["breaker_task_api_tools_correlation_breaker_tasks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tools/fields-sampler/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fields Preview
+         * @description The Alpha, the settings it holds, and what each of its fields could be swapped for.
+         *
+         *     Free: reads the Alpha and the catalog, simulates nothing.
+         */
+        post: operations["fields_preview_api_tools_fields_sampler_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tools/fields-sampler/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fields Task
+         * @description Queue the chosen fields' swaps, and let every winner be swept the same way after.
+         */
+        post: operations["fields_task_api_tools_fields_sampler_tasks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tools/paste-alphas/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Paste Preview
+         * @description Every Alpha in the pasted text, its settings resolved. Free: simulates nothing.
+         */
+        post: operations["paste_preview_api_tools_paste_alphas_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tools/paste-alphas/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Paste Task
+         * @description Queue every pasted Alpha that can run, ordered to finish soonest.
+         */
+        post: operations["paste_task_api_tools_paste_alphas_tasks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tools/paste-alphas/tasks/{task_id}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Paste Copy
+         * @description The task's results as Copy Alphas writes them, each with its checks, then the
+         *     simulations that failed with BRAIN's reason. No glossaries: the LLM already has them.
+         */
+        post: operations["paste_copy_api_tools_paste_alphas_tasks__task_id__copy_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1893,48 +2324,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/tools/submission-planner/plan": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Plan Submissions
-         * @description Which Alphas to submit and in what order.
-         *
-         *     The search is a few seconds of numpy over every pair, so it runs off the event loop.
-         */
-        post: operations["plan_submissions_api_tools_submission_planner_plan_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/tools/submission-planner/submitted": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Mark Submitted
-         * @description Record that an Alpha was submitted on BRAIN, so later plans treat it as permanent.
-         */
-        post: operations["mark_submitted_api_tools_submission_planner_submitted_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/update": {
         parameters: {
             query?: never;
@@ -1976,6 +2365,47 @@ export interface paths {
         get: operations["overview_api_vault_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vault/alphas/after-cost": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * After Cost
+         * @description Each Alpha's figures worked out again on its daily PnL net of ``cost_bps``, charged on
+         *     each day's own turnover, as the Portfolio page works them out.
+         */
+        post: operations["after_cost_api_vault_alphas_after_cost_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vault/alphas/group": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Alpha Group
+         * @description The Alphas a filter keeps, newest first, ready to be analysed as one portfolio.
+         */
+        post: operations["alpha_group_api_vault_alphas_group_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2043,6 +2473,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vault/download-pnl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download Pnl
+         * @description Download the daily PnL and turnover these Alphas lack, so they can be analysed.
+         */
+        post: operations["download_pnl_api_vault_download_pnl_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vault/import-tagged": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Tagged
+         * @description Bring in every Alpha BRAIN lists under any of these tags, made here or elsewhere.
+         */
+        post: operations["import_tagged_api_vault_import_tagged_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vault/submittable": {
         parameters: {
             query?: never;
@@ -2052,7 +2522,8 @@ export interface paths {
         };
         /**
          * Submittable
-         * @description Alphas that passed every submission check, ready to submit on BRAIN.
+         * @description Alphas that passed every submission check, ready to submit on BRAIN. ``shortlist=false``
+         *     asks for the counts alone, without the shortlist and the PnL it reads.
          *
          *     Each entry carries the platform's own check results, the numbers behind them, and a
          *     link to the alpha on BRAIN — which is where it gets submitted. This application never does.
@@ -2126,12 +2597,35 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** AfterCost */
+        AfterCost: {
+            /** Figures */
+            figures: {
+                [key: string]: components["schemas"]["NetFigures"];
+            };
+        };
+        /** AfterCostRequest */
+        AfterCostRequest: {
+            /** Alpha Ids */
+            alpha_ids: string[];
+            /** Cost Bps */
+            cost_bps: number;
+        };
         /** AlphaClassification */
         AlphaClassification: {
             /** Id */
             id: string;
             /** Name */
             name: string;
+        };
+        /** AlphaDescription */
+        AlphaDescription: {
+            /** Description */
+            description: string;
+            /** Model */
+            model: string;
+            /** Tokens */
+            tokens: number;
         };
         /** AlphaDetail */
         AlphaDetail: {
@@ -2146,6 +2640,23 @@ export interface components {
             /** Expression */
             expression: string | null;
             settings: components["schemas"]["AlphaSettings"];
+            /** Sharpe */
+            sharpe: number | null;
+        };
+        /**
+         * AlphaGroup
+         * @description Every Alpha a filter keeps, for analysing them together.
+         */
+        AlphaGroup: {
+            /** Alphaids */
+            alphaIds: string[];
+            /** More */
+            more: boolean;
+        };
+        /** AlphaIdList */
+        AlphaIdList: {
+            /** Alphaids */
+            alphaIds: string[];
         };
         /**
          * AlphaIds
@@ -2165,36 +2676,42 @@ export interface components {
             brainUrl: string;
             /** Category */
             category: string | null;
-            /** Checks */
-            checks: {
-                [key: string]: unknown;
-            }[];
+            /** Children */
+            children: string[];
             /** Classifications */
             classifications: components["schemas"]["AlphaClassification"][];
             /** Code */
             code: string | null;
             /** Color */
             color: string | null;
-            /** Datafields */
-            dataFields: string[] | null;
+            /** Combo */
+            combo: string | null;
             /** Datecreated */
             dateCreated: string | null;
             /** Datemodified */
             dateModified: string | null;
-            /** Datesubmitted */
-            dateSubmitted: string | null;
             /** Description */
             description: string | null;
-            inSample: components["schemas"]["AlphaStats"] | null;
-            investability: components["schemas"]["AlphaStats"] | null;
+            /** Grade */
+            grade: string | null;
             /** Name */
             name: string | null;
-            /** Operatorcount */
-            operatorCount: number | null;
-            /** Operators */
-            operators: string[] | null;
-            /** Powerpooloperators */
-            powerPoolOperators: number | null;
+            /** Periods */
+            periods: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            /** Pyramidthemes */
+            pyramidThemes: {
+                [key: string]: unknown;
+            } | null;
+            /** Selection */
+            selection: string | null;
+            /** Settinglabels */
+            settingLabels: {
+                [key: string]: string;
+            };
             /** Settings */
             settings: {
                 [key: string]: unknown;
@@ -2205,37 +2722,12 @@ export interface components {
             status: string | null;
             /** Tags */
             tags: string[];
+            /** Themes */
+            themes: {
+                [key: string]: unknown;
+            }[];
             /** Type */
             type: string | null;
-            /** Verdict */
-            verdict: ("submittable" | "pending" | "refused") | null;
-        };
-        /** AlphaLineage */
-        AlphaLineage: {
-            /** Generation */
-            generation: number | null;
-            /** Lab */
-            lab: string | null;
-            /** Labname */
-            labName: string | null;
-            /** Params */
-            params: {
-                [key: string]: unknown;
-            };
-            /** Siblings */
-            siblings: components["schemas"]["LineageSibling"][];
-            /** Simulatedat */
-            simulatedAt: string | null;
-            /** Studyid */
-            studyId: number | null;
-            /** Studyname */
-            studyName: string | null;
-            /** Task */
-            task: string;
-            /** Taskname */
-            taskName?: string | null;
-            /** Templatename */
-            templateName: string | null;
         };
         /** AlphaPage */
         AlphaPage: {
@@ -2246,6 +2738,10 @@ export interface components {
         };
         /** AlphaPageRequest */
         AlphaPageRequest: {
+            /** Created After */
+            created_after?: string | null;
+            /** Created Before */
+            created_before?: string | null;
             /** Delays */
             delays?: number[] | null;
             /**
@@ -2290,6 +2786,13 @@ export interface components {
              * @default false
              */
             submitted: boolean;
+            /** Tags */
+            tags?: string[] | null;
+            /**
+             * Tags All
+             * @default false
+             */
+            tags_all: boolean;
             /** Universes */
             universes?: string[] | null;
         };
@@ -2341,6 +2844,10 @@ export interface components {
             fitness: number | null;
             /** Haspnl */
             hasPnl: boolean;
+            /** Limits */
+            limits?: {
+                [key: string]: number;
+            };
             /** Longcount */
             longCount?: number | null;
             /** Margin */
@@ -2369,6 +2876,8 @@ export interface components {
             standingRegion?: string | null;
             /** Status */
             status: string | null;
+            /** Tags */
+            tags?: string[];
             /** Testsharpe */
             testSharpe?: number | null;
             /** Trainsharpe */
@@ -2397,74 +2906,11 @@ export interface components {
             /** Universe */
             universe: string | null;
         };
-        /** AlphaStats */
-        AlphaStats: {
-            /** Booksize */
-            bookSize?: number | null;
-            /** Drawdown */
-            drawdown?: number | null;
-            /** Fitness */
-            fitness?: number | null;
-            /** Longcount */
-            longCount?: number | null;
-            /** Margin */
-            margin?: number | null;
-            /** Pnl */
-            pnl?: number | null;
-            /** Returns */
-            returns?: number | null;
-            /** Sharpe */
-            sharpe?: number | null;
-            /** Shortcount */
-            shortCount?: number | null;
-            /** Turnover */
-            turnover?: number | null;
-        };
         /** AlphaView */
         AlphaView: {
             alpha: components["schemas"]["AlphaInfo"];
-            /** Dates */
-            dates: string[];
-            /** Fetchedat */
-            fetchedAt: string;
-            /** Investabilitypnl */
-            investabilityPnl: (number | null)[];
-            lineage: components["schemas"]["AlphaLineage"] | null;
-            /** Pnl */
-            pnl: (number | null)[];
             /** Problems */
             problems: string[];
-            /** Teststart */
-            testStart: string | null;
-            /** Yearly */
-            yearly: components["schemas"]["AlphaYear"][];
-        };
-        /** AlphaYear */
-        AlphaYear: {
-            /** Booksize */
-            bookSize?: number | null;
-            /** Drawdown */
-            drawdown?: number | null;
-            /** Fitness */
-            fitness?: number | null;
-            /** Longcount */
-            longCount?: number | null;
-            /** Margin */
-            margin?: number | null;
-            /** Pnl */
-            pnl?: number | null;
-            /** Returns */
-            returns?: number | null;
-            /** Sharpe */
-            sharpe?: number | null;
-            /** Shortcount */
-            shortCount?: number | null;
-            /** Stage */
-            stage?: string | null;
-            /** Turnover */
-            turnover?: number | null;
-            /** Year */
-            year: string;
         };
         /** Assistant */
         Assistant: {
@@ -2533,6 +2979,8 @@ export interface components {
          * @description Fields each availability toggle would show if pressed, under the other filters.
          */
         AvailabilityCounts: {
+            /** Fast D1 */
+            fast_d1: number;
             /** Region Agnostic */
             region_agnostic: number;
             /** Region Exclusive */
@@ -2587,6 +3035,17 @@ export interface components {
             /** Remaining */
             remaining: number;
         };
+        /** Blocked */
+        Blocked: {
+            /** Alphaid */
+            alphaId: string;
+            /** By */
+            by: string;
+            /** Passesfirst */
+            passesFirst: boolean;
+            /** Sharpe */
+            sharpe: number | null;
+        };
         /**
          * BrainPayload
          * @description BRAIN's own JSON, passed through as the platform sent it.
@@ -2617,6 +3076,11 @@ export interface components {
             /** Recipes */
             recipes: components["schemas"]["BreakerRecipe"][];
             settings: components["schemas"]["AlphaSettings"];
+            /**
+             * Singledataset
+             * @default false
+             */
+            singleDataset: boolean;
         };
         /** BreakerRecipe */
         BreakerRecipe: {
@@ -2624,20 +3088,45 @@ export interface components {
             blocked: string;
             /** Caution */
             caution: string;
+            /**
+             * Custom
+             * @default false
+             */
+            custom: boolean;
             /** Datafields */
             dataFields: number;
+            /**
+             * Gaveup
+             * @default false
+             */
+            gaveUp: boolean;
             /** Id */
             id: string;
+            /**
+             * Judged
+             * @default 0
+             */
+            judged: number;
             /** Name */
             name: string;
             /** Operators */
             operators: number;
             /** Overpowerpool */
             overPowerPool: string;
+            /**
+             * Oversingledataset
+             * @default
+             */
+            overSingleDataset: string;
             /** Transform */
             transform: string;
             /** Why */
             why: string;
+            /**
+             * Worked
+             * @default 0
+             */
+            worked: number;
         };
         /** BreakerRequest */
         BreakerRequest: {
@@ -2648,8 +3137,18 @@ export interface components {
              * @default 8
              */
             cores: number;
+            /** Custom */
+            custom?: components["schemas"]["CustomReshape"][];
             /** Recipes */
             recipes?: string[];
+        };
+        /**
+         * BreakerReshapes
+         * @description The Correlation Breaker's own re-shapes, offered for every Alpha.
+         */
+        BreakerReshapes: {
+            /** Reshapes */
+            reshapes?: components["schemas"]["OwnRecipe"][];
         };
         /** CancelResult */
         CancelResult: {
@@ -2782,7 +3281,6 @@ export interface components {
         /** ChatOptions */
         ChatOptions: {
             defaultReasoning: components["schemas"]["Reasoning"];
-            models: components["schemas"]["LLMModels"];
             /** Note */
             note: string;
             /** Reasoning */
@@ -2871,6 +3369,40 @@ export interface components {
             /** Competitions */
             competitions: components["schemas"]["Competition"][];
         };
+        /**
+         * Connection
+         * @description The session layer (``brain.connection``).
+         */
+        Connection: {
+            /** Detail */
+            detail: string | null;
+            /** Inquiry */
+            inquiry: string | null;
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "CONNECTED" | "OFFLINE" | "VERIFYING" | "VERIFYING_EXPIRED" | "SIGNED_OUT";
+            /** Verificationurl */
+            verificationUrl: string | null;
+        };
+        /** CopiedAlphas */
+        CopiedAlphas: {
+            /** Text */
+            text: string;
+            /** Unsynced */
+            unsynced: number;
+        };
+        /** CopyRequest */
+        CopyRequest: {
+            /** Alpha Ids */
+            alpha_ids: string[];
+        };
         /** CorrelatedPair */
         CorrelatedPair: {
             /** A */
@@ -2879,6 +3411,18 @@ export interface components {
             b: string;
             /** Correlation */
             correlation: number;
+        };
+        /**
+         * CustomReshape
+         * @description A re-shape the consultant wrote around ``alpha``, or a built-in one edited.
+         */
+        CustomReshape: {
+            /** Code */
+            code: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** DataFieldDetail */
         DataFieldDetail: {
@@ -3011,6 +3555,11 @@ export interface components {
              * @enum {string}
              */
             awake: "idle" | "held" | "unavailable";
+            /** Busyelsewhere */
+            busyElsewhere: boolean;
+            /** Busyuntil */
+            busyUntil: string | null;
+            connection: components["schemas"]["Connection"];
             /** Dailylimithit */
             dailyLimitHit: boolean;
             /** Inflight */
@@ -3095,6 +3644,11 @@ export interface components {
             /** Delay */
             delay: number;
             /**
+             * Keep Decay
+             * @default false
+             */
+            keep_decay: boolean;
+            /**
              * Mutation Rate
              * @default 0.05
              */
@@ -3113,21 +3667,17 @@ export interface components {
             /** Universe */
             universe: string;
         };
+        /** Exported */
+        Exported: {
+            /** Path */
+            path: string;
+        };
         /** Failure */
         Failure: {
             /** Count */
             count: number;
             /** Reason */
             reason: string;
-        };
-        /** Feature */
-        Feature: {
-            /** Code */
-            code: string;
-            /** Label */
-            label: string;
-            /** Meaning */
-            meaning: string;
         };
         /** FieldAvailabilityRow */
         FieldAvailabilityRow: {
@@ -3183,6 +3733,13 @@ export interface components {
             date_created_from?: string | null;
             /** Date Created To */
             date_created_to?: string | null;
+            /**
+             * Fast D1
+             * @default false
+             */
+            fast_d1: boolean;
+            /** Field Ids */
+            field_ids?: string[];
             /** Field Types */
             field_types?: string[];
             /**
@@ -3251,6 +3808,66 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** FieldSlot */
+        FieldSlot: {
+            /** Candidates */
+            candidates: components["schemas"]["SwapCandidate"][];
+            /** Field */
+            field: string;
+            /** Problem */
+            problem: string;
+        };
+        /** FieldsPlan */
+        FieldsPlan: {
+            /** Alphaid */
+            alphaId: string;
+            /** Bucketable */
+            bucketable: boolean;
+            /** Expression */
+            expression: string;
+            /** Others */
+            others: components["schemas"]["ProvenSettings"][];
+            /** Problems */
+            problems: string[];
+            /** Rawsettings */
+            rawSettings: {
+                [key: string]: unknown;
+            };
+            /** Settinglabels */
+            settingLabels: {
+                [key: string]: string;
+            };
+            settings: components["schemas"]["AlphaSettings"];
+            /** Slots */
+            slots: components["schemas"]["FieldSlot"][];
+        };
+        /** FieldsRequest */
+        FieldsRequest: {
+            /** Alphaid */
+            alphaId: string;
+            /** Alphas */
+            alphas?: string[];
+            /** Budget */
+            budget?: number | null;
+            /**
+             * Cores
+             * @default 8
+             */
+            cores: number;
+            /** Fields */
+            fields?: string[];
+            /**
+             * K
+             * @default 10
+             */
+            k: number;
+            /**
+             * Mode
+             * @default sweep
+             * @enum {string}
+             */
+            mode: "sweep" | "similar" | "buckets";
+        };
         /**
          * FieldsVariable
          * @description A variable whose values are data fields: the chosen datasets', narrowed by a filter.
@@ -3287,6 +3904,11 @@ export interface components {
             version: string;
             /** Websocketclients */
             websocketClients: number;
+        };
+        /** JobStarted */
+        JobStarted: {
+            /** Taskid */
+            taskId: string;
         };
         /** KeyFailed */
         KeyFailed: {
@@ -3365,6 +3987,12 @@ export interface components {
             lastOkAt: string | null;
             /** Provider */
             provider: string;
+            /** Remainingtoday */
+            remainingToday: {
+                [key: string]: number;
+            };
+            /** Retired */
+            retired: string | null;
             /** Usage */
             usage: components["schemas"]["LLMKeyUsage"][];
         };
@@ -3431,6 +4059,8 @@ export interface components {
             paidNote: string;
             /** Providers */
             providers: components["schemas"]["LLMProvider"][];
+            /** Retired */
+            retired: components["schemas"]["RetiredProvider"][];
         };
         /** LLMUsage */
         LLMUsage: {
@@ -3459,6 +4089,8 @@ export interface components {
             datasetIds: string[];
             /** Decay */
             decay: number | null;
+            /** Decays */
+            decays?: number[];
             /** Delay */
             delay: number | null;
             /** Expression */
@@ -3482,6 +4114,10 @@ export interface components {
             lab: string;
             /** Labname */
             labName: string;
+            /** Llmmodels */
+            llmModels?: {
+                [key: string]: number;
+            };
             /** Markets */
             markets?: number | null;
             /** Message */
@@ -3530,6 +4166,11 @@ export interface components {
             truncationAgent: boolean;
             /** Universe */
             universe: string | null;
+            /**
+             * Visualization
+             * @default false
+             */
+            visualization: boolean;
         };
         /** LabTasks */
         LabTasks: {
@@ -3556,15 +4197,6 @@ export interface components {
         LeftOut: {
             /** Vector */
             vector: number;
-        };
-        /** LineageSibling */
-        LineageSibling: {
-            /** Alphaid */
-            alphaId: string;
-            /** Expression */
-            expression: string | null;
-            /** Value */
-            value: number | null;
         };
         /**
          * LoginRequest
@@ -3629,6 +4261,11 @@ export interface components {
             readonly ref: string;
             /** Resettimezone */
             resetTimezone: string;
+            /**
+             * Retired
+             * @description Why this model can no longer answer, or None. Kept so the user can remove it.
+             */
+            readonly retired: string | null;
             /** Rpd */
             rpd: number;
             /** Rpm */
@@ -3643,6 +4280,25 @@ export interface components {
              * Format: date
              */
             month: string;
+        };
+        /** NetFigures */
+        NetFigures: {
+            /** Drawdown */
+            drawdown: number | null;
+            /** Fitness */
+            fitness: number | null;
+            /** Kratio */
+            kRatio: number | null;
+            /** Margin */
+            margin: number | null;
+            /** Returns */
+            returns: number | null;
+            /** Sharpe */
+            sharpe: number | null;
+            /** Testsharpe */
+            testSharpe: number | null;
+            /** Trainsharpe */
+            trainSharpe: number | null;
         };
         /** OfferedModels */
         OfferedModels: {
@@ -3659,6 +4315,30 @@ export interface components {
             definition: string;
             /** Description */
             description: string;
+            /** Inputs */
+            inputs: string[];
+            /** Name */
+            name: string;
+        };
+        /** OperatorUsage */
+        OperatorUsage: {
+            /** Alphas */
+            alphas: number;
+            /** Label */
+            label: string;
+            /** Operators */
+            operators: components["schemas"]["OperatorUse"][];
+            /** Unlisted */
+            unlisted: number;
+            /** Unreadable */
+            unreadable: number;
+        };
+        /** OperatorUse */
+        OperatorUse: {
+            /** Alphas */
+            alphas: number;
+            /** Category */
+            category: string;
             /** Name */
             name: string;
         };
@@ -3688,6 +4368,18 @@ export interface components {
             /** Field Ids */
             field_ids?: string[];
         };
+        /**
+         * OwnRecipe
+         * @description A selection, combo or re-shape the consultant wrote, as their screen holds it.
+         */
+        OwnRecipe: {
+            /** Code */
+            code: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** Pair */
         Pair: {
             /** Maxposition */
@@ -3707,6 +4399,67 @@ export interface components {
              * @enum {string}
              */
             maxTrade: "ON" | "OFF";
+        };
+        /** PastePlan */
+        PastePlan: {
+            /** Alphas */
+            alphas: components["schemas"]["PastedAlpha"][];
+            /** Batches */
+            batches: number;
+            /** Maxcores */
+            maxCores: number;
+            /** Problems */
+            problems: string[];
+            /** Simulations */
+            simulations: number;
+        };
+        /** PasteRequest */
+        PasteRequest: {
+            /**
+             * Cores
+             * @default 8
+             */
+            cores: number;
+            /** Text */
+            text: string;
+        };
+        /** PasteResults */
+        PasteResults: {
+            /** Alphas */
+            alphas: number;
+            /** Downloading */
+            downloading: number;
+            /** Failed */
+            failed: number;
+            /** Text */
+            text: string;
+            /** Unsynced */
+            unsynced: number;
+            /** Waiting */
+            waiting: number;
+        };
+        /** PastedAlpha */
+        PastedAlpha: {
+            /** Categories */
+            categories: string[];
+            /** Defaulted */
+            defaulted: string[];
+            /** Duplicateof */
+            duplicateOf: number | null;
+            /** Expression */
+            expression: string;
+            /** Labels */
+            labels: {
+                [key: string]: string;
+            };
+            /** Number */
+            number: number;
+            /** Problems */
+            problems: string[];
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
         };
         /** Pause */
         Pause: {
@@ -3734,61 +4487,12 @@ export interface components {
             test: components["schemas"]["Period"] | null;
             train: components["schemas"]["Period"] | null;
         };
-        /** Pick */
-        Pick: {
-            /** Alphaid */
-            alphaId: string;
-            /** Sharpe */
-            sharpe: number;
-            /** Submitted */
-            submitted: boolean;
-        };
-        /** PlanRequest */
-        PlanRequest: {
-            /** Taskids */
-            taskIds: number[];
-        };
         /** PlanTotals */
         PlanTotals: {
             /** Batches */
             batches: number;
             /** Total */
             total: number;
-        };
-        /** PlannedPortfolio */
-        PlannedPortfolio: {
-            /** Bestsingle */
-            bestSingle: number;
-            /** Candidates */
-            candidates: number;
-            /** Curve */
-            curve: number[];
-            /** Dates */
-            dates: string[];
-            /** Days */
-            days: number;
-            /** Escapeused */
-            escapeUsed: boolean;
-            /** Heldoutsharpe */
-            heldOutSharpe: number;
-            /** Locked */
-            locked: number;
-            /** Maxcorrelation */
-            maxCorrelation: number | null;
-            /** Missing */
-            missing: string[];
-            /** Order */
-            order: components["schemas"]["Pick"][];
-            /** Sharpe */
-            sharpe: number;
-            /** Size */
-            size: number;
-            /** Sizes */
-            sizes: number[];
-            /** Trainsharpe */
-            trainSharpe: number;
-            /** Worstpair */
-            worstPair: string[];
         };
         /** PortfolioMember */
         PortfolioMember: {
@@ -3798,31 +4502,55 @@ export interface components {
             categories: string[];
             /** Classifications */
             classifications: string[];
-            /** Correlation */
-            correlation: number | null;
             /** Datesubmitted */
             dateSubmitted?: string | null;
+            /** Decay */
+            decay?: number | null;
             /** Delay */
             delay: number | null;
             /** Drawdown */
             drawdown: number | null;
+            /** Expression */
+            expression?: string | null;
             /** Fitness */
             fitness: number | null;
             /** Hasseries */
             hasSeries: boolean;
+            /** Incrementalsharpe */
+            incrementalSharpe?: number | null;
             /**
              * Investability
              * @enum {string}
              */
             investability: "max_trade" | "max_position" | "none";
+            /** Kratio */
+            kRatio?: number | null;
             /** Labelled */
             labelled: boolean;
+            /** Limits */
+            limits?: {
+                [key: string]: number;
+            };
             /** Longcount */
             longCount: number | null;
             /** Margin */
             margin: number | null;
+            /** Maxpairwisecorrelation */
+            maxPairwiseCorrelation: number | null;
+            /** Metrics */
+            metrics: {
+                [key: string]: number | null;
+            };
             /** Name */
             name: string | null;
+            /** Neutralization */
+            neutralization?: string | null;
+            /** Operatorcount */
+            operatorCount?: number | null;
+            /** Portfoliocorrelation */
+            portfolioCorrelation: number | null;
+            /** Powerpoolcorrelation */
+            powerPoolCorrelation?: number | null;
             /** Prodcorrelation */
             prodCorrelation?: number | null;
             /** Pyramids */
@@ -3833,12 +4561,20 @@ export interface components {
             region: string | null;
             /** Returns */
             returns: number | null;
+            /** Selfcorrelation */
+            selfCorrelation?: number | null;
             /** Sharpe */
             sharpe: number | null;
             /** Shortcount */
             shortCount: number | null;
             /** Tags */
             tags: string[];
+            /** Testsharpe */
+            testSharpe?: number | null;
+            /** Trainsharpe */
+            trainSharpe?: number | null;
+            /** Truncation */
+            truncation?: number | null;
             /** Turnover */
             turnover: number | null;
             /** Universe */
@@ -3993,11 +4729,23 @@ export interface components {
             dataset_ids?: string[];
             /** Delay */
             delay: number;
+            /** Favour Operators */
+            favour_operators?: string[];
             field_filter?: components["schemas"]["FieldFilter"] | null;
+            /**
+             * Hypothesis
+             * @default
+             */
+            hypothesis: string;
             /** Model */
             model?: string | null;
             /** Neutralizations */
             neutralizations?: string[];
+            /**
+             * Only Model
+             * @default false
+             */
+            only_model: boolean;
             /** Region */
             region: string;
             /**
@@ -4048,6 +4796,8 @@ export interface components {
         PowerPoolScope: {
             /** Pool */
             pool: string[];
+            /** Poolnopnlonbrain */
+            poolNoPnlOnBrain: string[];
             /** Poolwithoutpnl */
             poolWithoutPnl: string[];
             /** Region */
@@ -4055,6 +4805,16 @@ export interface components {
         };
         /** Preferences */
         Preferences: {
+            /**
+             * Autotag
+             * @default false
+             */
+            autoTag: boolean;
+            /**
+             * Autotagname
+             * @default harness
+             */
+            autoTagName: string;
             /**
              * Autoupdate
              * @default true
@@ -4065,6 +4825,8 @@ export interface components {
              * @default 4
              */
             defaultCores: number;
+            /** Descriptionmodel */
+            descriptionModel?: string | null;
             /**
              * Keepawake
              * @default true
@@ -4147,6 +4909,27 @@ export interface components {
             /** Prompts */
             prompts: components["schemas"]["PromptInfo"][];
         };
+        /**
+         * ProvenSettings
+         * @description Another set of settings the same expression is submitted at.
+         */
+        ProvenSettings: {
+            /** Alphaid */
+            alphaId: string;
+            /** Rawsettings */
+            rawSettings: {
+                [key: string]: unknown;
+            };
+            /** Settinglabels */
+            settingLabels: {
+                [key: string]: string;
+            };
+            settings: components["schemas"]["AlphaSettings"];
+            /** Status */
+            status: string | null;
+            /** Swaps */
+            swaps: components["schemas"]["SwapCount"][];
+        };
         /** PyramidCategory */
         PyramidCategory: {
             /** Id */
@@ -4162,8 +4945,6 @@ export interface components {
             categoryId: string;
             /** Delay */
             delay: number;
-            /** Lit */
-            lit: boolean;
             /** Multiplier */
             multiplier: number | null;
             /** Region */
@@ -4188,19 +4969,22 @@ export interface components {
             cells: components["schemas"]["PyramidCell"][];
             /** Columns */
             columns: components["schemas"]["PyramidColumn"][];
-            quarter: components["schemas"]["Quarter"];
+            /** Period */
+            period: string;
+            /** Quarters */
+            quarters: components["schemas"]["Quarter"][];
         };
         /**
          * Quarter
-         * @description Calendar quarter in platform time; ``end`` is the next quarter's first day.
+         * @description A quarter as BRAIN names it, ``2026-Q4``, with both dates inclusive.
          */
         Quarter: {
             /** End */
             end: string;
+            /** Name */
+            name: string;
             /** Start */
             start: string;
-            /** Today */
-            today: string;
         };
         /** QuarterStanding */
         QuarterStanding: {
@@ -4241,10 +5025,12 @@ export interface components {
             expression: string | null;
             /** Failedchecks */
             failedChecks: string[];
-            /** Feasible */
-            feasible: boolean | null;
             /** Fitness */
             fitness: number | null;
+            /** Limits */
+            limits?: {
+                [key: string]: number;
+            };
             /** Longcount */
             longCount?: number | null;
             /** Margin */
@@ -4286,6 +5072,8 @@ export interface components {
             testFitness?: number | null;
             /** Testsharpe */
             testSharpe?: number | null;
+            /** Trainsharpe */
+            trainSharpe?: number | null;
             /** Trialid */
             trialId: number;
             /** Turnover */
@@ -4346,6 +5134,18 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * RetiredProvider
+         * @description A provider that is gone but still has Keys or models stored under it.
+         */
+        RetiredProvider: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Note */
+            note: string;
+        };
         /** SampleAlpha */
         SampleAlpha: {
             /** Expression */
@@ -4373,6 +5173,8 @@ export interface components {
             cores: number;
             /** Decay */
             decay?: number | null;
+            /** Decays */
+            decays?: number[];
             /** Expression */
             expression?: string | null;
             /**
@@ -4399,6 +5201,11 @@ export interface components {
              * @default false
              */
             truncationAgent: boolean;
+            /**
+             * Visualization
+             * @default false
+             */
+            visualization: boolean;
         };
         /**
          * Say
@@ -4435,16 +5242,18 @@ export interface components {
             cores: number;
             /** Dataset Ids */
             dataset_ids?: string[];
-            /**
-             * Decay
-             * @default 0
-             */
-            decay: number;
+            /** Decays */
+            decays?: number[];
             /** Delay */
             delay: number;
             field_filter?: components["schemas"]["FieldFilter"] | null;
             /** Neutralizations */
             neutralizations?: string[];
+            /**
+             * Only Universe
+             * @default false
+             */
+            only_universe: boolean;
             /** Region */
             region: string;
             /**
@@ -4474,6 +5283,10 @@ export interface components {
             expression: string;
             /** Fitness */
             fitness: number | null;
+            /** Limits */
+            limits?: {
+                [key: string]: number;
+            };
             /** Margin */
             margin: number | null;
             /** Returns */
@@ -4482,6 +5295,10 @@ export interface components {
             score: number | null;
             /** Sharpe */
             sharpe: number | null;
+            /** Testfitness */
+            testFitness?: number | null;
+            /** Testsharpe */
+            testSharpe?: number | null;
             /** Turnover */
             turnover: number | null;
         };
@@ -4493,22 +5310,21 @@ export interface components {
             canMultiSimulate: boolean;
             /** Detail */
             detail: string | null;
-            /** Expiresat */
-            expiresAt: number | null;
             /** Expiresinseconds */
             expiresInSeconds: number | null;
             /** Fullname */
             fullName: string | null;
             /** Inquiry */
             inquiry: string | null;
-            /** Isconsultant */
-            isConsultant: boolean;
             /** Permissions */
             permissions: string[];
-            /** Restoredfromcache */
-            restoredFromCache: boolean;
             /** Userid */
             userId: string | null;
+            /**
+             * Verificationexpired
+             * @default false
+             */
+            verificationExpired: boolean;
             /** Verificationurl */
             verificationUrl: string | null;
         };
@@ -4723,6 +5539,43 @@ export interface components {
             /** Name */
             name: string | null;
         };
+        /**
+         * SubmissionOrder
+         * @description Greedy submission, best After-Cost Sharpe first, worked out without submitting. A
+         *     blocked Alpha says when submitting it before its blocker would keep both.
+         */
+        SubmissionOrder: {
+            /** Blocked */
+            blocked: components["schemas"]["Blocked"][];
+            /** Candidates */
+            candidates: number;
+            /** Picks */
+            picks: components["schemas"]["SubmissionPick"][];
+            /** Unmeasured */
+            unmeasured: string[];
+        };
+        /**
+         * SubmissionPick
+         * @description One Alpha of the simulated order, as it stood when its turn came.
+         */
+        SubmissionPick: {
+            /** Aftercostsharpe */
+            afterCostSharpe: number | null;
+            /** Alphaid */
+            alphaId: string;
+            /** Blocks */
+            blocks: number;
+            /** Closest */
+            closest: string | null;
+            /** Correlation */
+            correlation: number | null;
+            /** Region */
+            region: string | null;
+            /** Sharpe */
+            sharpe: number | null;
+            /** Verdict */
+            verdict: string;
+        };
         /** SubmittableAlpha */
         SubmittableAlpha: {
             /** Alphaid */
@@ -4780,8 +5633,15 @@ export interface components {
             correlatedPruned: number;
             /** Heldoutfailed */
             heldOutFailed: number;
+            /**
+             * Implausiblehidden
+             * @default 0
+             */
+            implausibleHidden: number;
             /** Markets */
             markets: components["schemas"]["SubmittableMarket"][];
+            /** Nearmissalphas */
+            nearMissAlphas: components["schemas"]["SubmittableAlpha"][];
             /** Nearmisses */
             nearMisses: number;
             /** Pending */
@@ -4793,12 +5653,17 @@ export interface components {
             /** Unvalidated */
             unvalidated: number;
         };
-        /** SubmittedRequest */
-        SubmittedRequest: {
-            /** Alphaid */
-            alphaId: string;
-            /** Submitted */
-            submitted: boolean;
+        /**
+         * SuperLabRecipes
+         * @description The Super Alpha Lab's own selections and combos, and which of every one are unticked.
+         */
+        SuperLabRecipes: {
+            /** Combos */
+            combos?: components["schemas"]["OwnRecipe"][];
+            /** Off */
+            off?: string[];
+            /** Selections */
+            selections?: components["schemas"]["OwnRecipe"][];
         };
         /** SuperPlan */
         SuperPlan: {
@@ -4821,6 +5686,8 @@ export interface components {
              * @enum {string}
              */
             activation: "IS" | "OS" | "BOTH";
+            /** Combos */
+            combos?: components["schemas"]["Recipe"][] | null;
             /**
              * Cores
              * @default 3
@@ -4842,8 +5709,28 @@ export interface components {
              * @default 30
              */
             selectionLimit: number;
+            /** Selections */
+            selections?: components["schemas"]["Recipe"][] | null;
             /** Universe */
             universe: string;
+        };
+        /** SwapCandidate */
+        SwapCandidate: {
+            /** Coverage */
+            coverage: number | null;
+            /** Dataset */
+            dataset: string;
+            /** Field */
+            field: string;
+            /** Tier */
+            tier: string;
+        };
+        /** SwapCount */
+        SwapCount: {
+            /** Count */
+            count: number;
+            /** Field */
+            field: string;
         };
         /**
          * SyncAllRun
@@ -4852,8 +5739,6 @@ export interface components {
         SyncAllRun: {
             /** All */
             all: boolean;
-            /** Categoriessynced */
-            categoriesSynced: number;
             /** Datasetssynced */
             datasetsSynced: number;
             /** Delay */
@@ -4919,8 +5804,6 @@ export interface components {
         SyncRunRow: {
             /** All */
             all: boolean;
-            /** Categoriessynced */
-            categoriesSynced: number;
             /** Datasetssynced */
             datasetsSynced: number;
             /** Delay */
@@ -4962,6 +5845,49 @@ export interface components {
          */
         SyncStatus: "RUNNING" | "COMPLETE" | "FAILED" | "CANCELLED";
         /**
+         * TagGroup
+         * @description Tags the Alphas screen filters by together, kept under a name: a list of Alphas.
+         */
+        TagGroup: {
+            /**
+             * Every
+             * @default false
+             */
+            every: boolean;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Tags */
+            tags: string[];
+        };
+        /** TagGroups */
+        TagGroups: {
+            /** Groups */
+            groups?: components["schemas"]["TagGroup"][];
+        };
+        /** TagRequest */
+        TagRequest: {
+            /** Alpha Ids */
+            alpha_ids: string[];
+            /** Tags */
+            tags: string[];
+        };
+        /** TagResult */
+        TagResult: {
+            /** Failed */
+            failed: {
+                [key: string]: string;
+            };
+            /** Tagged */
+            tagged: string[];
+        };
+        /** TaggedRequest */
+        TaggedRequest: {
+            /** Tags */
+            tags: string[];
+        };
+        /**
          * TaskAlpha
          * @description A submittable Alpha, with the task that found it.
          */
@@ -4981,10 +5907,12 @@ export interface components {
             expression: string | null;
             /** Failedchecks */
             failedChecks: string[];
-            /** Feasible */
-            feasible: boolean | null;
             /** Fitness */
             fitness: number | null;
+            /** Limits */
+            limits?: {
+                [key: string]: number;
+            };
             /** Longcount */
             longCount?: number | null;
             /** Margin */
@@ -5030,6 +5958,8 @@ export interface components {
             testFitness?: number | null;
             /** Testsharpe */
             testSharpe?: number | null;
+            /** Trainsharpe */
+            trainSharpe?: number | null;
             /** Trialid */
             trialId: number;
             /** Turnover */
@@ -5148,6 +6078,8 @@ export interface components {
             powerPool: number[] | null;
             /** Problem */
             problem: string | null;
+            /** Pyramids */
+            pyramids?: number | null;
             /** Singledataset */
             singleDataset: boolean;
         };
@@ -5237,12 +6169,6 @@ export interface components {
                 [key: string]: components["schemas"]["FieldsVariable"] | components["schemas"]["ValuesVariable"];
             };
         };
-        /** TemplateTree */
-        TemplateTree: {
-            /** Problem */
-            problem?: string | null;
-            tree?: components["schemas"]["TreeNode"] | null;
-        };
         /** ThreadScope */
         ThreadScope: {
             /** Delay */
@@ -5266,6 +6192,23 @@ export interface components {
             step: "sign-in" | "add-key" | "ready";
             you: components["schemas"]["You"];
         };
+        /** TodayRun */
+        TodayRun: {
+            /** Notes */
+            notes: string[];
+            /** Simulations */
+            simulations: number;
+            /** Tasks */
+            tasks: components["schemas"]["AddedTask"][];
+        };
+        /** TodayRunRequest */
+        TodayRunRequest: {
+            /**
+             * Simulations
+             * @default 500
+             */
+            simulations: number;
+        };
         /** TodaySimulations */
         TodaySimulations: {
             engine: components["schemas"]["EngineStatus"];
@@ -5287,34 +6230,6 @@ export interface components {
             unspoken: number;
             /** Used */
             used: number;
-        };
-        /**
-         * TreeNode
-         * @description One step of a template, as the Blocks view draws it. ``...`` is a name: an empty input.
-         */
-        TreeNode: {
-            /** Args */
-            args: components["schemas"]["TreeNode"][];
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "num" | "str" | "name" | "call" | "unary" | "binary" | "ternary" | "assign" | "seq";
-            /** Kwargs */
-            kwargs: components["schemas"]["TreeOption"][];
-            /** Value */
-            value: string;
-        };
-        /** TreeOption */
-        TreeOption: {
-            /** Name */
-            name: string;
-            value: components["schemas"]["TreeNode"];
-        };
-        /** TreeRequest */
-        TreeRequest: {
-            /** Text */
-            text: string;
         };
         /**
          * Tuple4
@@ -5446,6 +6361,8 @@ export interface components {
             lastSync: components["schemas"]["LastSync"] | null;
             /** Scopes */
             scopes: components["schemas"]["VaultScope"][];
+            /** Tags */
+            tags: string[];
         };
         /**
          * VaultScope
@@ -5516,10 +6433,10 @@ export interface components {
             canRunTenAtOnce: boolean;
             /** Email */
             email: string | null;
-            /** Features */
-            features: components["schemas"]["Feature"][];
             /** Fullname */
             fullName: string | null;
+            /** Permissions */
+            permissions: string[];
             /** Signedin */
             signedIn: boolean;
             /** Userid */
@@ -5556,6 +6473,39 @@ export interface operations {
             };
         };
     };
+    add_tags_api_alphas_tags_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_properties_api_alphas__alpha_id__patch: {
         parameters: {
             query?: never;
@@ -5578,39 +6528,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AlphaInfo"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    after_cost_api_alphas__alpha_id__after_cost_get: {
-        parameters: {
-            query?: {
-                costBps?: number;
-            };
-            header?: never;
-            path: {
-                alpha_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PortfolioResult"];
                 };
             };
             /** @description Validation Error */
@@ -5692,12 +6609,71 @@ export interface operations {
             };
         };
     };
+    write_description_api_alphas__alpha_id__description_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alpha_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlphaDescription"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    flip_sign_api_alphas__alpha_id__flip_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alpha_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddedTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     page_api_alphas__alpha_id__page_get: {
         parameters: {
-            query?: {
-                /** @description Ask BRAIN again instead of reading the cache. */
-                refresh?: boolean;
-            };
+            query?: never;
             header?: never;
             path: {
                 alpha_id: string;
@@ -5762,6 +6738,38 @@ export interface operations {
             };
         };
     };
+    recordset_api_alphas__alpha_id__recordsets__name__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alpha_id: string;
+                name: "pnl" | "sharpe" | "turnover" | "yearly-stats";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainPayload"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     login_api_auth_login_post: {
         parameters: {
             query?: never;
@@ -5796,6 +6804,26 @@ export interface operations {
         };
     };
     logout_api_auth_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+        };
+    };
+    new_check_api_auth_new_check_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -5993,6 +7021,38 @@ export interface operations {
             };
         };
     };
+    field_search_api_catalog_field_search_get: {
+        parameters: {
+            query: {
+                search: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataFieldRow"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     fields_api_catalog_fields_post: {
         parameters: {
             query: {
@@ -6111,6 +7171,37 @@ export interface operations {
             };
         };
     };
+    field_anywhere_api_catalog_fields__field_id__anywhere_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                field_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataFieldDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     field_availability_api_catalog_fields__field_id__availability_get: {
         parameters: {
             query?: never;
@@ -6164,7 +7255,9 @@ export interface operations {
     };
     pyramids_api_catalog_pyramids_get: {
         parameters: {
-            query?: never;
+            query?: {
+                period?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -6178,6 +7271,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PyramidGrid"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -6493,6 +7595,44 @@ export interface operations {
             };
         };
     };
+    export_api_diagnostics_export_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Exported"];
+                };
+            };
+        };
+    };
+    open_logs_api_diagnostics_open_logs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     options_api_evolution_lab_options_get: {
         parameters: {
             query?: never;
@@ -6716,6 +7856,39 @@ export interface operations {
             };
         };
     };
+    power_pool_order_api_lab_tasks_power_pool_order_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlphaIds"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmissionOrder"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     power_pool_workflow_api_lab_tasks_power_pool_workflow_post: {
         parameters: {
             query?: never;
@@ -6746,6 +7919,24 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    stop_power_pool_workflow_api_lab_tasks_power_pool_workflow_stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -7422,9 +8613,44 @@ export interface operations {
             };
         };
     };
-    members_api_portfolio_members_get: {
+    markdown_api_portfolio_markdown_post: {
         parameters: {
             query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CopyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CopiedAlphas"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    members_api_portfolio_members_get: {
+        parameters: {
+            query?: {
+                costBps?: number | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -7438,6 +8664,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PortfolioMembers"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -7601,6 +8836,165 @@ export interface operations {
             };
         };
     };
+    read_breaker_api_preferences_correlation_breaker_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BreakerReshapes"] | null;
+                };
+            };
+        };
+    };
+    write_breaker_api_preferences_correlation_breaker_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BreakerReshapes"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BreakerReshapes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_super_lab_api_preferences_super_lab_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuperLabRecipes"] | null;
+                };
+            };
+        };
+    };
+    write_super_lab_api_preferences_super_lab_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuperLabRecipes"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuperLabRecipes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_tag_groups_api_preferences_tag_groups_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagGroups"] | null;
+                };
+            };
+        };
+    };
+    write_tag_groups_api_preferences_tag_groups_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagGroups"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagGroups"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     standing_api_quarter_get: {
         parameters: {
             query?: never;
@@ -7617,6 +9011,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QuarterStanding"];
+                };
+            };
+        };
+    };
+    operators_api_quarter_operators_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorUsage"];
                 };
             };
         };
@@ -7800,7 +9214,9 @@ export interface operations {
     };
     cancel_api_simulations__record_id__cancel_post: {
         parameters: {
-            query?: never;
+            query?: {
+                force?: boolean;
+            };
             header?: never;
             path: {
                 record_id: number;
@@ -8164,39 +9580,6 @@ export interface operations {
             };
         };
     };
-    tree_api_template_lab_tree_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TreeRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TemplateTree"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     today_api_today_get: {
         parameters: {
             query?: {
@@ -8247,6 +9630,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Bar"];
+                };
+            };
+        };
+    };
+    run_today_api_today_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TodayRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TodayRun"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -8304,6 +9720,169 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AddedTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fields_preview_api_tools_fields_sampler_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FieldsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldsPlan"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fields_task_api_tools_fields_sampler_tasks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FieldsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddedTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    paste_preview_api_tools_paste_alphas_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PastePlan"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    paste_task_api_tools_paste_alphas_tasks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddedTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    paste_copy_api_tools_paste_alphas_tasks__task_id__copy_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasteResults"];
                 };
             };
             /** @description Validation Error */
@@ -8383,70 +9962,6 @@ export interface operations {
             };
         };
     };
-    plan_submissions_api_tools_submission_planner_plan_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PlanRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PlannedPortfolio"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    mark_submitted_api_tools_submission_planner_submitted_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SubmittedRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     status_api_update_get: {
         parameters: {
             query?: {
@@ -8514,6 +10029,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VaultOverview"];
+                };
+            };
+        };
+    };
+    after_cost_api_vault_alphas_after_cost_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AfterCostRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AfterCost"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    alpha_group_api_vault_alphas_group_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlphaPageRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlphaGroup"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -8613,6 +10194,72 @@ export interface operations {
             };
         };
     };
+    download_pnl_api_vault_download_pnl_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlphaIdList"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_tagged_api_vault_import_tagged_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaggedRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     submittable_api_vault_submittable_get: {
         parameters: {
             query?: {
@@ -8621,6 +10268,8 @@ export interface operations {
                 universe?: string | null;
                 instrument_type?: string;
                 limit?: number;
+                shortlist?: boolean;
+                implausible?: boolean;
             };
             header?: never;
             path?: never;

@@ -1,11 +1,12 @@
 /**
  * The bar above every screen: the clocks a consultant runs against (session, simulations
- * left, queued with the matrix on hover, quota reset), connection trouble, and ⌘K search.
+ * left, queued with the matrix on hover, quota reset), why sending is paused, connection trouble,
+ * and ⌘K search.
  */
 
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ClockIcon, SearchIcon, ZapIcon } from 'lucide-react'
+import { ClockIcon, PauseIcon, SearchIcon, ZapIcon } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { simulations, today } from '@/api/core'
 import { cn } from '@/lib/cn'
@@ -14,31 +15,50 @@ import { useCores, useLive } from '@/lib/live'
 import { coreBlocks } from '@/lib/matrix'
 import { useNow } from '@/lib/now'
 import { useRefetchOn } from '@/lib/ws'
-import { Button, STATUS } from '@/ui/kit'
+import { Button, Kbd, STATUS } from '@/ui/kit'
 import { Tooltip } from '@/ui/overlay'
 import { useCommandMenu } from './command-menu'
+import { inDesktop, MOD, onMac, WindowControls } from './desktop'
+import { pausesOf } from './pause'
 import { SidebarToggle } from './sidebar'
 
 export function Header() {
   const openMenu = useCommandMenu((s) => s.setOpen)
 
   return (
-    <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-hairline bg-canvas px-4">
+    // In the desktop app this is the title bar: dragged by any part that is not a control, with
+    // the window's buttons at its right end, or macOS's own over its left.
+    <header
+      data-tauri-drag-region={inDesktop ? 'deep' : undefined}
+      className={cn(
+        'flex h-12 shrink-0 items-center justify-between gap-3 border-b border-hairline bg-canvas px-4',
+        inDesktop && (onMac ? 'pl-20' : 'pr-0'),
+      )}
+    >
       <div className="flex min-w-0 items-center gap-3">
         <SidebarToggle />
         <HeaderCores />
       </div>
       <div className="flex shrink-0 items-center gap-4">
         <Clocks />
+        <PauseChip />
         <ConnectionNotice />
-        <Button
-          size="icon-sm"
-          aria-label="Go to a screen or lab (⌘K)"
-          title="Go to a screen or lab (⌘K)"
-          onClick={() => openMenu(true)}
+        <Tooltip
+          content={
+            <span className="flex items-center gap-2">
+              Go to a screen or lab <Kbd>{MOD}K</Kbd>
+            </span>
+          }
         >
-          <SearchIcon />
-        </Button>
+          <Button
+            size="icon-sm"
+            aria-label={`Go to a screen or lab (${MOD}K)`}
+            onClick={() => openMenu(true)}
+          >
+            <SearchIcon />
+          </Button>
+        </Tooltip>
+        {inDesktop && !onMac && <WindowControls />}
       </div>
     </header>
   )
@@ -58,13 +78,15 @@ function HeaderCores() {
   const engine = useQuery({
     queryKey: ['simulations', 'engine'],
     queryFn: () => simulations.engine(),
+    // A pause changes nothing that would push an update, so it is read on a timer as well.
+    refetchInterval: 10_000,
   })
   useRefetchOn('simulations', ['simulations', 'engine'], 2000)
+  useRefetchOn('session', ['simulations', 'engine'])
 
   const slots = engine.data?.slots ?? 8
   const maxBatch = engine.data?.maxBatch ?? 10
-  const dailyLimitHit = Boolean(engine.data?.dailyLimitHit)
-  const sessionLost = Boolean(engine.data?.sessionLost)
+  const paused = pausesOf(engine.data).length > 0
   const { cores } = useCores(live ?? active.data, slots, maxBatch)
 
   const blocks = useMemo(() => coreBlocks(cores, slots), [cores, slots])
@@ -85,7 +107,7 @@ function HeaderCores() {
         {blocks.map((block) => {
           const holder = block.holder
           let state: 'running' | 'queued' | 'warning' | 'idle' = 'idle'
-          if (dailyLimitHit || sessionLost) {
+          if (paused) {
             state = 'warning'
           } else if (holder) {
             state = holder.status === 'RUNNING' ? 'running' : 'queued'
@@ -95,7 +117,8 @@ function HeaderCores() {
             running: 'bg-status-running text-white',
             queued: 'bg-status-queued text-ink',
             warning: 'bg-status-warning text-ink',
-            idle: 'bg-status-idle text-ink-subtle border border-hairline hover:border-hairline-strong hover:text-ink',
+            // A hollow socket rather than a grey tile, which read as a disabled button.
+            idle: 'border border-dashed border-status-idle bg-surface-1 text-ink-subtle hover:text-ink',
           }[state]
 
           const where =
@@ -109,7 +132,7 @@ function HeaderCores() {
                 ? 'Running'
                 : state === 'warning'
                   ? 'Warning'
-                  : 'Queued'
+                  : 'Pending'
 
           const tooltipContent = (
             <div className="flex flex-col gap-1 text-caption">
@@ -135,7 +158,10 @@ function HeaderCores() {
           )
 
           return (
-            <Tooltip key={block.start} content={tooltipContent}>
+            <Tooltip
+              key={holder ? `sim-${holder.id}` : `idle-${block.start}`}
+              content={tooltipContent}
+            >
               {/* A hair between a block's own cores and the full gap between blocks, so two
                   cores held by one simulation read as one wide mark rather than two. */}
               <span className="flex gap-px">
@@ -145,7 +171,7 @@ function HeaderCores() {
                     role="status"
                     aria-label={`${where}: ${label}`}
                     className={cn(
-                      'num flex size-7 shrink-0 items-center justify-center text-caption font-medium select-none transition-colors max-sm:size-5',
+                      'num relative flex size-7 shrink-0 items-center justify-center overflow-hidden text-caption font-medium select-none transition-colors max-sm:size-5',
                       stateClasses,
                       block.span === 1
                         ? 'rounded-xs'
@@ -158,6 +184,18 @@ function HeaderCores() {
                   >
                     <span className="max-sm:hidden">C{block.start + k + 1}</span>
                     <span className="sm:hidden">{block.start + k + 1}</span>
+                    {/* Not by colour alone: a warning says so, and a running core fills
+                        along its bottom as its simulation goes. */}
+                    {state === 'warning' && <span aria-hidden>!</span>}
+                    {state === 'running' && holder && (
+                      <span
+                        aria-hidden
+                        className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-ink transition-transform"
+                        style={{
+                          transform: `scaleX(${Math.min(1, Math.max(0, holder.progress ?? 0))})`,
+                        }}
+                      />
+                    )}
                   </span>
                 ))}
               </span>
@@ -166,6 +204,32 @@ function HeaderCores() {
         })}
       </Link>
     </nav>
+  )
+}
+
+/** Why nothing is being sent, for as long as that lasts. Not dismissable; the Matrix explains. */
+function PauseChip() {
+  const engine = useQuery({ queryKey: ['simulations', 'engine'], queryFn: simulations.engine })
+  const [pause] = pausesOf(engine.data)
+  if (!pause) return null
+  return (
+    <Tooltip
+      content={
+        <span className="flex max-w-80 flex-col gap-1">
+          <span className="font-medium text-ink">{pause.title}</span>
+          <span className="text-ink-muted">{pause.body}</span>
+        </span>
+      }
+    >
+      <Link
+        to="/matrix"
+        aria-label={`Sending paused: ${pause.title}`}
+        className="flex h-7 items-center gap-1.5 rounded-md border border-status-warning-edge bg-status-warning-tint px-3 text-body-compact whitespace-nowrap text-status-warning"
+      >
+        <PauseIcon className="size-3.5" aria-hidden />
+        <span className="max-sm:sr-only">{pause.chip}</span>
+      </Link>
+    </Tooltip>
   )
 }
 

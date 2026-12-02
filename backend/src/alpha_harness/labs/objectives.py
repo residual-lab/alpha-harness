@@ -1,28 +1,24 @@
-"""What a study is trying to maximise, and what it must not violate.
+"""What a study is trying to maximise: Sharpe, fitness, train fitness, read from a finished
+alpha's statistics."""
 
-Two different things come out of a finished alpha:
-
-**Objectives** are the numbers being optimised — Sharpe, fitness, train fitness.
-They come from the in-sample statistics block.
-
-**Constraints** are the submission checks, read from the response rather than written down
-here because the limits differ by region and delay.
-
-The encoding follows Optuna's convention — at or below zero is feasible, and the magnitude
-says by how much — so a sampler that understands constraints prefers a nearly-passing alpha
-over a badly-failing one.
-"""
-
-import math
 from dataclasses import dataclass
 from typing import Any
 
-from ..brain.schemas import QUICK_MODE, Alpha, Check, CheckResult, SampleStats
-from ..vault.yields import without_quota_checks
+from ..brain.schemas import QUICK_MODE, Alpha, SampleStats
+from ..vault.yields import implausible, without_quota_checks
 
 #: A missing number scores this: deliberately terrible, so a broken trial is never mistaken
 #: for a good one. Every objective is maximised.
 FAILURE = -10.0
+#: Checks an Alpha fails for how it trades rather than how well: more Sharpe never passes them,
+#: so a search scoring on Sharpe alone would keep spending simulations around them.
+STRUCTURAL_CHECKS = frozenset(
+    {"HIGH_TURNOVER", "LOW_TURNOVER", "CONCENTRATED_WEIGHT", "LOW_SUB_UNIVERSE_SHARPE"}
+)
+#: What each one costs a trial's score in the search, in Sharpe or Fitness points: about the
+#: distance from a passing figure to a failing one, so a trial failing one ranks below the
+#: clean trials near the cutoff without vanishing from what the sampler learns.
+STRUCTURAL_PENALTY = 1.0
 
 
 class StudyError(ValueError):
@@ -84,6 +80,22 @@ def extract(
     return values
 
 
+def searched(values: list[float], penalty: Any, flagged: Any = False) -> list[float]:
+    """What the search is told a trial scored: its objectives less its structural ``penalty``,
+    or the failure value outright for a trial ``flagged`` implausible. A penalty only shifts a
+    45 Sharpe, and a Fitness objective is not on Sharpe's scale at all. Only the search reads
+    it; the trial keeps and shows its own figures."""
+    if flagged:
+        return [FAILURE] * len(values)
+    return [v - float(penalty or 0.0) for v in values]
+
+
+def search_sharpe(train: float | None, whole: float | None) -> float | None:
+    """The Sharpe a search may judge a trial on: the train years', or the whole period's when
+    there is no split. Never the test years', which no search may see."""
+    return whole if train is None else train
+
+
 def _value(stats: SampleStats | None, key: str) -> float | None:
     if stats is None:
         return None
@@ -104,73 +116,55 @@ def train_extra(alpha: Alpha, objectives: list[Objective]) -> dict[str, float | 
     }
 
 
-# --- constraints ----------------------------------------------------------
-
-
-def constraints(alpha: Alpha) -> tuple[dict[str, float], list[dict[str, Any]]]:
-    """Violation magnitudes from the alpha's own submission checks.
-
-    Keyed by the platform's check name — ``LOW_SHARPE``, ``HIGH_TURNOVER`` — so BRAIN
-    adding a check later cannot shift the meaning of an existing position the way a bare
-    vector would. Each value is ``0.0`` when the check passed, and otherwise how far the
-    value sits the wrong side of its limit.
-    """
-    checks = alpha.in_sample.checks if alpha.in_sample else []
-    violations: dict[str, float] = {}
-    detail: list[dict[str, Any]] = []
-
-    for index, check in enumerate(checks):
-        violation = _violation(check)
-        # Duplicate names are not expected, but silently overwriting one would hide a
-        # failing check from the sampler.
-        key = check.name if check.name not in violations else f"{check.name}#{index}"
-        violations[key] = violation
-        detail.append(
-            {
-                "name": check.name,
-                "key": key,
-                "result": str(check.result) if check.result else None,
-                "value": check.value,
-                "limit": check.limit,
-                "violation": violation,
-            }
-        )
-
-    return violations, detail
-
-
-def _violation(check: Check) -> float:
-    if check.result in (CheckResult.PASS, CheckResult.WARNING, CheckResult.PENDING, None):
-        return 0.0
-    numbers = check.numbers
-    if numbers is None or not all(math.isfinite(n) for n in numbers):
-        # Failed, but gave us no usable numbers — a check whose limit is a neutralization
-        # name, or none at all. Feasibility is binary here; a NaN would be refused by Optuna
-        # and leave the trial RUNNING in the sampler for good.
-        return 1.0
-    value, limit = numbers
-    # The distance alone: the platform does not label a check as a floor or a ceiling, and a
-    # table of check names would go stale as BRAIN adds them.
-    return abs(limit - value)
-
-
-def feasible(violations: dict[str, float]) -> bool:
-    """Optuna's convention: at or below zero on every constraint."""
-    return all(v <= 0.0 for v in violations.values())
-
-
 def summarise(alpha: Alpha) -> dict[str, Any]:
     """The per-trial result row the UI shows, with nothing dropped."""
     stats = alpha.in_sample
-    violations, detail = constraints(alpha)
-    detail = without_quota_checks(detail)
+    # Shaped as the vault stores them, so a trial reads the same whichever way it was scored.
+    checks = without_quota_checks(
+        [
+            {
+                "name": c.name,
+                "result": str(c.result) if c.result else None,
+                "value": c.value,
+                "limit": c.limit,
+            }
+            for c in (stats.checks if stats else [])
+        ]
+    )
     return {
         "alphaId": alpha.id,
         "grade": alpha.grade,
         "stats": stats.model_dump(by_alias=True, exclude={"checks"}) if stats else None,
-        "checks": detail,
-        "constraint": violations,
-        "feasible": feasible(violations),
-        "failedChecks": [d["name"] for d in detail if d["violation"] > 0],
+        "checks": checks,
+        "failedChecks": [c["name"] for c in checks if c["result"] == "FAIL"],
+        "penalty": STRUCTURAL_PENALTY
+        * len(STRUCTURAL_CHECKS.intersection(c["name"] for c in checks if c["result"] == "FAIL")),
         "quick": alpha.settings is not None and alpha.settings.simulation_mode == QUICK_MODE,
+        "implausible": implausible(
+            search_sharpe(
+                alpha.train.sharpe if alpha.train else None, stats.sharpe if stats else None
+            )
+        ),
     }
+
+
+if __name__ == "__main__":
+    import sys
+
+    def alpha_with(whole: float, train: float | None) -> Alpha:
+        split = None if train is None else {"sharpe": train}
+        return Alpha.model_validate({"id": "x", "is": {"sharpe": whole}, "train": split})
+
+    checks = {
+        "a straight line scores FAILURE, not 45 less a penalty": searched([45.0], 10, flagged=True)
+        == [FAILURE],
+        "on any objective's scale": searched([80.0, 3.1], 0, flagged=True) == [FAILURE, FAILURE],
+        "a plausible trial keeps its penalty": searched([2.5], 1.0) == [1.5],
+        "judged on the train years": summarise(alpha_with(45.0, 2.0))["implausible"] is False,
+        "a train-years spike is caught": summarise(alpha_with(3.0, 28.0))["implausible"] is True,
+        "the whole period without a split": summarise(alpha_with(-12.0, None))["implausible"],
+        "an ordinary Alpha passes": summarise(alpha_with(1.8, 1.9))["implausible"] is False,
+    }
+    if failed := [name for name, ok in checks.items() if not ok]:
+        raise SystemExit(f"objectives self-check failed: {'; '.join(failed)}")
+    sys.stdout.write(f"{len(checks)} cases as expected\n")

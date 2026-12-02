@@ -14,13 +14,13 @@ import structlog
 
 from .altcha import Challenge
 from .errors import BrainError, BrainServiceUnavailable, BrainVerificationRequired
+from .platform import ALL_FIELDS_CEILING, ALL_FIELDS_PAGE
 from .schemas import (
     BULK_FIELDS,
     BULK_FIELDS_ENVELOPE,
     Alpha,
     AuthState,
     BulkField,
-    DataCategory,
     DataSet,
     Operator,
     RecordSet,
@@ -127,8 +127,14 @@ class BrainEndpoints:
         return AuthState.model_validate(r.body)
 
     async def logout(self) -> None:
-        await self.client.request("DELETE", "/authentication", raise_for_status=False)
-        self.client.clear_cookies()
+        """End the session on BRAIN when it can be reached, and here whether or not."""
+        try:
+            await self.client.request("DELETE", "/authentication", raise_for_status=False)
+        except BrainError as exc:
+            # Offline: BRAIN lets the session lapse on its own; signing out must not wait for it.
+            log.info("brain.logout_unsent", error=str(exc))
+        finally:
+            self.client.clear_cookies()
 
     async def get_user(self, user_id: str) -> dict[str, Any]:
         """Fetch user profile details from /users/{user_id}."""
@@ -238,14 +244,16 @@ class BrainEndpoints:
         r = await self.client.poll(f"/alphas/{alpha_id}/correlations/{kind}")
         return r.body if isinstance(r.body, dict) else {}
 
-    async def alpha_body(self, alpha_id: str) -> dict[str, Any]:
+    async def alpha_body(self, alpha_id: str, *, patience: float | None = None) -> dict[str, Any]:
         """``GET /alphas/{id}`` exactly as sent: the page reads blocks the model leaves out
         (``is.investabilityConstrained``, ``classifications``)."""
-        r = await self.client.request("GET", f"/alphas/{alpha_id}")
+        r = await self.client.request("GET", f"/alphas/{alpha_id}", patience=patience)
         return r.body if isinstance(r.body, dict) else {}
 
-    async def recordset_body(self, alpha_id: str, name: str) -> dict[str, Any]:
-        r = await self.client.poll(f"/alphas/{alpha_id}/recordsets/{name}")
+    async def recordset_body(
+        self, alpha_id: str, name: str, *, patience: float | None = None
+    ) -> dict[str, Any]:
+        r = await self.client.poll(f"/alphas/{alpha_id}/recordsets/{name}", patience=patience)
         return r.body if isinstance(r.body, dict) else {}
 
     async def before_and_after(self, alpha_id: str) -> dict[str, Any]:
@@ -302,12 +310,6 @@ class BrainEndpoints:
 
     # -- data catalog ----------------------------------------------------
 
-    async def list_data_categories(self) -> list[DataCategory]:
-        """``GET /data-categories``: the whole taxonomy. It takes no parameters."""
-        r = await self.client.request_retrying("GET", "/data-categories")
-        raw = r.body if isinstance(r.body, list) else (r.body or {}).get("results", [])
-        return [DataCategory.model_validate(c) for c in raw]
-
     #: A market's fields are ~40 MB, and eight scopes download at once. Measured on a first
     #: sync: every USA delay-1 scope (76,519 fields) blew the client's ordinary 30 s read and
     #: only landed on its fourth attempt — ``fetch_s=114`` for a transfer that succeeds in
@@ -338,22 +340,17 @@ class BrainEndpoints:
             return BULK_FIELDS_ENVELOPE.decode(r.body).results
         return BULK_FIELDS.decode(r.body)
 
-    #: The page size region ``ALL`` allows. Measured: 51 is refused outright.
-    PAGED_FIELDS_SIZE = 50
-    #: Rows the flat listing will hand out for region ``ALL``, of 27,882 that exist —
-    #: ``offset + limit`` past this is a 400, which is why the paging goes dataset by dataset.
-    PAGED_FIELDS_CEILING = 10_000
-
     async def list_data_fields_paged(self, dataset_id: str, **params: Any) -> list[BulkField]:
         """Every field of one dataset in one scope, fifty at a time.
 
-        Region ``ALL`` refuses an unlimited read (``400 ["Invalid query"]``) and caps its flat
-        listing well below what it holds, so the only complete route is one dataset at a time.
+        Region ``ALL`` answers an unlimited read with an empty list (it once refused it with
+        ``400 ["Invalid query"]``) and caps its flat listing at 10,000, well below what it holds,
+        so the only complete route is one dataset at a time.
         Every other region is served whole by :meth:`list_data_fields_all`.
         """
         out: list[BulkField] = []
         offset = 0
-        while offset < self.PAGED_FIELDS_CEILING:
+        while offset < ALL_FIELDS_CEILING:
             r = await self.client.request_retrying(
                 "GET",
                 "/data-fields",
@@ -361,7 +358,7 @@ class BrainEndpoints:
                 params={
                     **params,
                     "dataset.id": dataset_id,
-                    "limit": self.PAGED_FIELDS_SIZE,
+                    "limit": ALL_FIELDS_PAGE,
                     "offset": offset,
                 },
                 raw=True,
@@ -370,13 +367,13 @@ class BrainEndpoints:
                 break
             page = BULK_FIELDS_ENVELOPE.decode(r.body).results
             out.extend(page)
-            if len(page) < self.PAGED_FIELDS_SIZE:
+            if len(page) < ALL_FIELDS_PAGE:
                 return out
-            offset += self.PAGED_FIELDS_SIZE
+            offset += ALL_FIELDS_PAGE
         # Still handing out full pages at the ceiling: there is more than can be read this
         # way. Said rather than swallowed — a quietly short catalog is worse than a failed sync.
         raise BrainError(
-            f"{dataset_id} has more than {self.PAGED_FIELDS_CEILING:,} fields, which is as far "
+            f"{dataset_id} has more than {ALL_FIELDS_CEILING:,} fields, which is as far "
             "as BRAIN will page this market."
         )
 
@@ -389,15 +386,30 @@ class BrainEndpoints:
         items = r.body.get("pyramids") if isinstance(r.body, dict) else None
         return items if isinstance(items, list) else []
 
-    async def pyramid_alphas(self, start_date: str, end_date: str) -> list[dict[str, Any]]:
-        """``{category, region, delay, alphaCount}`` submitted between two ISO dates."""
+    async def pyramid_alphas(
+        self, start_date: str | None = None, end_date: str | None = None
+    ) -> list[dict[str, Any]]:
+        """``{category, region, delay, alphaCount}`` submitted between two ISO dates, or ever
+        without them."""
+        dates = {"startDate": start_date, "endDate": end_date}
         r = await self.client.request_retrying(
             "GET",
             "/users/self/activities/pyramid-alphas",
-            params={"startDate": start_date, "endDate": end_date},
+            params={k: v for k, v in dates.items() if v is not None},
         )
         items = r.body.get("pyramids") if isinstance(r.body, dict) else None
         return items if isinstance(items, list) else []
+
+    async def quarters(self) -> list[dict[str, str]]:
+        """``{name, startDate, endDate}`` for each quarter BRAIN's Genius page offers, newest
+        first. ``name`` reads ``2026-Q4``; both dates are inclusive."""
+        body = (await self.client.request_retrying("GET", "/users/self/consultant/summary")).body
+        performance = (body or {}).get("performance") or {}
+        listed = [performance.get("currentQuarter")] + [
+            h.get("quarter") for h in performance.get("history") or []
+        ]
+        unique = {q["name"]: q for q in listed if isinstance(q, dict) and q.get("name")}
+        return sorted(unique.values(), key=lambda q: q.get("startDate") or "", reverse=True)
 
     #: A region's datasets take eight to sixteen seconds, longer than the client's
     #: ordinary timeout allows for. BRAIN itself gives up at thirty with a 504.

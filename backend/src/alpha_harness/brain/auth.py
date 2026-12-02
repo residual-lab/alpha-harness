@@ -19,6 +19,7 @@ import structlog
 
 from ..schemas import camel_dict
 from .altcha import solve
+from .connection import Link
 from .errors import (
     INQUIRY_INCOMPLETE_DETAIL,
     PERSONA_PATH,
@@ -44,19 +45,19 @@ class SessionInfo:
     full_name: str | None = None
     permissions: list[str] = field(default_factory=list)
     expires_at: float | None = None
-    restored_from_cache: bool = False
     verification_url: str | None = None
     #: The Persona inquiry of a pending verification; closed by :meth:`Authenticator.verify`.
     inquiry: str | None = None
     detail: str | None = None
+    #: BRAIN refused the login itself (wrong password, throttled, locked), so trying the same
+    #: one again can only spend the lockout budget. A rejected captcha is not a refusal.
+    refused: bool = False
+    #: The identity check expired unfinished: a new one has to be started.
+    verification_expired: bool = False
 
     @property
     def can_multi_simulate(self) -> bool:
         return "MULTI_SIMULATION" in self.permissions
-
-    @property
-    def is_consultant(self) -> bool:
-        return "CONSULTANT" in self.permissions
 
     @property
     def expires_in_seconds(self) -> int | None:
@@ -65,18 +66,18 @@ class SessionInfo:
         return max(0, round(self.expires_at - time.time()))
 
     def to_dict(self) -> dict[str, Any]:
-        return camel_dict(self) | {
+        # The countdown, not the moment: the page's clock need not agree with this one.
+        return camel_dict(self, exclude=("refused", "expires_at")) | {
             "canMultiSimulate": self.can_multi_simulate,
-            "isConsultant": self.is_consultant,
             "expiresInSeconds": self.expires_in_seconds,
         }
 
     @classmethod
-    def anonymous(cls, detail: str | None = None) -> SessionInfo:
-        return cls(authenticated=False, detail=detail)
+    def anonymous(cls, detail: str | None = None, *, refused: bool = False) -> SessionInfo:
+        return cls(authenticated=False, detail=detail, refused=refused)
 
     @classmethod
-    def from_state(cls, state: AuthState, *, restored: bool = False) -> SessionInfo:
+    def from_state(cls, state: AuthState) -> SessionInfo:
         expires_at = None
         if state.token and state.token.expiry:
             expires_at = time.time() + float(state.token.expiry)
@@ -85,7 +86,6 @@ class SessionInfo:
             user_id=state.user_id,
             permissions=list(state.permissions),
             expires_at=expires_at,
-            restored_from_cache=restored,
         )
 
 
@@ -117,7 +117,7 @@ class Authenticator:
             return None
 
         log.info("brain.session.restored", user_id=state.user_id)
-        return SessionInfo.from_state(state, restored=True)
+        return SessionInfo.from_state(state)
 
     async def login(self, email: str, password: str) -> SessionInfo:
         """Full sign-in: solve the proof-of-work, then exchange Basic auth for a cookie."""
@@ -147,7 +147,7 @@ class Authenticator:
                 if not detail
                 else sign_in_message(detail if isinstance(detail, str) else None)
             )
-            return SessionInfo.anonymous(detail=message)
+            return SessionInfo.anonymous(detail=message, refused=bool(detail))
 
         if state.user_id is None:
             return SessionInfo.anonymous(detail="BRAIN accepted the request but returned no user.")
@@ -198,6 +198,17 @@ class Authenticator:
                 detail=exc.detail,
                 body=exc.body,
             )
+            if exc.status == 410:
+                # Persona expired it unfinished. Asking again cannot succeed, and keeping it held
+                # the screen on "Waiting for BRAIN" until the person signed out and in again.
+                self.endpoints.client.connection.move(
+                    Link.VERIFYING_EXPIRED, "The identity check expired before it was finished."
+                )
+                return SessionInfo(
+                    authenticated=False,
+                    verification_expired=True,
+                    detail="This identity check expired before it was finished. Start a new one.",
+                )
             return None
         state = AuthState.model_validate(r.body or {})
         if state.user_id is None:

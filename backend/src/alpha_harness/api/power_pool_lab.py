@@ -3,7 +3,7 @@
 Nothing here calls the LLM or simulates; the preview shows the exact first prompt.
 """
 
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from ..catalog.queries import FieldFilter
 from ..db.models import utcnow
 from ..labs import power_pool, search
+from ..labs.fastexpr import operator_table
 from ..labs.launch import (
     NO_NEUTRALIZATION,
     NO_SIMULATIONS,
@@ -37,6 +38,8 @@ class PowerPoolRequest(BaseModel):
     universe: str
     dataset_ids: list[str] = Field(default_factory=list, max_length=50)
     model: str | None = None
+    #: Never switch to another model when ``model`` cannot answer: wait for it instead.
+    only_model: bool = False
     #: What the LLM draws from. Empty is refused: see ``NO_NEUTRALIZATION``.
     neutralizations: list[str] = Field(default_factory=list, max_length=20)
     #: The universes each Alpha is drawn from. Empty means every downloaded one.
@@ -45,6 +48,12 @@ class PowerPoolRequest(BaseModel):
     simulations: int = Field(default=0, ge=0, le=search.MAX_SIMULATIONS)
     #: The Data Explorer's filter the datasets were chosen under: only fields it shows are used.
     field_filter: FieldFilter | None = None
+    #: An idea of the consultant's own for every call to test; empty lets the LLM explore.
+    hypothesis: str = Field(default="", max_length=2000)
+    #: This quarter's unused operators, for the LLM to prefer; empty leaves the choice to it.
+    favour_operators: list[Annotated[str, Field(max_length=64)]] = Field(
+        default_factory=list[str], max_length=300
+    )
 
 
 class PowerPoolModel(Out):
@@ -77,27 +86,9 @@ class PowerPoolPreview(Out):
     warnings: list[str]
 
 
-async def _models(state: Any) -> list[dict[str, Any]]:
-    """Set-up models whose provider has an enabled Key, most requests left today first."""
-    keys = [k for k in await state.llm.keys.list_keys() if k.enabled]
-    out = []
-    for m in state.llm.registry.all():
-        mine = [k for k in keys if k.provider == m.provider]
-        if not mine:
-            continue
-        left = sum(
-            [
-                (await state.llm.ledger.headroom(k.id, m, cap=k.daily_limit)).daily_remaining
-                for k in mine
-            ]
-        )
-        out.append({"id": m.id, "ref": m.ref, "provider": m.provider, "remainingToday": left})
-    return sorted(out, key=lambda m: -m["remainingToday"])
-
-
 @router.get("/options")
 async def options(state: State) -> PowerPoolOptions:
-    models = await _models(state)
+    models = await state.llm.runnable()
     return PowerPoolOptions.model_validate(
         {
             "models": models,
@@ -113,9 +104,12 @@ async def _plan(body: PowerPoolRequest, state: Any) -> dict[str, Any]:
     operators = await account_operators(state, refresh=False)
     if not operators:
         problems.append(OPERATORS_UNREAD)
+    # Only operators the prompt lists: a name it does not would point the LLM nowhere.
+    listed = operator_table(operators)
+    favour = [name for name in dict.fromkeys(body.favour_operators) if name in listed]
     if not body.dataset_ids:
         problems.append("Choose at least one dataset.")
-    models = {m["ref"]: m for m in await _models(state)}
+    models = {m["ref"]: m for m in await state.llm.runnable()}
     ref = body.model or next(iter(models), "")
     info = state.llm.registry.get(ref)
     if not ref:
@@ -159,6 +153,8 @@ async def _plan(body: PowerPoolRequest, state: Any) -> dict[str, Any]:
         delay=body.delay,
         universes=universes,
         neutralizations=neutralizations,
+        hypothesis=body.hypothesis.strip(),
+        favour_operators=favour,
     )
     if universes:
         for dataset in body.dataset_ids:
@@ -207,6 +203,7 @@ async def _plan(body: PowerPoolRequest, state: Any) -> dict[str, Any]:
         "problems": problems,
         "warnings": warnings,
         "model": info.ref if info else ref,
+        "favourOperators": favour,
     }
 
 
@@ -240,6 +237,9 @@ async def add_task(body: PowerPoolRequest, state: State) -> AddedTask:
                 else None
             ),
             model=plan["model"],
+            only_model=body.only_model,
+            hypothesis=body.hypothesis.strip(),
+            favour_operators=plan["favourOperators"],
             cores=body.cores,
             llm={"calls": 0},
         ),

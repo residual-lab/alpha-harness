@@ -35,6 +35,10 @@ class LLMError(Exception):
     """Something wrong with the LLM setup, phrased for whoever has to fix it."""
 
 
+class LLMUnavailable(LLMError):
+    """The provider timed out or failed on its side: worth trying another model, or later."""
+
+
 class NoKeysError(LLMError):
     def __init__(self, provider: str | None = None) -> None:
         if provider and provider != "google":
@@ -97,11 +101,17 @@ def hint(key: str) -> str:
     return f"{clean[:6]}…{clean[-4:]}"
 
 
-def serialise(row: ApiKey, usage: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def serialise(
+    row: ApiKey,
+    usage: list[dict[str, Any]] | None = None,
+    remaining: dict[str, int] | None = None,
+) -> dict[str, Any]:
     return {
         "id": row.id,
         "label": row.label,
         "provider": row.provider,
+        #: Why this key can no longer be used, or None. Its row stays so the user can delete it.
+        "retired": providers.get(row.provider).retired or None,
         "hint": row.hint,
         "enabled": row.enabled,
         "dailyLimit": row.daily_limit,
@@ -109,6 +119,7 @@ def serialise(row: ApiKey, usage: list[dict[str, Any]] | None = None) -> dict[st
         "lastError": row.last_error,
         "createdAt": row.created_at.isoformat() if row.created_at else None,
         "usage": usage or [],
+        "remainingToday": remaining or {},
     }
 
 
@@ -135,6 +146,11 @@ class KeyStore:
         clean = key.strip()
         if not clean:
             raise LLMError("That key is empty.")
+        if provider not in providers.PROVIDERS:
+            raise LLMError(
+                f"{providers.get(provider).label} cannot take a new key. "
+                f"{providers.get(provider).retired}"
+            )
         # A free tier stops on its own; a paid account stops when told to. Refusing the key
         # outright is the only point at which the app can be sure it was told — afterwards
         # the key is stored, and anything that reads it can spend money.
@@ -289,8 +305,13 @@ class KeyStore:
 
         configured_providers = {r.provider for r in rows}
         budget: list[dict[str, Any]] = []
+        #: Key id -> model id -> requests that key may still send that model today.
+        left: dict[int, dict[str, int]] = {}
         for model in models:
-            if model.provider not in configured_providers:
+            if (
+                model.provider not in configured_providers
+                or model.provider not in providers.PROVIDERS
+            ):
                 continue
             usable = [r for r in rows if r.enabled and r.provider == model.provider]
             remaining = 0
@@ -301,6 +322,7 @@ class KeyStore:
                 state = await self.ledger.headroom(row.id, model, cap=row.daily_limit)
                 remaining += state.daily_remaining
                 allowed += state.requests_per_day
+                left.setdefault(row.id, {})[model.id] = state.daily_remaining
             budget.append(
                 {
                     "model": model.id,
@@ -314,8 +336,8 @@ class KeyStore:
             )
 
         return {
-            "keys": [serialise(r, by_key.get(r.id, [])) for r in rows],
-            "enabled": sum(1 for r in rows if r.enabled),
+            "keys": [serialise(r, by_key.get(r.id, []), left.get(r.id)) for r in rows],
+            "enabled": sum(1 for r in rows if r.enabled and r.provider in providers.PROVIDERS),
             "budget": budget,
             # The soonest any model's day turns over; each budget row carries its own.
             "resetInSeconds": min((b["resetInSeconds"] for b in budget), default=None),

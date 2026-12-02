@@ -2,7 +2,6 @@
 
 CLAUDE.md
 /docs/
-/research-notes/
 
 .venv/
 node_modules/
@@ -14,5 +13,12 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 *.tsbuildinfo
+
+# Desktop app (Tauri): build output, generated schemas, and the uv each build bundles.
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/src-tauri/binaries/
+# The browser's Fast Expression parser builds here; its .wasm is committed to the frontend.
+crates/fastexpr/target/
 
 /docker-compose.yml

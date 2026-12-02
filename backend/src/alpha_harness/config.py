@@ -10,9 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-# Not a setting: the sign-in screen sends the password here, so no file may redirect it.
-BRAIN_API_BASE = "https://api.worldquantbrain.com"
-
 #: An address the app is also served at through a reverse proxy, ``https://harness.example.com``.
 #: The app has no login of its own, so whatever answers at that address must ask for one.
 PUBLIC_ORIGIN_VARIABLE = "ALPHA_HARNESS_ORIGIN"
@@ -50,25 +47,21 @@ def _public_address() -> tuple[frozenset[str], frozenset[str]]:
 
 _PUBLIC_ORIGINS, _PUBLIC_HOSTS = _public_address()
 
-#: The pages that may open the telemetry socket: the Vite dev server, the built UI the
-#: backend serves itself, and the public address when one is set.
-ALLOWED_ORIGINS = (
-    frozenset(
-        {
-            "http://localhost:5173",
-            "http://127.0.0.1:5173",
-            "http://localhost:8000",
-            "http://127.0.0.1:8000",
-        }
-    )
-    | _PUBLIC_ORIGINS
-)
+#: The pages besides the backend's own that may open the telemetry socket: the Vite dev server,
+#: and the public address when one is set. The built UI is accepted as the backend's own page
+#: on whatever port it serves (``api/ws.py``).
+#: 8000 is not listed: when the app has moved off it, another program holds it.
+ALLOWED_ORIGINS = frozenset({"http://localhost:5173", "http://127.0.0.1:5173"}) | _PUBLIC_ORIGINS
 #: The names a request may address the app by.
 ALLOWED_HOSTS = frozenset({"localhost", "127.0.0.1"}) | _PUBLIC_HOSTS
 
 
 #: Home-relative. Must stay on native ext4 — see CLAUDE.md.
 DATA_DIR = Path.home().joinpath(".alpha-harness").resolve()
+#: Owner-only on POSIX. Not on Windows: Python 3.13+ turns 0o700 into an access list of its
+#: own that stops the folder inheriting the profile's, and the profile's already admits only
+#: this account, SYSTEM and Administrators.
+PRIVATE_DIR_MODE = 0o777 if os.name == "nt" else 0o700
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,4 +86,4 @@ class Settings:
         return self.data_dir / "key"
 
     def ensure_data_dir(self) -> None:
-        self.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.data_dir.mkdir(mode=PRIVATE_DIR_MODE, parents=True, exist_ok=True)

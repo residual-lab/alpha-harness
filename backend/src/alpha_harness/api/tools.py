@@ -2,33 +2,61 @@
 
 The Settings Sampler re-runs one proven expression everywhere BRAIN will accept it. The
 Correlation Breaker does the opposite — it holds the settings still and re-shapes the
-expression, for an Alpha the platform says is already in the production pool. The
-Submission Planner then decides which of the results are worth submitting, and in what order.
-Neither simulates on its own: previews only read, and queueing hands work to the scheduler
-like any lab.
+expression, for an Alpha the platform says is already in the production pool. Neither
+simulates on its own: previews only read, and queueing hands work to the scheduler like any
+lab.
 """
 
-import asyncio
-import json
-from typing import Any, Literal, Self
+import re
+from typing import Annotated, Any, Literal, Self
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
-from ..brain.schemas import REGION_AGNOSTIC_REGION
-from ..db.models import Submission, Trial, TrialState, utcnow
-from ..engine.packer import MAX_BATCH
-from ..engine.slots import DEFAULT_SLOTS
+from ..brain.platform import (
+    DEFAULT_TRUNCATION,
+    MAX_DECAY,
+    MULTI_SIMULATION_SIZE,
+    REGION_AGNOSTIC_REGION,
+    SIMULATION_SLOTS,
+    TEST_PERIOD_PATTERN,
+)
+from ..brain.schemas import QUICK_MODE
+from ..db.models import Study, Trial, TrialState, utcnow
 from ..labs.launch import NO_NEUTRALIZATION, AddedTask, add_study
-from ..labs.params import CORRELATION_BREAKER, SETTINGS_SAMPLER, BreakerParams, SettingsParams
+from ..labs.params import (
+    CORRELATION_BREAKER,
+    FIELDS_SAMPLER,
+    PASTE_ALPHAS,
+    SETTINGS_SAMPLER,
+    BreakerParams,
+    FieldsSamplerParams,
+    PasteParams,
+    SettingsParams,
+)
+from ..labs.search import MAX_SIMULATIONS
 from ..schemas import Out
-from ..tools import correlation_breaker, settings_sampler, submission_planner
-from ..vault.yields import checks_of, verdict
+from ..tools import correlation_breaker, fields_sampler, paste_alphas, settings_sampler
 from .deps import State, refuse
+from .portfolio import CopiedAlphas, copied_alphas
 from .vault import AlphaSettings
 
 router = APIRouter(prefix="/api/tools", tags=["tools"])
+
+
+def alpha_id_of(text: str) -> str:
+    """An Alpha ID as typed, or a plain refusal: an expression pasted here would reach BRAIN
+    as ``GET /alphas/<expression>`` and come back as "not found"."""
+    alpha_id = text.strip()
+    if not re.fullmatch(r"[A-Za-z0-9]{1,64}", alpha_id):
+        raise refuse(
+            422,
+            "not_an_alpha_id",
+            "That looks like an expression, not an Alpha ID. Paste the Alpha's ID or its BRAIN "
+            "link here; to try an expression at other settings, use the Settings Sampler.",
+        )
+    return alpha_id
 
 
 class Pair(Out):
@@ -101,19 +129,17 @@ class SettingsPlan(Out):
 class PreviewRequest(BaseModel):
     """An Alpha to read, or a bare expression with the decay and truncation to hold it at."""
 
-    alpha_id: str = Field(default="", max_length=64, alias="alphaId")
+    alpha_id: str = Field(default="", max_length=10_000, alias="alphaId")
     expression: str | None = Field(default=None, max_length=20_000)
     #: Each one left out keeps the source Alpha's own value, or the platform default when
     #: there is no Alpha.
-    decay: int | None = Field(default=None, ge=0, le=512)
+    decay: int | None = Field(default=None, ge=0, le=MAX_DECAY)
     truncation: float | None = Field(default=None, ge=0, le=1)
     pasteurization: Literal["ON", "OFF"] | None = None
     nan_handling: Literal["ON", "OFF"] | None = Field(default=None, alias="nanHandling")
     #: ``P{years}Y{months}M0D``, the shape BRAIN's own field takes; its bounds are
     #: ``P0Y0M0D`` to ``P6Y0M0D``.
-    test_period: str | None = Field(
-        default=None, alias="testPeriod", pattern=r"^P[0-6]Y(?:[0-9]|1[01])M0D$"
-    )
+    test_period: str | None = Field(default=None, alias="testPeriod", pattern=TEST_PERIOD_PATTERN)
 
     model_config = {"populate_by_name": True}
 
@@ -126,7 +152,7 @@ class PreviewRequest(BaseModel):
     async def plan(self, state: Any) -> dict[str, Any]:
         return await settings_sampler.plan(
             state,
-            self.alpha_id.strip(),
+            alpha_id_of(self.alpha_id) if self.alpha_id.strip() else "",
             expression=self.expression.strip() if self.expression else None,
             decay=self.decay,
             truncation=self.truncation,
@@ -165,13 +191,20 @@ class SampleRequest(PreviewRequest):
     pairs: list[PairPick] = Field(default_factory=list, max_length=4)
     #: Bounded by the engine rather than by ``search.MAX_CORES``, which is the labs' own cap.
     #: The real ceiling is the engine's slot count, checked in the route where it is known.
-    cores: int = Field(default=DEFAULT_SLOTS, ge=1)
+    cores: int = Field(default=SIMULATION_SLOTS, ge=1, le=SIMULATION_SLOTS)
     #: Drop the one combination that is not market neutral -- ``NONE`` neutralization with
     #: neither Max Trade nor Max Position. On by default: those simulations cost the same as
     #: any other and produce an Alpha carrying the market's own direction.
     market_neutral_only: bool = Field(default=True, alias="marketNeutralOnly")
     #: Truncation set per market by the Truncation Agent rather than held at one value.
     truncation_agent: bool = Field(default=False, alias="truncationAgent")
+    #: Every simulation run once at each of these instead of at ``decay`` alone.
+    decays: list[Annotated[int, Field(ge=0, le=MAX_DECAY)]] = Field(
+        default_factory=list[int], max_length=10
+    )
+    #: Off unless asked for, whatever the source Alpha ran with: it slows every simulation, and
+    #: BRAIN keeps its charts for a week.
+    visualization: bool = False
 
 
 @router.post("/settings-sampler/preview")
@@ -188,12 +221,6 @@ async def preview(body: PreviewRequest, state: State) -> SettingsPlan:
 @router.post("/settings-sampler/tasks", status_code=201)
 async def add_task(body: SampleRequest, state: State) -> AddedTask:
     """Add the chosen settings as a background task."""
-    if body.cores > state.engine.slots:
-        raise refuse(
-            422,
-            "too_many_cores",
-            f"The engine has {state.engine.slots} slots, so a task cannot hold {body.cores}.",
-        )
     if not body.neutralizations:
         raise refuse(422, "no_neutralization", NO_NEUTRALIZATION)
     found = await body.plan(state)
@@ -208,7 +235,11 @@ async def add_task(body: SampleRequest, state: State) -> AddedTask:
         if r["region"] != REGION_AGNOSTIC_REGION
         for m in r["markets"]
     }
-    source: dict[str, Any] = {**found["settings"], "expression": found["expression"]}
+    source: dict[str, Any] = {
+        **found["settings"],
+        "expression": found["expression"],
+        "visualization": body.visualization,
+    }
     requests = settings_sampler.expand(
         found["regions"],
         chosen,
@@ -217,6 +248,7 @@ async def add_task(body: SampleRequest, state: State) -> AddedTask:
         source,
         market_neutral_only=body.market_neutral_only,
         truncation_agent=body.truncation_agent,
+        decays=body.decays,
     )
     if not requests:
         raise refuse(
@@ -237,186 +269,27 @@ async def add_task(body: SampleRequest, state: State) -> AddedTask:
             alpha_id=body.alpha_id,
             markets=markets,
             decay=int(found["settings"]["decay"] or 0),
-            truncation=float(found["settings"]["truncation"] or 0.08),
+            decays=sorted(set(body.decays)),
+            truncation=(
+                DEFAULT_TRUNCATION
+                if found["settings"]["truncation"] is None
+                else float(found["settings"]["truncation"])
+            ),
             truncation_agent=body.truncation_agent,
             nan_handling=str(found["settings"]["nanHandling"] or "ON"),
             test_period=str(found["settings"]["testPeriod"] or ""),
+            visualization=body.visualization,
             cores=body.cores,
         ),
         simulations=len(requests),
         # One batch more than the cores can run, so a finished batch is replaced from the
         # queue on the engine's next 2s tick instead of waiting out the scheduler's 5s poll.
         # Measured: without the spare, 29% of this task's slot-time sat idle.
-        batch_size=(body.cores + 1) * MAX_BATCH,
+        batch_size=(body.cores + 1) * MULTI_SIMULATION_SIZE,
         template_source=found["expression"],
         template_name=f"Settings Sampler · {body.alpha_id or 'Expression'}",
         seeds=settings_sampler.seed_trials(requests),
     )
-
-
-# -- Submission Planner ---------------------------------------------------
-
-
-class Pick(Out):
-    alpha_id: str
-    #: On its own, over the whole history. The portfolio beats every one of these.
-    sharpe: float
-    #: Already submitted on BRAIN, so it is carried rather than chosen.
-    submitted: bool
-
-
-class PlannedPortfolio(Out):
-    #: Submittable Alphas the chosen tasks produced.
-    candidates: int
-    #: Of those, already submitted.
-    locked: int
-    #: Chosen but with no stored daily PnL, so they could not be judged.
-    missing: list[str]
-    size: int
-    #: Submit in this order, strongest first.
-    order: list[Pick]
-    #: Combined Sharpe at each size over the training window; the peak sets ``size``.
-    sizes: list[float]
-    train_sharpe: float
-    #: The same portfolio over the last fifth of history, which the search never saw.
-    held_out_sharpe: float
-    #: Combined Sharpe over the whole history.
-    sharpe: float
-    best_single: float
-    #: ``None`` when no pair shared enough history to measure, which is not the same as zero.
-    max_correlation: float | None
-    #: The two Alphas that collision is between, empty when there is nothing to measure.
-    worst_pair: list[str]
-    #: Whether that pair is over the ceiling and admitted by BRAIN's 10% Sharpe rule.
-    escape_used: bool
-    days: int
-    curve: list[float]
-    dates: list[str]
-
-
-class PlanRequest(BaseModel):
-    # The screen plans over every task by default, and an account passes 50 within weeks. The
-    # ids only fill an IN list, so the bound is SQLite's 32,766 parameters, not the search.
-    task_ids: list[int] = Field(min_length=1, max_length=10_000, alias="taskIds")
-
-    model_config = {"populate_by_name": True}
-
-
-class SubmittedRequest(BaseModel):
-    alpha_id: str = Field(min_length=1, max_length=64, alias="alphaId")
-    submitted: bool
-
-    model_config = {"populate_by_name": True}
-
-
-async def _candidates(state: State, task_ids: list[int]) -> tuple[list[str], set[str], int]:
-    """Every submittable Alpha those tasks produced, which are marked submitted, and how many
-    BRAIN has not finished judging.
-
-    Reads the frozen ``Trial.result`` rather than the vault: that is where a task's own view
-    of its Alphas lives, and it is what the Tasks screen already shows.
-
-    Judged the vault's way, not the Tasks screen's. ``labs.study.submittable`` answers "has
-    anything refused this yet", which is right for a list that fills in as checks resolve --
-    but a submission is permanent, and a check still ``PENDING`` is not agreement. So the
-    strict reading is used here, and the ones still being judged are counted rather than
-    dropped, because "not submittable" and "not judged yet" are different news.
-    """
-    async with state.db.session() as session:
-        # Two columns, not whole rows: a sweep's trials carry their expression, settings and
-        # distributions, and none of that is read here.
-        rows = (
-            await session.execute(
-                select(Trial.alpha_id, Trial.result).where(
-                    Trial.study_id.in_(task_ids),
-                    Trial.state == TrialState.COMPLETE,
-                    Trial.alpha_id.is_not(None),
-                )
-            )
-        ).all()
-        marked = {str(a) for a in (await session.scalars(select(Submission.alpha_id))).all()}
-
-    # The vault holds the checks BRAIN has since finished; a trial's copy is frozen at
-    # simulation time, still PENDING on the correlation checks, and only stands in for an
-    # Alpha the vault does not hold.
-    stored = await state.alphas.by_ids(list({str(a) for a, _ in rows}))
-    found: list[str] = []
-    seen: set[str] = set()
-    pending = 0
-    for alpha_id, result in rows:
-        found_id = str(alpha_id)
-        if found_id in seen:
-            continue
-        seen.add(found_id)
-        row = stored.get(found_id) or {}
-        checks = row.get("checks") or json.dumps((result or {}).get("checks") or [])
-        judged = verdict(checks_of(checks), row.get("simulation_mode"))
-        if judged == "submittable":
-            found.append(found_id)
-        elif judged == "pending":
-            pending += 1
-    return found, marked, pending
-
-
-@router.post("/submission-planner/plan")
-async def plan_submissions(body: PlanRequest, state: State) -> PlannedPortfolio:
-    """Which Alphas to submit and in what order.
-
-    The search is a few seconds of numpy over every pair, so it runs off the event loop.
-    """
-    alpha_ids, marked, pending = await _candidates(state, body.task_ids)
-    if not alpha_ids:
-        raise refuse(
-            422,
-            "no_candidates",
-            f"BRAIN is still checking {pending} of those Alphas. Nothing is refused yet, so "
-            "try again once the checks resolve."
-            if pending
-            else "Those tasks produced no submittable Alphas, so there is nothing to plan.",
-        )
-    # Every submission on the account, not just the ones these tasks produced. BRAIN measures
-    # the ceiling against all of them, so a plan that ignores one is a plan it will refuse.
-    locked_ids = sorted(marked)
-    days = await state.alphas.daily_pnl(list(dict.fromkeys([*alpha_ids, *locked_ids])))
-    found = await asyncio.to_thread(submission_planner.plan, days, alpha_ids, locked_ids=locked_ids)
-    if not found["size"]:
-        raise refuse(422, *_why(found, len(alpha_ids)))
-    return PlannedPortfolio.model_validate(found)
-
-
-def _why(found: dict[str, Any], candidates: int) -> tuple[str, str]:
-    """Why no plan came back. Every one of these used to read as "nothing to plan yet"."""
-    match found.get("reason"):
-        case "short_history":
-            return (
-                "short_history",
-                f"These Alphas share {found.get('days', 0)} trading days of PnL. Judging a "
-                "portfolio needs 1250 -- a thousand to choose its size on and 250 held back to "
-                "check that size against.",
-            )
-        case "nothing_legal":
-            return (
-                "nothing_legal",
-                "Every candidate correlates at 0.50 or above with an Alpha you have already "
-                "submitted, and none beats the one it collides with by the 10% BRAIN wants.",
-            )
-        case _:
-            return (
-                "too_few",
-                f"{candidates} Alphas had stored daily PnL, and a portfolio needs at least two. "
-                "Download their PnL in the Pool first.",
-            )
-
-
-@router.post("/submission-planner/submitted", status_code=204)
-async def mark_submitted(body: SubmittedRequest, state: State) -> None:
-    """Record that an Alpha was submitted on BRAIN, so later plans treat it as permanent."""
-    async with state.db.session() as session:
-        if body.submitted:
-            await session.merge(Submission(alpha_id=body.alpha_id, submitted_at=utcnow()))
-        else:
-            await session.execute(delete(Submission).where(Submission.alpha_id == body.alpha_id))
-        await session.commit()
 
 
 # --- Correlation Breaker ----------------------------------------------------
@@ -425,6 +298,8 @@ async def mark_submitted(body: SubmittedRequest, state: State) -> None:
 class BreakerRecipe(Out):
     id: str
     name: str
+    #: Written by the consultant, kept on this computer, rather than built in.
+    custom: bool = False
     why: str
     #: What it costs, when it costs something worth knowing before running it.
     caution: str
@@ -437,6 +312,15 @@ class BreakerRecipe(Out):
     data_fields: int
     #: For a Power Pool Alpha, the limit this re-shape would cross; empty when none is.
     over_power_pool: str
+    #: For a single dataset Alpha, the fields of other datasets this re-shape reads, which
+    #: would cost it that classification; empty when none do.
+    over_single_dataset: str = ""
+    #: This account's runs of it whose Production Correlation BRAIN has settled, and of those
+    #: the ones that passed it and stayed submittable.
+    judged: int = 0
+    worked: int = 0
+    #: Run often enough here without once working that it starts unticked.
+    gave_up: bool = False
 
 
 class BreakerPlan(Out):
@@ -450,6 +334,9 @@ class BreakerPlan(Out):
     correlation: dict[str, Any] | None
     #: BRAIN judges it as a Power Pool Alpha, so its re-shapes are held to the pool's limits.
     power_pool: bool
+    #: BRAIN classes it a Single Data Set Alpha, so a re-shape reading another dataset is
+    #: flagged.
+    single_dataset: bool = False
     #: The source expression's own counts; null when it could not be read.
     operators: int | None
     data_fields: int | None
@@ -457,13 +344,30 @@ class BreakerPlan(Out):
     problems: list[str]
 
 
+class CustomReshape(BaseModel):
+    """A re-shape the consultant wrote around ``alpha``, or a built-in one edited."""
+
+    #: The card's own id, which the recipe is chosen by as ``custom:{id}``.
+    id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    # Kept loose: a blank or overlong one is refused on its own card, which stays there to fix.
+    name: str = Field(max_length=10_000)
+    code: str = Field(max_length=100_000)
+
+
 class BreakerRequest(BaseModel):
-    alpha_id: str = Field(min_length=1, max_length=64, alias="alphaId")
+    alpha_id: str = Field(min_length=1, max_length=10_000, alias="alphaId")
     #: Which recipes to run; empty means every one the plan offers.
-    recipes: list[str] = Field(default_factory=list, max_length=50)
-    cores: int = Field(default=DEFAULT_SLOTS, ge=1)
+    recipes: list[str] = Field(default_factory=list, max_length=100)
+    #: Re-shapes of the consultant's own, offered beside the built-in ones.
+    custom: list[CustomReshape] = Field(default_factory=list, max_length=50)
+    cores: int = Field(default=SIMULATION_SLOTS, ge=1, le=SIMULATION_SLOTS)
 
     model_config = {"populate_by_name": True}
+
+    def plan(self, state: Any) -> Any:
+        return correlation_breaker.plan(
+            state, alpha_id_of(self.alpha_id), [(c.id, c.name.strip(), c.code) for c in self.custom]
+        )
 
 
 @router.post("/correlation-breaker/preview")
@@ -472,19 +376,13 @@ async def breaker_preview(body: BreakerRequest, state: State) -> BreakerPlan:
 
     Free: reads the Alpha and the catalog, simulates nothing.
     """
-    return BreakerPlan.model_validate(await correlation_breaker.plan(state, body.alpha_id.strip()))
+    return BreakerPlan.model_validate(await body.plan(state))
 
 
 @router.post("/correlation-breaker/tasks")
 async def breaker_task(body: BreakerRequest, state: State) -> AddedTask:
     """Queue one simulation per chosen recipe, every one at the Alpha's own settings."""
-    if body.cores > state.engine.slots:
-        raise refuse(
-            422,
-            "too_many_cores",
-            f"The engine has {state.engine.slots} slots, so a task cannot hold {body.cores}.",
-        )
-    found = await correlation_breaker.plan(state, body.alpha_id.strip())
+    found = await body.plan(state)
     if found["problems"]:
         raise refuse(422, "correlation_breaker_blocked", found["problems"][0])
 
@@ -514,13 +412,350 @@ async def breaker_task(body: BreakerRequest, state: State) -> AddedTask:
             universe=str(settings["universe"] or ""),
             neutralization=str(settings["neutralization"] or ""),
             decay=int(settings["decay"] or 0),
-            truncation=float(settings["truncation"] or 0.08),
+            truncation=(
+                DEFAULT_TRUNCATION
+                if settings["truncation"] is None
+                else float(settings["truncation"])
+            ),
             recipes=[r.id for r in chosen],
             cores=body.cores,
         ),
         simulations=len(requests),
-        batch_size=(body.cores + 1) * MAX_BATCH,
+        batch_size=(body.cores + 1) * MULTI_SIMULATION_SIZE,
         template_source=found["expression"],
         template_name=f"Correlation Breaker · {body.alpha_id}",
         seeds=settings_sampler.seed_trials(requests),
+    )
+
+
+# -- Fields Sampler ------------------------------------------------------------
+
+
+class SwapCandidate(Out):
+    field: str
+    dataset: str
+    #: Where Similar found it: ``dataset``, ``subcategory``, ``category`` or ``market``;
+    #: ``bucket`` for Buckets, whose list is in pick order.
+    tier: str
+    coverage: float | None
+
+
+class FieldSlot(Out):
+    #: A data field the Alpha reads.
+    field: str
+    #: What it can be swapped for, in the order they would run.
+    candidates: list[SwapCandidate]
+    #: Why it has none; empty when it has some.
+    problem: str
+
+
+class SwapCount(Out):
+    field: str
+    count: int
+
+
+class ProvenSettings(Out):
+    """Another set of settings the same expression is submitted at."""
+
+    alpha_id: str
+    status: str | None
+    settings: AlphaSettings
+    raw_settings: dict[str, Any]
+    setting_labels: dict[str, str]
+    #: Each of the Alpha's fields, with how many swaps it has in this market.
+    swaps: list[SwapCount]
+
+
+class FieldsPlan(Out):
+    alpha_id: str
+    expression: str
+    #: What every simulation runs at: the source Alpha's own, never varied.
+    settings: AlphaSettings
+    #: Every simulation setting the Alpha has, as BRAIN names them, and each chosen one by
+    #: BRAIN's label for it: all shown, none editable.
+    raw_settings: dict[str, Any]
+    setting_labels: dict[str, str]
+    slots: list[FieldSlot]
+    #: The same expression's other submitted Alphas, each at its own settings.
+    others: list[ProvenSettings]
+    #: Whether it reads several fields of one dataset, so Buckets can swap them together.
+    bucketable: bool
+    problems: list[str]
+
+
+class FieldsRequest(BaseModel):
+    alpha_id: str = Field(min_length=1, max_length=10_000, alias="alphaId")
+    mode: fields_sampler.Mode = "sweep"
+    #: Similar: the most fields taken from each tier. Buckets: the picks from each bucket.
+    k: int = Field(default=10, ge=1, le=50)
+    #: Which of the Alpha's fields to swap first; empty means every one.
+    fields: list[str] = Field(default_factory=list, max_length=50)
+    #: Other Alphas of the same expression whose settings each swap also runs at.
+    alphas: list[str] = Field(default_factory=list, max_length=50)
+    #: Every simulation the task may run, the winners' sweeps included; none set is no limit.
+    #: Under the first sweep, only that many of it run, and nothing is left to grow from.
+    budget: int | None = Field(default=None, ge=1, le=MAX_SIMULATIONS)
+    cores: int = Field(default=SIMULATION_SLOTS, ge=1, le=SIMULATION_SLOTS)
+
+    model_config = {"populate_by_name": True}
+
+
+@router.post("/fields-sampler/preview")
+async def fields_preview(body: FieldsRequest, state: State) -> FieldsPlan:
+    """The Alpha, the settings it holds, and what each of its fields could be swapped for.
+
+    Free: reads the Alpha and the catalog, simulates nothing.
+    """
+    found = await fields_sampler.plan(state, alpha_id_of(body.alpha_id), body.mode, body.k)
+    return FieldsPlan.model_validate(found)
+
+
+@router.post("/fields-sampler/tasks")
+async def fields_task(body: FieldsRequest, state: State) -> AddedTask:
+    """Queue the chosen fields' swaps, and let every winner be swept the same way after."""
+    return await add_study(state, now=utcnow(), **await fields_task_args(body, state))
+
+
+async def fields_task_args(body: FieldsRequest, state: Any) -> dict[str, Any]:
+    """What :func:`add_study` stores for these swaps, refused as adding them would be. Nothing
+    is written, so a caller can plan several tasks before adding any."""
+    found = await fields_sampler.plan(state, alpha_id_of(body.alpha_id), body.mode, body.k)
+    if found["problems"]:
+        raise refuse(422, "fields_sampler_blocked", found["problems"][0])
+    wanted = set(body.fields)
+    fields = [s["field"] for s in found["slots"] if not wanted or s["field"] in wanted]
+    include = set(body.alphas)
+    sources = [found["rawSettings"]] + [
+        o["rawSettings"] for o in found["others"] if o["alphaId"] in include
+    ]
+    bucketed = body.mode == fields_sampler.BUCKETS
+    if bucketed:
+        # Every field changes at once, so every field is in the grid.
+        fields = [s["field"] for s in found["slots"]]
+    seen: set[fields_sampler.Identity] = set()
+    groups = []
+    for held in sources:
+        swaps = await fields_sampler.swaps_at(state.queries, held, fields, body.mode, body.k)
+        groups.append(
+            fields_sampler.grid(found["expression"], held, swaps, body.k, seen)
+            if bucketed
+            else fields_sampler.variants(found["expression"], held, swaps, seen)
+        )
+    chosen = fields_sampler.taking_turns(groups, MULTI_SIMULATION_SIZE)
+    if not chosen:
+        raise refuse(422, "no_simulations", "Nothing to run: no chosen field has a swap.")
+    # None set runs until no passing swap leads anywhere new. A Sweep of one field leads
+    # nowhere: a winner's sweep is the same dataset again, so the first sweep is the task.
+    # Buckets grows no tree, so its grid is the task too, whatever budget was asked for.
+    one_sweep = body.mode == fields_sampler.SWEEP and len(found["slots"]) == 1
+    budget = min(
+        body.budget or MAX_SIMULATIONS, len(chosen) if one_sweep or bucketed else MAX_SIMULATIONS
+    )
+    # A budget under the first sweep runs its best-covered swaps, every field taking turns.
+    chosen = chosen[:budget]
+    settings = found["settings"]
+    return {
+        "sampler": FIELDS_SAMPLER,
+        "params": FieldsSamplerParams(
+            region=str(settings["region"] or ""),
+            delay=int(settings["delay"] or 0),
+            alpha_id=body.alpha_id,
+            universe=str(settings["universe"] or ""),
+            neutralization=str(settings["neutralization"] or ""),
+            decay=int(settings["decay"] or 0),
+            truncation=(
+                DEFAULT_TRUNCATION
+                if settings["truncation"] is None
+                else float(settings["truncation"])
+            ),
+            mode=body.mode,
+            k=body.k,
+            fields=fields,
+            alphas=[o["alphaId"] for o in found["others"] if o["alphaId"] in include],
+            cores=body.cores,
+        ),
+        "simulations": budget,
+        "batch_size": (body.cores + 1) * MULTI_SIMULATION_SIZE,
+        "template_source": found["expression"],
+        "template_name": f"Fields Sampler · {body.alpha_id}"
+        + (f" +{len(sources) - 1}" if len(sources) > 1 else ""),
+        "seeds": fields_sampler.seed_trials(chosen),
+    }
+
+
+# -- Paste Alphas --------------------------------------------------------------
+
+
+class PasteRequest(BaseModel):
+    #: An LLM's output: each Alpha an ``Alpha Expression:`` with its settings below it.
+    text: str = Field(min_length=1, max_length=2_000_000)
+    cores: int = Field(default=SIMULATION_SLOTS, ge=1, le=SIMULATION_SLOTS)
+
+
+class PastedAlpha(Out):
+    #: Its place in the pasted text, from 1.
+    number: int
+    expression: str
+    #: By BRAIN's names, as they will be sent.
+    settings: dict[str, Any]
+    #: Each chosen setting by BRAIN's label for it, e.g. ``Slow Factors`` for ``SLOW``.
+    labels: dict[str, str]
+    #: Dataset Categories it reads, grouping fields aside: over 2, BRAIN counts it toward no
+    #: Genius pyramid.
+    categories: list[str]
+    #: Titles of the settings it left out, which take BRAIN's default.
+    defaulted: list[str]
+    #: Why it cannot run; empty when it can.
+    problems: list[str]
+    #: The earlier Alpha it repeats exactly, which runs once for both.
+    duplicate_of: int | None
+
+
+class PastePlan(Out):
+    alphas: list[PastedAlpha]
+    #: Simulations it would queue: every Alpha that can run, once.
+    simulations: int
+    #: The Multi-Simulations those fill.
+    batches: int
+    max_cores: int
+    problems: list[str]
+
+
+async def _paste_plan(state: Any, text: str) -> dict[str, Any]:
+    metadata = state.metadata
+    schema = await metadata.cached_settings_schema() or await metadata.refresh_metadata()
+    found = paste_alphas.plan(schema, text)
+    problems: list[str] = []
+    if not found["alphas"]:
+        problems.append('No Alpha found. Each one starts with a line reading "Alpha Expression:".')
+    elif not found["requests"]:
+        problems.append("None of the pasted Alphas can run as written.")
+    elif len(found["requests"]) > MAX_SIMULATIONS:
+        problems.append(f"At most {MAX_SIMULATIONS:,} Alphas can run in one task.")
+    # Read where each Alpha runs: a field's dataset can differ between regions.
+    read = {a["number"]: paste_alphas.fields_of(a["expression"]) for a in found["alphas"]}
+    regions = {str(a["settings"].get("region")) for a in found["alphas"]}
+    described = {
+        region: await state.queries.described(
+            sorted(
+                {
+                    f
+                    for a in found["alphas"]
+                    if a["settings"].get("region") == region
+                    for f in read[a["number"]]
+                }
+            ),
+            region,
+        )
+        for region in regions
+    }
+    for a in found["alphas"]:
+        known = described[str(a["settings"].get("region"))]
+        a["categories"] = sorted(
+            {str(c) for f in read[a["number"]] if (c := (known.get(f) or {}).get("category_name"))}
+        )
+    return found | {"problems": problems}
+
+
+@router.post("/paste-alphas/preview")
+async def paste_preview(body: PasteRequest, state: State) -> PastePlan:
+    """Every Alpha in the pasted text, its settings resolved. Free: simulates nothing."""
+    found = await _paste_plan(state, body.text)
+    return PastePlan.model_validate(
+        found | {"simulations": len(found["requests"]), "maxCores": state.engine.slots}
+    )
+
+
+@router.post("/paste-alphas/tasks", status_code=201)
+async def paste_task(body: PasteRequest, state: State) -> AddedTask:
+    """Queue every pasted Alpha that can run, ordered to finish soonest."""
+    found = await _paste_plan(state, body.text)
+    if found["problems"]:
+        raise refuse(422, "paste_alphas_blocked", found["problems"][0])
+    requests = found["requests"]
+    first = requests[0].settings
+    return await add_study(
+        state,
+        now=utcnow(),
+        sampler=PASTE_ALPHAS,
+        params=PasteParams(
+            region=first.region,
+            delay=first.delay,
+            markets=len({markets_of(r) for r in requests}),
+            cores=body.cores,
+        ),
+        simulations=len(requests),
+        batch_size=(body.cores + 1) * MULTI_SIMULATION_SIZE,
+        # The output as pasted, so the task keeps what it was asked to run.
+        template_source=body.text,
+        template_name=f"Paste Alphas · {len(requests)} Alphas",
+        seeds=settings_sampler.seed_trials(requests),
+    )
+
+
+def markets_of(request: Any) -> tuple[str, int, str]:
+    return request.settings.region, request.settings.delay, request.settings.universe
+
+
+class PasteResults(CopiedAlphas):
+    #: Alphas in the text, simulations that failed, and ones not back yet.
+    alphas: int
+    failed: int
+    waiting: int
+    #: Alphas whose PnL is still downloading: their K-Ratio and correlations read "—".
+    downloading: int
+
+
+@router.post("/paste-alphas/tasks/{task_id}/copy")
+async def paste_copy(task_id: int, state: State) -> PasteResults:
+    """The task's results as Copy Alphas writes them, each with its checks, then the
+    simulations that failed with BRAIN's reason. No glossaries: the LLM already has them."""
+    async with state.db.session() as session:
+        row = await session.get(Study, task_id)
+        if row is None or row.sampler != PASTE_ALPHAS:
+            raise refuse(404, "not_found", "No Paste Alphas task with that id.")
+        trials = (
+            await session.scalars(
+                select(Trial).where(Trial.study_id == task_id).order_by(Trial.number)
+            )
+        ).all()
+    # A Quick Alpha that passed is run again in Full; the Full one is what BRAIN submits.
+    full_runs = {
+        int(t.params["fullOf"]): t for t in trials if (t.params or {}).get("fullOf") is not None
+    }
+    alpha_ids: list[str] = []
+    failures: list[dict[str, Any]] = []
+    waiting = 0
+    for trial in trials:
+        if (trial.params or {}).get("fullOf") is not None:
+            continue
+        full = full_runs.get(trial.number)
+        alpha_id = (full.alpha_id if full is not None else None) or trial.alpha_id
+        if alpha_id:
+            alpha_ids.append(alpha_id)
+        elif trial.state == TrialState.FAIL:
+            failures.append(
+                {"expression": trial.expression, "settings": trial.settings, "error": trial.message}
+            )
+        elif trial.state != TrialState.PRUNED or trial.message == settings_sampler.PENDING_SEND:
+            waiting += 1
+    stored = await state.alphas.by_ids(alpha_ids)
+    lacking = [
+        a
+        for a in await state.alphas.lacking_series(alpha_ids)
+        # A region-agnostic Alpha has no PnL of its own to download, and a Quick one is never
+        # downloaded: its Full run, when it passes, is the one copied.
+        if (stored.get(a) or {}).get("region") != REGION_AGNOSTIC_REGION
+        and (stored.get(a) or {}).get("simulation_mode") != QUICK_MODE
+    ]
+    state.backfill.schedule_returns(lacking)
+    # The LLM already holds both glossaries from the Alphas it was first given.
+    copied = await copied_alphas(state, alpha_ids, glossaries=False, failures=failures)
+    return PasteResults(
+        text=copied.text,
+        unsynced=copied.unsynced,
+        alphas=len(alpha_ids),
+        failed=len(failures),
+        waiting=waiting,
+        downloading=len(lacking),
     )

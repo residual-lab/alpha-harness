@@ -6,8 +6,8 @@ may simply not exist in EUR/delay-0. Storing one row per field *per tuple* is wh
 "which fields are in both delays" a single query later.
 
 ``GET /data-fields`` at ``version=3.0`` with all four scope parameters returns a whole
-scope in one response. Datasets are paged; categories are one request and do not depend
-on the scope.
+scope in one response. Datasets are paged. Categories need no read of their own: every field
+names its category and subcategory.
 """
 
 import asyncio
@@ -21,8 +21,10 @@ import structlog
 from sqlalchemy import select, update
 
 from ..brain.errors import BrainError
-from ..brain.schemas import REGION_AGNOSTIC_REGION, BulkField, FieldRef
-from ..db.duck import CATEGORY_COLUMNS, DATASET_COLUMNS, CatalogUnusableError
+from ..brain.platform import INSTRUMENT_TYPE, REGION_AGNOSTIC_REGION
+from ..brain.schemas import BulkField, FieldRef
+from ..brain.settings_schema import valid_values
+from ..db.duck import DATASET_COLUMNS, FIELD_COLUMNS, CatalogUnusableError
 from ..db.models import SyncRun, SyncStatus, utcnow
 from . import search
 from .queries import scope_label
@@ -32,7 +34,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from ..brain.endpoints import BrainEndpoints
-    from ..brain.schemas import DataCategory, DataSet
+    from ..brain.schemas import DataSet
     from ..db.duck import Catalog
     from ..db.sqlite import Database
     from ..tasks import Task, TaskRegistry
@@ -95,7 +97,26 @@ class SyncTarget:
 
 
 #: The run row that stands for a whole-catalog sync rather than one scope.
-ALL_TARGET = SyncTarget("EQUITY", "*", -1, "*")
+ALL_TARGET = SyncTarget(INSTRUMENT_TYPE, "*", -1, "*")
+
+#: The market a first sync downloads before any other: the Dashboard's, so a first task can
+#: run while the rest arrive.
+STARTER = SyncTarget(INSTRUMENT_TYPE, "USA", 1, "TOP3000")
+
+
+def offered_markets(schema: dict[str, Any]) -> list[SyncTarget]:
+    """Every EQUITY market the account can simulate, read off BRAIN's own settings schema, so
+    a new region or universe is picked up without a code change."""
+    # EQUITY only, the one instrument type the Data Explorer offers.
+    base: dict[str, Any] = {"instrumentType": INSTRUMENT_TYPE}
+    return [
+        SyncTarget(
+            instrument_type=INSTRUMENT_TYPE, region=region, delay=int(delay), universe=universe
+        )
+        for region in valid_values(schema, "region", base)
+        for delay in valid_values(schema, "delay", {**base, "region": region})
+        for universe in valid_values(schema, "universe", {**base, "region": region, "delay": delay})
+    ]
 
 
 class CatalogSync:
@@ -126,14 +147,16 @@ class CatalogSync:
 
     # -- public API ------------------------------------------------------
 
-    async def start_all(self, targets: list[SyncTarget]) -> dict[str, Any]:
+    async def start_all(
+        self, targets: list[SyncTarget], *, first: SyncTarget | None = None
+    ) -> dict[str, Any]:
         """Download every scope in the background and return its progress immediately.
 
         One run row stands for the whole download, so there is one progress feed and one
         cancel. Every market runs its own pipeline at once: its fields first (with dataset
-        and category rows derived from them, so it is browsable immediately), then BRAIN's
-        full dataset and category records. A market that fails is noted and skipped rather
-        than ending the sync.
+        rows derived from them, so it is browsable immediately), then BRAIN's full dataset
+        records. A market that fails is noted and skipped rather than ending the sync.
+        ``first`` fetches its fields alone before any other market starts.
         """
         for run_id in list(self._all):
             if run_id in self._tasks:
@@ -164,7 +187,7 @@ class CatalogSync:
             "catalog-sync", "Downloading BRAIN Data Fields", runId=run.id
         )
         task = asyncio.create_task(
-            self._guarded(run.id, ALL_LABEL, self._crawl_all(run.id, targets, cancel)),
+            self._guarded(run.id, ALL_LABEL, self._crawl_all(run.id, targets, cancel, first)),
             name=f"sync-all-{run.id}",
         )
         self._tasks[run.id] = task
@@ -176,6 +199,19 @@ class CatalogSync:
 
         task.add_done_callback(_done)
         return self._payload(run)
+
+    async def first_wanted(self) -> bool:
+        """Whether the catalog's first download should start by itself: nothing is stored,
+        nothing is downloading, and this empty catalog has not been tried already.
+
+        A try that failed or was cancelled is not repeated: the Sync screen says why it stopped,
+        and its button starts the next one.
+        """
+        if self._tasks or await self.catalog.scalar("SELECT 1 FROM data_field LIMIT 1"):
+            return False
+        last = await self.runs(limit=1)
+        # A finished sync and nothing stored: the catalog was deleted since, so this one is new.
+        return not last or last[0].status == SyncStatus.COMPLETE
 
     async def reset_interrupted(self) -> int:
         """Mark runs left RUNNING by a crash as FAILED, so they stop reading as in progress.
@@ -295,7 +331,7 @@ class CatalogSync:
         if target.region != REGION_AGNOSTIC_REGION:
             return await self.endpoints.list_data_fields_all(**target.params)
 
-        # Region ALL refuses an unlimited read and stops answering past 10,000 of the ~28,000
+        # Region ALL answers an unlimited read with nothing and stops past 10,000 of the ~28,000
         # fields it holds, so it is read one dataset at a time. Hundreds of requests, hence
         # the running count: a market that reports nothing for ten minutes looks hung.
         datasets = await _shared_datasets(bulk_datasets, target)
@@ -336,40 +372,49 @@ class CatalogSync:
         return out
 
     async def _crawl_all(
-        self, run_id: int, targets: list[SyncTarget], cancel: asyncio.Event
+        self,
+        run_id: int,
+        targets: list[SyncTarget],
+        cancel: asyncio.Event,
+        first: SyncTarget | None = None,
     ) -> None:
         progress = self._all[run_id]
-        totals = {"fields": 0, "datasets": 0, "categories": 0}
+        totals = {"fields": 0, "datasets": 0}
         synced: list[SyncTarget] = []
         # Bounds how many markets hold a full field payload in memory at once.
         gate = asyncio.Semaphore(ALL_CONCURRENCY)
-        # The taxonomy is the same for every scope, so it is read once. Locked because up
-        # to ``ALL_CONCURRENCY`` markets reach this together; held only across the fetch,
-        # so a failure leaves it unset for the next market's retry.
-        taxonomy: list[DataCategory] | None = None
-        taxonomy_lock = asyncio.Lock()
+        # ``first`` has the connection to itself: every other read waits until its fields are
+        # in, or are not coming.
+        lead = asyncio.Event()
+        if first not in targets:
+            lead.set()
+
+        async def all_datasets() -> dict[tuple[str, int, str], list[DataSet]] | None:
+            await lead.wait()
+            return await self._all_datasets(targets)
+
         # One unscoped read serves every market and runs beside the field downloads. Markets
         # never block on it for long: see BULK_DATASETS_WAIT.
-        bulk_datasets = asyncio.create_task(self._all_datasets(targets))
+        bulk_datasets = asyncio.create_task(all_datasets())
 
         async def report() -> None:
             await self._update(
                 run_id,
                 fields_synced=totals["fields"],
                 datasets_synced=totals["datasets"],
-                categories_synced=totals["categories"],
                 error=_failures(progress),
             )
             await self._emit(run_id)
 
-        async def pipeline(target: SyncTarget) -> None:
+        async def fetch(target: SyncTarget) -> bool:
+            """One market's fields, stored: whether they landed."""
             market = progress["markets"][target.label]
             async with gate:
                 _check(cancel)
                 market["state"] = "fetching"
                 await self._emit(run_id)
 
-                async def store() -> tuple[int, int, int]:
+                async def store() -> tuple[int, int]:
                     started = time.perf_counter()
                     raw = await self._fields(target, bulk_datasets, market, run_id, cancel)
                     fetched = time.perf_counter()
@@ -378,32 +423,35 @@ class CatalogSync:
                         raise RuntimeError("BRAIN returned no data fields")
                     now = utcnow()
                     rows = await asyncio.to_thread(_field_rows, raw, target, now)
-                    datasets, categories = await asyncio.to_thread(_derived_rows, raw, target, now)
+                    datasets = await asyncio.to_thread(_dataset_rows, raw, target, now)
+                    table = await asyncio.to_thread(
+                        self.catalog.to_arrow, "data_field", FIELD_COLUMNS, rows
+                    )
+                    # Only the Arrow table waits for the writer: the structs and tuples it came
+                    # from are over four times its size, and eight markets can be waiting.
+                    del raw, rows
                     prepared = time.perf_counter()
                     scope = [target.instrument_type, target.region, target.delay, target.universe]
-                    await self.catalog.replace_fields(scope, rows)
+                    await self.catalog.replace_fields(scope, table)
                     # Placeholders only fill gaps: a re-sync must not blank the Value Score,
                     # Coverage and counts that an earlier details step stored.
                     await self.catalog.upsert(
                         "data_set", DATASET_COLUMNS, datasets, overwrite=False
-                    )
-                    await self.catalog.upsert(
-                        "data_category", CATEGORY_COLUMNS, categories, overwrite=False
                     )
                     # Where a full sync's time goes: BRAIN's response, row building, or the
                     # single-writer DuckDB lock (which also waits on the other scopes' writes).
                     log.info(
                         "sync_all.scope_timing",
                         target=target.label,
-                        fields=len(rows),
+                        fields=len(table),
                         fetch_s=round(fetched - started, 2),
                         prepare_s=round(prepared - fetched, 2),
                         write_s=round(time.perf_counter() - prepared, 2),
                     )
-                    return len(rows), len(datasets), len(categories)
+                    return len(table), len(datasets)
 
                 try:
-                    fields, datasets, categories = await _retry(store, cancel, target.label)
+                    fields, datasets = await _retry(store, cancel, target.label)
                 except SyncCancelled, CatalogUnusableError:
                     # An unusable catalog fails every remaining market the same way.
                     raise
@@ -413,35 +461,22 @@ class CatalogSync:
                     progress["failed"].append(f"{target.label}: {_reason(exc)}")
                     log.warning("sync_all.fields_failed", target=target.label, error=_reason(exc))
                     await report()
-                    return
+                    return False
 
-            # Browsable now; BRAIN's full dataset and category records follow straight away.
+            # Browsable now; BRAIN's full dataset records follow straight away.
             totals["fields"] += fields
             totals["datasets"] += datasets
-            totals["categories"] += categories
             market.update(state="details", fields=fields)
             synced.append(target)
             await report()
+            return True
+
+        async def fill(target: SyncTarget) -> None:
+            """BRAIN's full dataset records, for a market whose fields landed."""
+            market = progress["markets"][target.label]
 
             async def details() -> None:
-                nonlocal taxonomy
                 now = utcnow()
-                async with taxonomy_lock:
-                    if taxonomy is None:
-                        taxonomy = await self.endpoints.list_data_categories()
-                categories = taxonomy
-                category_rows = [
-                    row
-                    for category in categories
-                    for row in (
-                        _category_row(category, None, target, now),
-                        *(
-                            _category_row(sub, category.id, target, now)
-                            for sub in category.subcategories
-                        ),
-                    )
-                ]
-                await self.catalog.upsert("data_category", CATEGORY_COLUMNS, category_rows)
                 datasets = await _shared_datasets(bulk_datasets, target)
                 if datasets is None:
                     # Counted per run: a market paying for its own scope means the shared
@@ -469,6 +504,17 @@ class CatalogSync:
                 progress["failed"].append(f"{target.label} details: {_reason(exc)}")
                 log.warning("sync_all.details_failed", target=target.label, error=_reason(exc))
             await report()
+
+        async def pipeline(target: SyncTarget) -> None:
+            if target != first:
+                await lead.wait()
+            try:
+                landed = await fetch(target)
+            finally:
+                # Landed or not, nothing waits on the first market any longer.
+                lead.set()
+            if landed:
+                await fill(target)
 
         # Every market's pipeline at once, bounded by the gate above.
         await self._update(run_id, phase="fields")
@@ -504,6 +550,19 @@ class CatalogSync:
                 bulk_datasets.cancel()
             with contextlib.suppress(Exception, asyncio.CancelledError):
                 await bulk_datasets
+
+        # A market BRAIN stopped offering is never fetched, so nothing above replaces it: left,
+        # it stays browsable and counted, and a Lab could spend simulations on it. Logged
+        # rather than raised, like the compaction: it leaves only what was there before.
+        try:
+            removed = await self.catalog.prune_markets(
+                [(t.instrument_type, t.region, t.delay, t.universe) for t in targets],
+                region_agnostic=targets[0].region == REGION_AGNOSTIC_REGION,
+            )
+            if removed:
+                log.info("sync_all.pruned", run_id=run_id, fields=removed)
+        except Exception:
+            log.warning("sync_all.prune_failed", run_id=run_id, exc_info=True)
 
         # Once, at the end: per market this would serialise behind every other market's
         # write. A failure here costs disk, not data, so it is logged rather than raised.
@@ -708,60 +767,31 @@ def _dataset_row(dataset: DataSet, target: SyncTarget, now: datetime) -> tuple[A
     )
 
 
-def _category_row(
-    category: DataCategory, parent_id: str | None, target: SyncTarget, now: datetime
-) -> tuple[Any, ...]:
-    return (
-        category.id,
-        category.name,
-        parent_id,
-        category.dataset_count,
-        category.field_count,
-        category.value_score,
-        target.instrument_type,
-        target.region,
-        target.delay,
-        target.universe,
-        now,
-    )
-
-
-def _derived_rows(
-    raw: list[BulkField], target: SyncTarget, now: datetime
-) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
-    """Dataset and category rows built from the fields alone.
+def _dataset_rows(raw: list[BulkField], target: SyncTarget, now: datetime) -> list[tuple[Any, ...]]:
+    """Dataset rows built from the fields alone.
 
     Every field names its dataset, category and subcategory, so a scope is browsable before
     its details arrive. Read from the raw dicts rather than re-validating ~85k models.
     Stage 2 of a full sync overwrites these with BRAIN's full records.
     """
     datasets: dict[str, dict[str, Any]] = {}
-    categories: dict[str, dict[str, Any]] = {}
     blank = FieldRef()
     for item in raw:
-        dataset = item.dataset or blank
-        category = item.category or blank
-        subcategory = item.subcategory or blank
-        dataset_id = dataset.id
+        dataset_id = (item.dataset or blank).id
         if dataset_id:
             entry = datasets.setdefault(
                 dataset_id,
-                {"name": dataset.name, "category": category, "sub": subcategory, "n": 0},
+                {
+                    "name": (item.dataset or blank).name,
+                    "category": item.category or blank,
+                    "sub": item.subcategory or blank,
+                    "n": 0,
+                },
             )
             entry["n"] += 1
-        for node, parent_id in ((category, None), (subcategory, category.id)):
-            node_id = node.id
-            if not node_id:
-                continue
-            c = categories.setdefault(
-                node_id, {"name": node.name, "parent": parent_id, "ds": set(), "n": 0}
-            )
-            c["n"] += 1
-            if dataset_id:
-                c["ds"].add(dataset_id)
 
     scope = (target.instrument_type, target.region, target.delay, target.universe)
-    dataset_rows = [
+    return [
         (
             dataset_id,
             e["name"],
@@ -782,11 +812,6 @@ def _derived_rows(
         )
         for dataset_id, e in datasets.items()
     ]
-    category_rows = [
-        (node_id, c["name"], c["parent"], len(c["ds"]), c["n"], None, *scope, now)
-        for node_id, c in categories.items()
-    ]
-    return dataset_rows, category_rows
 
 
 def _reason(exc: BaseException) -> str:
@@ -818,7 +843,6 @@ def serialise_run(run: SyncRun) -> dict[str, Any]:
         else scope_label(run.instrument_type, run.region, run.delay, run.universe),
         "status": run.status,
         "phase": run.phase,
-        "categoriesSynced": run.categories_synced,
         "datasetsSynced": run.datasets_synced,
         "fieldsSynced": run.fields_synced,
         # A single market's field count is not known up front; the sync-all feed sets its own.
@@ -827,3 +851,99 @@ def serialise_run(run: SyncRun) -> dict[str, Any]:
         "startedAt": run.started_at.isoformat() if run.started_at else None,
         "finishedAt": run.finished_at.isoformat() if run.finished_at else None,
     }
+
+
+if __name__ == "__main__":
+    import sys
+    import tempfile
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from ..db.duck import Catalog as DuckCatalog
+    from ..db.sqlite import Database as SqliteDatabase
+    from ..tasks import TaskRegistry as Registry
+
+    # One try a market: the waits between retries would only slow the check down.
+    SCOPE_ATTEMPTS = 1  # pyright: ignore[reportConstantRedefinition]
+    # The starter is not listed first, so only being held for it puts it ahead.
+    MARKETS = [
+        SyncTarget(INSTRUMENT_TYPE, "EUR", 1, "TOP2500"),
+        STARTER,
+        SyncTarget(INSTRUMENT_TYPE, "ASI", 1, "MINVOL1M"),
+    ]
+
+    class Brain:
+        """BRAIN as a sync meets it: each market's fields after a moment, refused when ``down``."""
+
+        def __init__(self, down: set[str]) -> None:
+            self.down = down
+            self.heard: list[str] = []
+
+        async def list_data_fields_all(self, **params: Any) -> list[BulkField]:
+            region = str(params["region"])
+            self.heard.append(f"asked {region}")
+            await asyncio.sleep(0.05)
+            self.heard.append(f"answered {region}")
+            if region in self.down:
+                raise BrainError("GET /data-fields: not sent while OFFLINE")
+            return [BulkField(id=f"{region}_close", type="MATRIX", dataset=FieldRef("pv1"))]
+
+        async def list_data_sets_all(self, **_params: Any) -> list[DataSet]:
+            return []
+
+    async def quietly(_payload: dict[str, Any]) -> None:
+        return None
+
+    async def first_run(root: Path, name: str, down: set[str]) -> SimpleNamespace:
+        """A sign-in on an empty catalog: whether it wants a first sync, that sync's end, and
+        whether a sign-in after it would want another."""
+        folder = root / name
+        folder.mkdir()
+        brain = Brain(down)
+        endpoints: Any = brain
+        db, catalog = SqliteDatabase(folder / "h.db"), DuckCatalog(folder / "c.db")
+        await db.create_all()
+        await catalog.open()
+        sync = CatalogSync(
+            db, catalog, endpoints, tasks=Registry(on_change=quietly), on_progress=quietly
+        )
+        try:
+            wanted = await sync.first_wanted()
+            run_id = (await sync.start_all(MARKETS, first=STARTER))["id"]
+            crawl = next(t for t in asyncio.all_tasks() if t.get_name() == f"sync-all-{run_id}")
+            # A starter that held the rest back for good would leave this wait unfinished.
+            finished = bool((await asyncio.wait({crawl}, timeout=10))[0])
+            return SimpleNamespace(
+                wanted=wanted,
+                finished=finished,
+                run=await sync.get_run(run_id),
+                heard=brain.heard,
+                again=await sync.first_wanted(),
+            )
+        finally:
+            await sync.shutdown()
+            await catalog.close()
+            await db.dispose()
+
+    async def scenarios() -> dict[str, bool]:
+        with tempfile.TemporaryDirectory() as folder:
+            up = await first_run(Path(folder), "up", set())
+            lost = await first_run(Path(folder), "starter-down", {"USA"})
+            down = await first_run(Path(folder), "all-down", {"USA", "EUR", "ASI"})
+        return {
+            "an empty catalog wants a first sync": up.wanted,
+            "the starter is fetched alone": up.heard[:2] == ["asked USA", "answered USA"],
+            "then every other market": up.finished and up.run.status == SyncStatus.COMPLETE,
+            "a stored catalog wants no other": not up.again,
+            "a refused starter holds nothing back": lost.finished
+            and lost.run.fields_synced == 2
+            and "USA" in (lost.run.error or ""),
+            "a failed try says why": down.run.status == SyncStatus.FAILED
+            and "not sent while OFFLINE" in (down.run.error or ""),
+            "and is not tried again by itself": down.finished and not down.again,
+        }
+
+    checks = asyncio.run(scenarios())
+    if failed := [name for name, ok in checks.items() if not ok]:
+        raise SystemExit(f"sync self-check failed: {'; '.join(failed)}")
+    sys.stdout.write(f"{len(checks)} cases as expected\n")

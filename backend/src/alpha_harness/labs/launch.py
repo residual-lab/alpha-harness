@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, Field, ValidationError
 
 from ..brain.errors import BrainError
+from ..brain.platform import INSTRUMENT_TYPE, MAX_DECAY
 from ..brain.schemas import region_label
 from ..brain.settings_schema import resolve_options
 from ..catalog.queries import FieldFilter
@@ -22,7 +23,9 @@ from ..schemas import Out
 from . import scheduler, search
 from .params import (
     CORRELATION_BREAKER,
+    FIELDS_SAMPLER,
     GA_SAMPLER,
+    PASTE_ALPHAS,
     POWER_POOL_SAMPLER,
     SEARCH_SAMPLER,
     SETTINGS_SAMPLER,
@@ -53,7 +56,9 @@ _TASKS: dict[str, tuple[str, str]] = {
     POWER_POOL_SAMPLER: ("power-pool", "sharpe"),
     SETTINGS_SAMPLER: ("settings-sampler", "sharpe"),
     CORRELATION_BREAKER: ("correlation-breaker", "sharpe"),
+    FIELDS_SAMPLER: ("fields-sampler", "sharpe"),
     SUPER_LAB: ("super-alpha", "sharpe"),
+    PASTE_ALPHAS: ("paste-alphas", "sharpe"),
 }
 
 
@@ -110,7 +115,7 @@ async def account_operators(state: Any, *, refresh: bool) -> list[dict[str, Any]
 
 def legal_choices(schema: dict[str, Any] | None, region: str, delay: int) -> dict[str, Any]:
     """BRAIN's legal settings for an equity market; empty until the schema is loaded."""
-    market = {"instrumentType": "EQUITY", "region": region, "delay": delay}
+    market = {"instrumentType": INSTRUMENT_TYPE, "region": region, "delay": delay}
     return resolve_options(schema, market) if schema else {}
 
 
@@ -126,7 +131,8 @@ async def neutralizations_for(
     Chosen ones are honoured as given, narrowed only by what BRAIN accepts in that market. The
     lab's own default list is four group neutralizations, and quietly intersecting a choice
     with it would drop ``STATISTICAL`` or ``CROWDING`` from a sweep that asked for them —
-    a task that never ran what it was told to.
+    a task that never ran what it was told to. For the same reason none of them accepted
+    comes back empty, for the caller to refuse, never as the default.
 
     Nothing chosen falls back to that default, which only Auto Select relies on: every lab
     refuses a task with no neutralization chosen (:data:`NO_NEUTRALIZATION`).
@@ -135,8 +141,8 @@ async def neutralizations_for(
     if not schema:
         return []
     offered = choices(legal_choices(schema, region, delay), "neutralization")
-    if chosen and (picked := [n for n in offered if n in set(chosen)]):
-        return picked
+    if chosen:
+        return [n for n in offered if n in set(chosen)]
     return [n for n in search.NEUTRALIZATIONS if n in offered] or offered[:1]
 
 
@@ -147,7 +153,9 @@ async def synced_universes(
     synced = {
         str(r["universe"])
         for r in await state.queries.synced_tuples()
-        if r["instrument_type"] == "EQUITY" and r["region"] == region and int(r["delay"]) == delay
+        if r["instrument_type"] == INSTRUMENT_TYPE
+        and r["region"] == region
+        and int(r["delay"]) == delay
     }
     universes = [u for u in choices(legal, "universe") if u in synced]
     if first in universes:
@@ -161,11 +169,14 @@ class SearchRequest(BaseModel):
     delay: int = Field(ge=0, le=1)
     #: The chosen market's universe; searched first, other universes join if they overlap.
     universe: str | None = None
+    #: Keeps the other downloaded universes of the market out.
+    only_universe: bool = False
     dataset_ids: list[str] = Field(default_factory=list, max_length=200)
     vector_operators: list[str] = Field(default_factory=list)
     #: What the lab searches. Empty is refused: see :data:`NO_NEUTRALIZATION`.
     neutralizations: list[str] = Field(default_factory=list, max_length=20)
-    decay: int = 0
+    #: One is held for every simulation; several are searched, like the neutralizations.
+    decays: list[int] = Field(default_factory=lambda: [0], max_length=MAX_DECAY + 1)
     cores: int = Field(default=search.MAX_CORES, ge=1, le=search.MAX_CORES)
     #: Needed to add a task; a preview ignores it.
     simulations: int = Field(default=0, ge=0, le=search.MAX_SIMULATIONS)
@@ -188,14 +199,16 @@ async def market_for(body: SearchRequest, state: Any, need: tuple[str, ...] = ()
         problems.append(OPERATORS_UNREAD)
     elif "ts_backfill" not in {o.get("name") for o in operators}:
         problems.append("ts_backfill is not available on this account, so fields can't be cleaned.")
-    if body.decay not in search.DECAYS:
-        problems.append(f"Decay must be one of {', '.join(map(str, search.DECAYS))}.")
+    if not body.decays or any(not 0 <= d <= MAX_DECAY for d in body.decays):
+        problems.append(f"Decay must be one or more whole numbers from 0 to {MAX_DECAY}.")
 
     schema = await state.metadata.cached_settings_schema()
     if not schema:
         problems.append("BRAIN's settings list is not loaded. Sign in again.")
     legal = legal_choices(schema, body.region, body.delay)
     universes = await synced_universes(state, legal, body.region, body.delay, body.universe)
+    if body.only_universe:
+        universes = [u for u in universes if u == body.universe]
     downloaded = bool(universes)
     neutralizations = await neutralizations_for(
         state, body.region, body.delay, body.neutralizations
@@ -203,17 +216,15 @@ async def market_for(body: SearchRequest, state: Any, need: tuple[str, ...] = ()
     if not body.neutralizations:
         problems.append(NO_NEUTRALIZATION)
     elif schema and not neutralizations:
-        problems.append(f"BRAIN offers no neutralization for {region_label(body.region)}.")
+        problems.append(
+            f"BRAIN offers none of the chosen neutralizations in {region_label(body.region)}."
+        )
 
     lacking: set[str] = set()
     if need and universes:
-        held: dict[str, set[str]] = {}
-        for name in need:
-            held[name] = {
-                str(r["universe"])
-                for r in await state.queries.field_availability(name)
-                if r["region"] == body.region and int(r["delay"]) == body.delay
-            }
+        held: dict[str, set[str]] = {name: set() for name in need}
+        for r in await state.queries.universes_holding(body.region, body.delay, list(need)):
+            held[str(r["field_id"])].add(str(r["universe"]))
         for universe in list(universes):
             short = [name for name in need if universe not in held[name]]
             if short:
@@ -229,9 +240,14 @@ async def market_for(body: SearchRequest, state: Any, need: tuple[str, ...] = ()
     if not body.dataset_ids:
         problems.append("Choose at least one dataset.")
     elif not downloaded:
+        where = f"{region_label(body.region)} delay {body.delay}"
         problems.append(
-            f"No {region_label(body.region)} delay {body.delay} market is downloaded. "
-            "Sync it in the Data Explorer."
+            (
+                f"{where} {body.universe} is not downloaded."
+                if body.only_universe
+                else f"No {where} market is downloaded."
+            )
+            + " Sync it in the Data Explorer."
         )
     elif not universes:
         names = ", ".join(sorted(lacking) or need)

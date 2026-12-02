@@ -15,26 +15,30 @@ from typing import TYPE_CHECKING, Any
 import structlog
 from sqlalchemy import func, or_, select
 
-from ..brain.schemas import REGION_AGNOSTIC_REGION, SimulationSettings
+from ..brain.platform import (
+    GROUPING_FIELDS,
+    POWER_POOL_MAX_FIELDS,
+    POWER_POOL_MAX_OPERATORS,
+    REGION_AGNOSTIC_REGION,
+)
+from ..brain.schemas import SimulationSettings
 from ..catalog.queries import CatalogQueries, FieldFilter, Tuple4
 from ..db.models import Study, StudyStatus, Trial, TrialState, utcnow
-from ..llm.keys import BudgetExhaustedError, LLMError
+from ..llm.keys import BudgetExhaustedError, LLMError, LLMUnavailable
 from ..llm.prompts import POWER_POOL_LAB
 from ..llm.text import FENCE
 from ..tasks import spawn
 from . import scheduler, search
 from .fastexpr import (
-    GROUPING,
-    MAX_FIELDS,
-    MAX_OPERATORS,
     ParseError,
-    node_at,
+    data_fields,
+    explicit,
     operator_count,
     operator_table,
     parse,
     render,
     validate,
-    walk,
+    walk_with_parents,
 )
 from .objectives import FAILURE
 from .params import PowerPoolParams, params_of
@@ -52,7 +56,7 @@ FIELDS_PER_CALL = 200
 #: Price and volume basics every market has, offered beside the chosen datasets' own fields.
 DATA_FIELDS = ("close", "open", "high", "low", "vwap", "volume", "adv20", "returns", "cap")
 PROPOSED = "Written by the LLM; waiting for cores."
-SCHEMA = {
+SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "alphas": {
@@ -63,10 +67,12 @@ SCHEMA = {
                 "type": "object",
                 "properties": {"expression": {"type": "string"}},
                 "required": ["expression"],
+                "additionalProperties": False,
             },
         }
     },
     "required": ["alphas"],
+    "additionalProperties": False,
 }
 
 #: In memory, so a restart loses at most one in-flight LLM request per task.
@@ -112,7 +118,7 @@ async def context_for(
     narrow: FieldFilter | None = None,
 ) -> Context | None:
     marks = ", ".join("?" for _ in universes)
-    extra = (*DATA_FIELDS, *GROUPING)
+    extra = (*DATA_FIELDS, *GROUPING_FIELDS)
     rows = await catalog.query(
         f"""
         SELECT field_id, dataset_id, field_type, universe, coverage, description,
@@ -164,7 +170,12 @@ async def context_for(
             r["region_coverage"],
         )
 
-    fields = sorted((field(f) for f in own if f not in GROUPING), key=lambda x: -(x.coverage or 0))
+    # Ties broken by name: a set's order changes between calls and restarts, which would move
+    # fields between the slices ``offset`` walks and break the prompt's cached prefix.
+    fields = sorted(
+        (field(f) for f in own if f not in GROUPING_FIELDS),
+        key=lambda x: (-(x.coverage or 0), x.id),
+    )
     m = meta[0] if meta else {}
     return Context(
         id=dataset,
@@ -175,7 +186,7 @@ async def context_for(
         description=str(m.get("description") or "")[:800],
         fields=tuple(fields),
         basics=tuple(field(f) for f in DATA_FIELDS if f in info and f not in own),
-        groups=tuple(g for g in GROUPING if g in info),
+        groups=tuple(g for g in GROUPING_FIELDS if g in info),
         types={f: str(r["field_type"]) for f, r in info.items()},
         own=frozenset(own),
         names=frozenset(info),
@@ -191,22 +202,24 @@ def check(text: str, ctx: Context, table: dict[str, Any]) -> tuple[str, frozense
         raise Rejected(f"Could not be read: {exc}") from exc
     if problems := validate(tree, table, set(ctx.names)):
         raise Rejected(problems[0])
-    if (count := operator_count(tree)) > MAX_OPERATORS:
-        raise Rejected(f"{count} operators; Power Pool allows 8.")
-    used = frozenset(n.value for _, n in walk(tree) if n.kind == "name" and n.value in ctx.names)
-    data = sorted(used - set(GROUPING))
-    if len(data) > MAX_FIELDS:
+    if (count := operator_count(tree)) > POWER_POOL_MAX_OPERATORS:
+        raise Rejected(f"{count} operators; Power Pool allows {POWER_POOL_MAX_OPERATORS}.")
+    used = frozenset(f for f in data_fields(tree, grouping=True) if f in ctx.names)
+    data = sorted(used - set(GROUPING_FIELDS))
+    if len(data) > POWER_POOL_MAX_FIELDS:
         raise Rejected(f"{len(data)} data fields ({', '.join(data)}); Power Pool allows 3.")
-    if not used & (ctx.own - set(GROUPING)):
+    if not used & (ctx.own - set(GROUPING_FIELDS)):
         raise Rejected(f"Uses no field of {ctx.id}.")
-    for path, node in walk(tree):
-        if node.kind == "name" and ctx.types.get(node.value) == "VECTOR":
-            parent = node_at(tree, path[:-1]) if path else None
-            if parent is None or parent.kind != "call" or not parent.value.startswith("vec_"):
-                raise Rejected(
-                    f"{node.value} is a VECTOR field: put it straight inside a vec_ operator."
-                )
-    return render(tree), used
+    for _, node, parent in walk_with_parents(tree):
+        if (
+            node.kind == "name"
+            and ctx.types.get(node.value) == "VECTOR"
+            and (parent is None or parent.kind != "call" or not parent.value.startswith("vec_"))
+        ):
+            raise Rejected(
+                f"{node.value} is a VECTOR field: put it straight inside a vec_ operator."
+            )
+    return render(explicit(tree, table)), used
 
 
 def draw(
@@ -250,7 +263,7 @@ async def memory_of(optimizer: Optimizer, study_id: int, dataset: str) -> str:
     Three slices read by the database: loading every trial of a task (up to 100,000) for
     forty lines cost each LLM call a full table load.
     """
-    score = func.json_extract(Trial.values, "$[0]")
+    score = Trial.score
     mine = (Trial.study_id == study_id, func.json_extract(Trial.params, "$.dataset") == dataset)
     async with optimizer.db.session() as session:
         done = (
@@ -327,22 +340,45 @@ def user_prompt(
     offset: int,
     budget: int,
 ) -> tuple[str, int]:
-    """The user turn, and how many field lines it shows."""
+    """The user turn, and how many field lines it shows.
+
+    Laid out for the providers' prompt caches, which reuse the longest start a recent request
+    shared: what every call of the task repeats comes first, then the dataset and its slice of
+    fields, and what changes on every call last.
+    """
     head = "\n\n".join(
         [
             f"MARKET\n{run.region} · Delay {run.delay} · Universes {', '.join(run.universes)}"
             + (REGION_AGNOSTIC_BRIEF if run.region == REGION_AGNOSTIC_REGION else ""),
             "OPERATORS\n" + operators_text(operators),
+            *(
+                [
+                    "OPERATORS NOT USED THIS QUARTER · use them where they fit the idea; a sound "
+                    "Alpha comes first\n" + ", ".join(run.favour_operators)
+                ]
+                if run.favour_operators
+                else []
+            ),
+            "PRICE AND VOLUME FIELDS · count as data fields\n"
+            + "\n".join(_line(f) for f in ctx.basics),
+            "GROUPING_FIELDS FIELDS · not counted\n" + ", ".join(ctx.groups),
             f"DATASET\n{ctx.id} · {ctx.name} · {ctx.category}\n{ctx.description}",
         ]
     )
     tail = "\n\n".join(
         [
-            "PRICE AND VOLUME FIELDS · count as data fields\n"
-            + "\n".join(_line(f) for f in ctx.basics),
-            "GROUPING FIELDS · not counted\n" + ", ".join(ctx.groups),
             f"YOUR EARLIER ALPHAS ON {ctx.id}\n{memory}",
-            f"Write {PER_CALL} new Power Pool Alphas that use {ctx.id}.",
+            *(
+                [
+                    "HYPOTHESIS TO TEST\n" + run.hypothesis,
+                    f"Write {PER_CALL} new Power Pool Alphas that use {ctx.id} to test this "
+                    "hypothesis: each one a different way of measuring it with these fields, "
+                    "or of trading on it. Where the dataset cannot express it, stay as close to "
+                    "it as the fields allow.",
+                ]
+                if run.hypothesis
+                else [f"Write {PER_CALL} new Power Pool Alphas that use {ctx.id}."]
+            ),
         ]
     )
     room = budget * 4 - len(POWER_POOL_LAB) - len(head) - len(tail) - 200
@@ -362,10 +398,20 @@ def user_prompt(
     return f"{head}\n\n{title}\n" + "\n".join(lines) + f"\n\n{tail}", len(lines)
 
 
+def next_offset(offset: int, shown: int, total: int) -> int:
+    """Where the next call's fields start: after this call's, or back at the first once the
+    whole dataset has been shown. Every pass then splits it at the same places, so a slice
+    that comes round again can still be in the provider's cache."""
+    end = (offset % total if total else 0) + shown
+    return end if end < total else 0
+
+
 # --- the running task ----------------------------------------------------------
 
 
 async def refill(optimizer: Optimizer, row: Study, want: int, waiting: bool) -> int:
+    # What repeats a setting BRAIN refused in its market is failed, never sent.
+    await scheduler.close_refused(optimizer, row.id, PROPOSED)
     async with optimizer.db.session() as session:
         # Only the written Alphas still waiting to be sent, not the whole task.
         ready = list(
@@ -425,7 +471,12 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
         by = dict(llm.get("byDataset") or {})
         ids = run.dataset_ids
         dataset = min(ids, key=lambda d: (by.get(d, {}).get("calls", 0), ids.index(d)))
-        model = optimizer.llm.registry.get(run.model)
+        # The task's model first; with it out of budget or its provider down, the next one a
+        # Key can run, most requests left first, so the run never sits waiting for a reset.
+        refs = [run.model]
+        if not run.only_model:
+            refs += [str(m["ref"]) for m in await optimizer.llm.runnable()]
+        models = [m for ref in dict.fromkeys(refs) if (m := optimizer.llm.registry.get(ref))]
         operators = await optimizer.metadata.cached_operators() or []
         ctx = await context_for(
             optimizer.alphas.catalog,
@@ -435,7 +486,7 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
             dataset,
             FieldFilter.model_validate(run.field_filter) if run.field_filter else None,
         )
-        if model is None:
+        if not models:
             return await _pause(
                 optimizer,
                 study_id,
@@ -457,40 +508,67 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
 
         memory = await memory_of(optimizer, study_id, dataset)
         offset = int(by.get(dataset, {}).get("offset", 0))
-        user, shown = user_prompt(ctx, operators, run, memory, offset, model.prompt_tokens)
-        entry: dict[str, Any] = {
-            "at": utcnow().isoformat(),
-            "dataset": dataset,
-            "model": model.id,
-            "fields": shown,
-        }
         items: list[dict[str, Any]] = []
         answered = False
-        try:
-            answer = await optimizer.llm.generate(
-                system=POWER_POOL_LAB,
-                user=user,
-                model_ref=model.ref,
-                response_schema=SCHEMA,
-                temperature=1.0,
-            )
+        failing: str | None = None
+        spent: list[BudgetExhaustedError] = []
+        down: LLMUnavailable | None = None
+        entry: dict[str, Any] = {}
+        model = models[0]
+        shown = 0
+        for model in models:
+            user, shown = user_prompt(ctx, operators, run, memory, offset, model.prompt_tokens)
+            entry = {
+                "at": utcnow().isoformat(),
+                "dataset": dataset,
+                "model": model.id,
+                "fields": shown,
+            }
+            try:
+                answer = await optimizer.llm.generate(
+                    system=POWER_POOL_LAB,
+                    user=user,
+                    model_ref=model.ref,
+                    response_schema=SCHEMA,
+                    temperature=1.0,
+                )
+            except BudgetExhaustedError as exc:
+                spent.append(exc)
+                continue
+            except LLMUnavailable as exc:
+                down = exc
+                continue
+            except LLMError as exc:
+                _retry[study_id] = time.monotonic() + 60.0
+                entry["error"] = str(exc)[:300]
+                llm["failed"] = int(llm.get("failed") or 0) + 1
+                if llm["failed"] >= 3:
+                    # Saved as none, so a resumed task counts its failures afresh.
+                    llm["failed"] = 0
+                    failing = f"The LLM failed 3 times in a row: {exc}"
+                break
             answered = True
             items = parse_alphas(answer.text)[:40]
             entry["tokens"] = answer.total_tokens
             if not items:
                 entry["error"] = "The answer was not the JSON asked for: " + answer.text[:200]
-        except BudgetExhaustedError as exc:
-            _retry[study_id] = time.monotonic() + max(5.0, exc.retry_after)
-            if exc.daily:
-                await _note(optimizer, study_id, f"Waiting for LLM budget: {exc}")
-            return None
-        except LLMError as exc:
-            _retry[study_id] = time.monotonic() + 60.0
-            entry["error"] = str(exc)[:300]
-            llm["failed"] = int(llm.get("failed") or 0) + 1
-            if llm["failed"] >= 3:
-                await _pause(optimizer, study_id, f"The LLM failed 3 times in a row: {exc}")
+            break
+        else:
+            if down is None:
+                # Every model is out of budget: wait for the soonest to come back.
+                _retry[study_id] = time.monotonic() + max(5.0, min(e.retry_after for e in spent))
+                if any(e.daily for e in spent):
+                    reason = (
+                        str(spent[0])
+                        if len(spent) == 1
+                        else f"all {len(spent)} models a Key can run have used their daily "
+                        "allowance. The task carries on when the first one resets."
+                    )
+                    await _note(optimizer, study_id, f"Waiting for LLM budget: {reason}")
                 return None
+            # A busy provider passes: tried again in a minute, never counted toward a pause.
+            _retry[study_id] = time.monotonic() + 60.0
+            entry["error"] = str(down)[:300]
 
         table = operator_table(operators)
         rng = random.Random()
@@ -498,11 +576,19 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
             stored = await session.get(Study, study_id)
             if stored is None:
                 return None
-            existing = list(
-                (await session.scalars(select(Trial).where(Trial.study_id == study_id))).all()
+            # The two columns alone: whole rows carry each trial's JSON, and a long task has
+            # thousands of them.
+            seen = set(
+                (
+                    await session.scalars(
+                        select(Trial.expression).where(Trial.study_id == study_id)
+                    )
+                ).all()
             )
-            seen = {t.expression for t in existing}
-            number = max((t.number for t in existing), default=-1)
+            last = await session.scalar(
+                select(func.max(Trial.number)).where(Trial.study_id == study_id)
+            )
+            number = -1 if last is None else last
             valid = rejected = 0
             for item in items:
                 text = str(item.get("expression") or "").strip()
@@ -518,7 +604,7 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
                         Trial(
                             study_id=study_id,
                             number=number,
-                            params={"dataset": dataset},
+                            params={"dataset": dataset, "model": model.id},
                             distributions={},
                             expression=expression,
                             settings=settings,
@@ -532,7 +618,7 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
                         Trial(
                             study_id=study_id,
                             number=number,
-                            params={"dataset": dataset, "rejected": True},
+                            params={"dataset": dataset, "model": model.id, "rejected": True},
                             distributions={},
                             expression=text[:2000],
                             settings={},
@@ -553,9 +639,12 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
                 by = dict(llm.get("byDataset") or {})
                 mine = dict(by.get(dataset) or {})
                 mine["calls"] = int(mine.get("calls") or 0) + 1
-                mine["offset"] = offset + shown
+                mine["offset"] = next_offset(offset, shown, len(ctx.fields))
                 by[dataset] = mine
                 llm["byDataset"] = by
+                tally = dict(llm.get("byModel") or {})
+                tally[model.id] = int(tally.get(model.id) or 0) + 1
+                llm["byModel"] = tally
             entry |= {"valid": valid, "rejected": rejected}
             params.llm = llm
             params.calls = [*params.calls, entry][-100:]
@@ -563,6 +652,8 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
             if valid and stored.message and stored.message.startswith("Waiting for LLM budget"):
                 stored.message = None
         await optimizer.notify()
+        if failing:
+            await _pause(optimizer, study_id, failing)
     except Exception:
         log.exception("power_pool.write_failed", study_id=study_id)
         _retry[study_id] = time.monotonic() + 60.0
@@ -592,3 +683,98 @@ def parse_alphas(text: str) -> list[dict[str, Any]]:
         if isinstance(payload, list):
             return [a for a in payload if isinstance(a, dict) and a.get("expression")]
     return []
+
+
+if __name__ == "__main__":
+    import re
+    import sys
+
+    def made(i: int) -> Field:
+        return Field(f"f{i:03}", "MATRIX", 1 - i / 1000, f"field {i}", None)
+
+    def dataset(name: str, size: int) -> Context:
+        own = tuple(made(i) for i in range(size))
+        return Context(
+            id=name,
+            name=name.title(),
+            category="Fundamental › Ratios",
+            description="What it holds.",
+            fields=own,
+            basics=(Field("close", "MATRIX", 1.0, "Close price", None),),
+            groups=("industry", "sector"),
+            types={f.id: f.type for f in own},
+            own=frozenset(f.id for f in own),
+            names=frozenset(f.id for f in own) | {"close", "industry", "sector"},
+            held={},
+        )
+
+    operators = [
+        {"name": "rank", "definition": "rank(x)", "category": "Cross Sectional"},
+        {"name": "ts_delta", "definition": "ts_delta(x, d)", "category": "Time Series"},
+    ]
+    run = PowerPoolParams(
+        region="USA",
+        delay=1,
+        universes=["TOP3000"],
+        neutralizations=["MARKET"],
+        hypothesis="Quiet firms drift.",
+        favour_operators=["ts_delta"],
+    )
+    big, small = dataset("big", 450), dataset("small", 150)
+
+    def ask(ctx: Context, memory: str = "None yet.", offset: int = 0) -> tuple[str, int]:
+        return user_prompt(ctx, operators, run, memory, offset, 40_000)
+
+    def shared(a: str, b: str) -> int:
+        return next((i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), len(a))
+
+    def walk(ctx: Context, calls: int) -> tuple[list[int], set[str]]:
+        """Where each call's fields started, and every field the calls showed."""
+        starts, seen, offset = [], set[str](), 0
+        for _ in range(calls):
+            prompt, shown = ask(ctx, offset=offset)
+            starts.append(offset)
+            seen |= set(re.findall(r"^(f\d{3}) ·", prompt, re.MULTILINE))
+            offset = next_offset(offset, shown, len(ctx.fields))
+        return starts, seen
+
+    prompt, _ = ask(big)
+    order = [
+        "MARKET\n",
+        "OPERATORS\n",
+        "OPERATORS NOT USED",
+        "PRICE AND VOLUME",
+        "GROUPING_FIELDS",
+        "DATASET\n",
+        "FIELDS OF big",
+        "YOUR EARLIER ALPHAS",
+        "HYPOTHESIS TO TEST",
+        "Write 20 new",
+    ]
+    places = [prompt.find(heading) for heading in order]
+    later, _ = ask(big, memory="Simulated, best Sharpe first:\n1.20 | rank(close)")
+    starts, seen = walk(big, 6)
+    fenced = '```json\n{"alphas": [{"expression": "rank(close)"}]}\n```'
+    checks = {
+        "sections in cache order, every one present": -1 not in places and places == sorted(places),
+        "a new memory changes only the end": prompt.index("YOUR EARLIER")
+        < shared(prompt, later)
+        < prompt.index("HYPOTHESIS"),
+        "another dataset shares all up to DATASET": shared(prompt, ask(small)[0])
+        >= prompt.index("DATASET\n"),
+        "each pass splits the dataset at the same places": starts == [0, 200, 400] * 2,
+        "every field shown each pass": len(walk(big, 3)[1]) == 450 == len(seen),
+        "a dataset that fits whole always starts at its first": walk(small, 3)[0] == [0, 0, 0],
+        "an offset saved before this goes on, then starts over": next_offset(1050, 200, 450) == 350
+        and next_offset(1250, 200, 450) == 0,
+        "no fields, no offset": next_offset(7, 0, 0) == 0,
+        "a strict answer parses": parse_alphas(json.dumps({"alphas": [{"expression": "a"}] * 2}))
+        == [{"expression": "a"}] * 2,
+        "a fenced or bare list still parses": parse_alphas(fenced)
+        == parse_alphas('[{"expression": "rank(close)"}]')
+        == [{"expression": "rank(close)"}],
+        "prose is no Alphas": parse_alphas("Here are some ideas.") == [],
+    }
+    if failed := [name for name, ok in checks.items() if not ok]:
+        raise SystemExit(f"power_pool self-check failed: {'; '.join(failed)}")
+    sys.stdout.write(f"{len(checks)} cases as expected\n")
