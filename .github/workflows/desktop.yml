@@ -71,6 +71,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: desktop/pnpm-lock.yaml
       - run: |
+          jq() { command jq "$@" | tr -d '\r'; }
           cd desktop/src-tauri
           rustup toolchain install
           while IFS= read -r -u 3 target; do rustup target add "$target"; done 3< <(jq -r '.[].target' <<<"$BUILDS")
@@ -115,6 +116,7 @@ jobs:
         env:
           UV_PATH: ${{ steps.uv.outputs.uv-path }}
         run: |
+          jq() { command jq "$@" | tr -d '\r'; }
           cd desktop/src-tauri
           ext=""
           if [ "$RUNNER_OS" = Windows ]; then ext=.exe; fi
@@ -140,6 +142,7 @@ jobs:
         env:
           RELEASE: ${{ inputs.release }}
         run: |
+          jq() { command jq "$@" | tr -d '\r'; }
           [ -n "$ALPHA_HARNESS_VERSION" ] || unset ALPHA_HARNESS_VERSION
           [ -n "$ALPHA_HARNESS_WHEEL_SHA256" ] || unset ALPHA_HARNESS_WHEEL_SHA256
           IFS=. read -r year month day second <<<"$(grep -oE '^[0-9]+(\.[0-9]+)*' <<<"${ALPHA_HARNESS_VERSION:-0.0.0}")"
