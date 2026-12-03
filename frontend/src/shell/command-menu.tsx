@@ -80,6 +80,10 @@ export function CommandMenu() {
                   label: `Correlation Breaker on ${id}`,
                   href: `/tools/correlation-breaker?alpha=${id}`,
                 },
+                {
+                  label: `LLM Remix Lab on ${id}`,
+                  href: `/labs/remix?alpha=${id}`,
+                },
               ],
             ] as [string, Destination[]],
           ]

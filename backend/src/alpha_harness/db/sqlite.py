@@ -3,6 +3,11 @@
 WAL mode plus a busy timeout: the background simulation tracker writes while HTTP
 handlers read, and SQLite's default rollback journal would make them block each other.
 
+Temporary sorts stay in memory. A ``GROUP BY`` too big for the page cache, such as the Tasks
+list counting a long history of failures by message, otherwise spills to a file in the
+system's temp folder, and where SQLite cannot create one there (an antivirus holding it, a
+full or unwritable ``%TEMP%``) the query fails with "disk I/O error" on every load.
+
 ``create_all`` only creates missing *tables*, so a column added to a model after the
 database was created never appears and surfaces much later as ``no such column``.
 :func:`migrate` closes that gap on every startup by comparing the live schema against
@@ -62,6 +67,7 @@ def _apply_pragmas(dbapi_connection: Any, _record: object) -> None:
         cursor.execute("PRAGMA synchronous=NORMAL")
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.execute("PRAGMA temp_store=MEMORY")
     finally:
         cursor.close()
 

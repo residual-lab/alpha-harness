@@ -104,12 +104,16 @@ async def plan(
     except ParseError:
         problems.append("Its expression could not be parsed, so its data fields are unknown.")
         return _empty(alpha_id, expression, [], source, problems, warnings)
-    if not fields:
-        problems.append("Its expression reads no data field, so there is nothing to place.")
-        return _empty(alpha_id, expression, [], source, problems, warnings)
-
     per_field = await asyncio.gather(*(state.queries.field_availability(f) for f in placed))
-    held: dict[tuple[str, int, str], float] = {}
+    held: dict[tuple[str, int, str], float] = (
+        {}
+        if placed
+        else {
+            (str(r["region"]), int(r["delay"]), str(r["universe"])): 1.0
+            for r in await state.queries.synced_tuples()
+            if r["instrument_type"] == INSTRUMENT_TYPE
+        }
+    )
     for index, (field, rows) in enumerate(zip(placed, per_field, strict=True)):
         here = {
             (str(r["region"]), int(r["delay"]), str(r["universe"])): float(r["coverage"] or 0.0)
@@ -123,7 +127,11 @@ async def plan(
             )
         held = here if index == 0 else {k: min(v, here[k]) for k, v in held.items() if k in here}
     if not held:
-        problems.append(f"No downloaded market holds all of {', '.join(fields)} together.")
+        problems.append(
+            f"No downloaded market holds all of {', '.join(placed)} together."
+            if placed
+            else "No market is downloaded yet. Sync from BRAIN first."
+        )
         return _empty(alpha_id, expression, fields, source, problems, warnings, _grouping(placed))
 
     schema = await state.metadata.cached_settings_schema()

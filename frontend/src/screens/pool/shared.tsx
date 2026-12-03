@@ -148,6 +148,10 @@ export function AlphaActionsMenu({
           onClick: () =>
             void navigate({ to: '/tools/correlation-breaker', search: { alpha: alphaId } }),
         },
+        {
+          label: 'LLM Remix Lab',
+          onClick: () => void navigate({ to: '/labs/remix', search: { alpha: alphaId } }),
+        },
         ...(onFlip ? [{ label: 'Flip Sign', onClick: onFlip }] : []),
       ]}
     />

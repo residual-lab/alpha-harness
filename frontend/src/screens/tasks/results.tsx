@@ -201,6 +201,16 @@ export function TaskResultsScreen() {
               .map(([model, calls]) => `${model} × ${fmt.int(calls)}`)
               .join(', '),
           ],
+          [
+            'Axes',
+            Object.entries(task.remixAxes ?? {})
+              .filter(([, c]) => (c['tried'] ?? 0) > 0)
+              .map(
+                ([axis, c]) =>
+                  `${axis.charAt(0).toUpperCase()}${axis.slice(1)} ${fmt.int(c['tried'])} simulated · ${fmt.int(c['winners'] ?? 0)} submittable · ${fmt.int(c['promoted'] ?? 0)} new parents`,
+              )
+              .join('; '),
+          ],
         ].filter(([, v]) => v != null && v !== '') as [string, string | number][]
       ).map(([label, value]) => [label, String(value)])
     : []

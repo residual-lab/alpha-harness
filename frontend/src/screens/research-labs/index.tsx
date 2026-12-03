@@ -3,6 +3,7 @@ import {
   ArrowUpRightIcon,
   BracesIcon,
   DnaIcon,
+  GitBranchIcon,
   LayersIcon,
   type LucideIcon,
   SearchIcon,
@@ -16,6 +17,7 @@ const ICONS: Record<(typeof LAB_TABS)[number]['tab'], LucideIcon> = {
   template: BracesIcon,
   evolution: DnaIcon,
   'power-pool': ZapIcon,
+  remix: GitBranchIcon,
   'super-alpha': LayersIcon,
 }
 
@@ -24,6 +26,8 @@ const ABOUT: Record<(typeof LAB_TABS)[number]['tab'], string> = {
   template: 'Searches a template you type, with $variables for fields, values and operators.',
   evolution: 'Breeds new Alphas from seeds you pick, holding the last two years back as a test.',
   'power-pool': 'An LLM writes Power Pool Alphas for the datasets you pick.',
+  remix:
+    'Give the AI a submittable Alpha; it searches around it along settings, operators, fields and more.',
   'super-alpha': "Combines your submitted Alphas into SuperAlphas that pass BRAIN's checks.",
 }
 

@@ -2,7 +2,8 @@
 
 Every provider here has a **free tier that needs no card**. That is the whole selection
 rule: the assistant is optional, so a provider that asks for payment details first turns an
-optional convenience into a purchase decision.
+optional convenience into a purchase decision. Ollama needs no account at all: it runs the
+model on the user's own computer.
 
 All of them speak the OpenAI chat-completions protocol, Google through its compatible
 endpoint, which is why one small client in :mod:`.openai_compat` serves every one.
@@ -117,6 +118,18 @@ PROVIDERS: dict[str, Provider] = {
         onboarding_url="https://huggingface.co/settings/tokens",
         limits_url="https://huggingface.co/docs/inference-providers/pricing",
         key_hint="hf_…",
+    ),
+    "ollama": Provider(
+        id="ollama",
+        label="Ollama · on this computer",
+        base_url="http://127.0.0.1:11434/v1",
+        onboarding_url="https://ollama.com/download",
+        limits_url="https://github.com/ollama/ollama/blob/main/docs/faq.md",
+        key_hint="any word, such as ollama",
+        tier_note=(
+            "Runs on your own computer: no account, no limits, nothing leaves it. Ollama asks "
+            "for no key, so any word will do. Slower than the others without a graphics card."
+        ),
     ),
     "openai": Provider(
         id="openai",

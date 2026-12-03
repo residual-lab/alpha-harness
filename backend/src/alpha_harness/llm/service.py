@@ -429,7 +429,7 @@ if __name__ == "__main__":
 
     from ..labs.power_pool import SCHEMA as ALPHAS
     from ..labs.power_pool import parse_alphas
-    from ..tools import description
+    from ..tools import description, paste_reader
     from .chat import FIELD_PICK_SCHEMA
     from .chat import _parse as read_picks  # pyright: ignore[reportPrivateUsage]
     from .registry import ModelInfo as Model
@@ -581,7 +581,7 @@ if __name__ == "__main__":
     nothing_fits = {"reply": "Nothing fits.", "picks": [], "datasets": []}
     checks = {
         "every response schema is strict": all(
-            closed(s) for s in (ALPHAS, description.SCHEMA, FIELD_PICK_SCHEMA)
+            closed(s) for s in (ALPHAS, description.SCHEMA, FIELD_PICK_SCHEMA, paste_reader.SCHEMA)
         ),
         "lengths only for google and openai, schema untouched": (
             "minItems" in json.dumps(_formats("openai", ALPHAS)[0])

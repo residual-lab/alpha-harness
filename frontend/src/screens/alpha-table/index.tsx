@@ -152,6 +152,11 @@ export function sortAlphas<T extends AlphaTableRow>(
   })
 }
 
+export const PASSING_ROW = 'bg-pnl-positive-tint'
+
+export const passingRow = (r: AlphaTableRow) =>
+  (r.submittable || r.pending) && !r.submitted ? PASSING_ROW : undefined
+
 export function AlphaTable({
   view,
   label,
@@ -315,7 +320,7 @@ export function AlphaTable({
           onSort={onSort ?? setOwnSort}
           {...ticks}
           {...(onRowClick ? { onRowClick } : {})}
-          {...(rowClass ? { rowClass: rowClass(sorted) } : {})}
+          rowClass={rowClass ? rowClass(sorted) : passingRow}
           loading={(loading ?? false) || netPending}
           error={error}
           {...(empty !== undefined ? { empty } : {})}

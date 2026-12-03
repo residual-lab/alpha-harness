@@ -73,6 +73,13 @@ const powerPoolLab = createRoute({
     'PowerPoolLabScreen',
   ),
 })
+const remixLab = createRoute({
+  getParentRoute: () => labs,
+  path: 'remix',
+  validateSearch: (search: Record<string, unknown>): { alpha?: string } =>
+    typeof search['alpha'] === 'string' ? { alpha: search['alpha'] } : {},
+  component: lazyRouteComponent(() => import('@/screens/research-labs/remix'), 'RemixLabScreen'),
+})
 const superAlphaLab = createRoute({
   getParentRoute: () => labs,
   path: 'super-alpha',
@@ -210,7 +217,15 @@ const routeTree = root.addChildren([
   dashboard,
   matrix,
   data,
-  labs.addChildren([labsIndex, searchLab, templateLab, evolutionLab, powerPoolLab, superAlphaLab]),
+  labs.addChildren([
+    labsIndex,
+    searchLab,
+    templateLab,
+    evolutionLab,
+    powerPoolLab,
+    remixLab,
+    superAlphaLab,
+  ]),
   tools.addChildren([toolsIndex, settingsSampler, correlationBreaker, fieldsSampler, pasteAlphas]),
   competitionsRoute,
   tasks.addChildren([tasksIndex, taskResults]),

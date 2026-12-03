@@ -7,8 +7,10 @@ fences are ignored, and a setting matches BRAIN's label or its value in any case
 """
 
 import json
+import random
 import re
-from itertools import batched
+from dataclasses import dataclass
+from itertools import batched, product
 from typing import Any
 
 from ..brain.platform import (
@@ -23,9 +25,10 @@ from ..brain.platform import (
     TEST_PERIOD_PATTERN,
 )
 from ..brain.schemas import SimulationRequest, SimulationSettings
-from ..brain.settings_schema import chosen_labels, resolve_options
+from ..brain.settings_schema import chosen_labels, resolve_options, valid_values
 from ..engine.packer import key_of
 from ..labs import fastexpr
+from ..labs.search import DECAYS
 
 SETTINGS = (
     ("region", "Region"),
@@ -292,36 +295,233 @@ def request_of(expression: str, settings: dict[str, Any]) -> SimulationRequest:
     )
 
 
-def plan(schema: dict[str, Any], text: str) -> dict[str, Any]:
-    """Every Alpha in the pasted text, resolved, with the simulations it would queue."""
+HELD = ("region", "delay", "universe", "neutralization", "decay", "truncation")
+MARKET = ("region", "delay", "universe")
+MAX_RUNS = 30
+_RANGE = re.compile(r"^\s*(\d+)\s*(?:-|\u2013|\u2014|to|\.\.)\s*(\d+)\s*$", re.IGNORECASE)
+_SPLIT = re.compile(r"\s*(?:,|;|\||/|\bor\b|\band\b|\u2013|\u2014)\s*", re.IGNORECASE)
+
+
+@dataclass(frozen=True, slots=True)
+class Fill:
+    """What a pasted Alpha runs at where its text says nothing: a value, or ``None`` to explore.
+
+    ``everywhere`` puts every value given here over the text's own as well. ``draws`` is how
+    many distinct settings each Alpha runs at when anything is explored.
+    """
+
+    region: str | None = None
+    delay: int | None = None
+    universe: str | None = None
+    neutralization: str | None = None
+    decay: int | None = None
+    truncation: float | None = None
+    draws: int = 1
+    everywhere: bool = False
+
+
+def filled(given: dict[str, str], fill: Fill) -> dict[str, str]:
+    """``given`` with the batch's values where it is silent, or everywhere when asked."""
+    out = dict(given)
+    for name in HELD:
+        value = getattr(fill, name)
+        if value is not None and (fill.everywhere or not out.get(name, "").strip()):
+            out[name] = str(value)
+    return out
+
+
+def values(name: str, raw: str) -> list[str]:
+    """Each value a setting is given: ``4-6`` for Decay is 4, 5 and 6, and ``Industry or
+    Subindustry`` is both. A test period is one value whatever it holds."""
+    if name == "testPeriod":
+        return [raw]
+    if name == "decay" and (span := _RANGE.match(raw)):
+        low, high = sorted((int(span[1]), int(span[2])))
+        return [str(d) for d in range(low, min(high, low + MAX_RUNS - 1) + 1)]
+    parts = [p.strip() for p in _SPLIT.split(raw) if p.strip()]
+    return list(dict.fromkeys(parts)) or [raw]
+
+
+def variants(given: dict[str, str]) -> list[dict[str, str]]:
+    """One ``given`` per combination of the values it lists, at most :data:`MAX_RUNS`."""
+    names = list(given)
+    found: list[dict[str, str]] = []
+    for combination in product(*(values(n, given[n]) for n in names)):
+        found.append(dict(zip(names, combination, strict=True)))
+        if len(found) >= MAX_RUNS:
+            break
+    return found or [dict(given)]
+
+
+type Market = tuple[str, int, str]
+
+
+async def markets_holding(
+    queries: Any, fields: list[str], cache: dict[str, set[Market]]
+) -> set[Market]:
+    """The downloaded markets that hold every one of ``fields``; every downloaded market when
+    there are none."""
+    if not fields:
+        return {
+            (str(r["region"]), int(r["delay"]), str(r["universe"]))
+            for r in await queries.synced_tuples()
+            if r["instrument_type"] == INSTRUMENT_TYPE
+        }
+    held: set[Market] | None = None
+    for field in fields:
+        if field not in cache:
+            cache[field] = {
+                (str(r["region"]), int(r["delay"]), str(r["universe"]))
+                for r in await queries.field_availability(field)
+                if r["instrument_type"] == INSTRUMENT_TYPE
+            }
+        held = cache[field] if held is None else held & cache[field]
+    return held or set()
+
+
+def explored(given: dict[str, str]) -> list[str]:
+    """The settings a draw fills: the market's three, neutralization and decay, where unset."""
+    return [n for n in (*MARKET, "neutralization", "decay") if not given.get(n, "").strip()]
+
+
+def draws(
+    schema: dict[str, Any],
+    given: dict[str, str],
+    markets: set[Market],
+    count: int,
+    rng: random.Random,
+) -> list[dict[str, str]]:
+    """Up to ``count`` distinct settings for one Alpha, each unset setting drawn: a market from
+    ``markets`` agreeing with what is set, a neutralization BRAIN offers there other than
+    None, and a decay from the labs' own. Nothing unset, ``given`` alone."""
+    unset = explored(given)
+    if not unset:
+        return [given]
+    pool = sorted(
+        m
+        for m in markets
+        if all(
+            not given.get(n, "").strip() or str(v).casefold() == given[n].strip().casefold()
+            for n, v in zip(MARKET, m, strict=True)
+        )
+    )
+    found: list[dict[str, str]] = []
+    seen: set[tuple[tuple[str, str], ...]] = set()
+    for _ in range(count * 20):
+        if len(found) >= count:
+            break
+        drawn = dict(given)
+        if pool and any(n in unset for n in MARKET):
+            region, delay, universe = rng.choice(pool)
+            drawn |= {
+                n: v
+                for n, v in zip(MARKET, (region, str(delay), universe), strict=True)
+                if n in unset
+            }
+        if "neutralization" in unset and drawn.get("delay", "").isdigit():
+            market = {
+                "instrumentType": INSTRUMENT_TYPE,
+                "region": drawn.get("region", ""),
+                "delay": int(drawn["delay"]),
+            }
+            offered = [str(n) for n in valid_values(schema, "neutralization", market)]
+            if picks := [n for n in offered if n != "NONE"]:
+                drawn["neutralization"] = rng.choice(picks)
+        if "decay" in unset:
+            drawn["decay"] = str(rng.choice(DECAYS))
+        key = tuple(sorted(drawn.items()))
+        if key not in seen:
+            seen.add(key)
+            found.append(drawn)
+    return found or [given]
+
+
+async def plan(
+    schema: dict[str, Any],
+    queries: Any,
+    drafts: list[dict[str, Any]],
+    fill: Fill,
+    rng: random.Random | None = None,
+) -> dict[str, Any]:
+    """Every pasted Alpha, each with the simulations it runs and why any cannot.
+
+    A draft is an ``expression`` with the settings its text ``given``, as :func:`parse` or the
+    reader finds them. An Alpha runs once per combination of the values it is given, and
+    ``fill.draws`` times over where anything is explored, at most :data:`MAX_RUNS` times.
+    """
+    rng = rng or random.Random()
+    cache: dict[str, set[Market]] = {}
     alphas: list[dict[str, Any]] = []
     seen: dict[str, int] = {}
     requests: list[SimulationRequest] = []
-    for number, draft in enumerate(parse(text), start=1):
-        found = resolve(schema, draft["given"])
-        problems = found["problems"]
-        if not draft["expression"]:
-            problems.insert(0, "No expression under Alpha Expression.")
-        duplicate = None
+    for number, draft in enumerate(drafts, start=1):
+        expression = str(draft.get("expression") or "").strip()
+        given = filled(dict(draft.get("given") or {}), fill)
+        problems: list[str] = []
+        fields: list[str] = []
+        if not expression:
+            problems.append("No expression.")
+        else:
+            try:
+                fields = fastexpr.data_fields(fastexpr.parse(expression), grouping=True)
+            except fastexpr.ParseError as exc:
+                problems.append(f"Could not be read: {exc}")
+        unset = explored(given)
+        markets: set[Market] = set()
+        if not problems and any(n in unset for n in MARKET):
+            markets = await markets_holding(queries, fields, cache)
+            if not markets:
+                problems.append(
+                    f"No downloaded market holds all of {', '.join(fields)}. Download it in "
+                    "Data, or choose the Region, Delay and Universe for the batch."
+                )
+        runs: list[dict[str, Any]] = []
+        defaulted: list[str] = []
+        repeats: set[int] = set()
         if not problems:
-            request = request_of(draft["expression"], found["settings"])
-            identity = json.dumps(
-                [request.regular, request.settings.model_dump(by_alias=True, exclude_none=True)],
-                sort_keys=True,
-            )
-            duplicate = seen.setdefault(identity, number)
-            if duplicate == number:
-                duplicate = None
+            written = [
+                g
+                for variant in variants(given)
+                for g in draws(schema, variant, markets, max(1, fill.draws), rng)
+            ][:MAX_RUNS]
+            for g in written:
+                found = resolve(schema, g)
+                if found["problems"]:
+                    problems.extend(p for p in found["problems"] if p not in problems)
+                    continue
+                defaulted.extend(d for d in found["defaulted"] if d not in defaulted)
+                request = request_of(expression, found["settings"])
+                identity = json.dumps(
+                    [
+                        request.regular,
+                        request.settings.model_dump(by_alias=True, exclude_none=True),
+                    ],
+                    sort_keys=True,
+                )
+                first = seen.setdefault(identity, number)
+                if first != number:
+                    repeats.add(first)
+                    continue
+                if any(r["identity"] == identity for r in runs):
+                    continue
                 requests.append(request)
+                runs.append(
+                    {
+                        "identity": identity,
+                        "settings": found["settings"],
+                        "labels": chosen_labels(schema, found["settings"]),
+                    }
+                )
         alphas.append(
             {
                 "number": number,
-                "expression": draft["expression"],
-                "settings": found["settings"],
-                "labels": chosen_labels(schema, found["settings"]),
-                "defaulted": found["defaulted"],
+                "expression": expression,
+                "runs": [{k: v for k, v in r.items() if k != "identity"} for r in runs],
+                "explored": [TITLES[n] for n in unset if n in TITLES] if runs else [],
+                "defaulted": defaulted,
                 "problems": problems,
-                "duplicate_of": duplicate,
+                "duplicate_of": min(repeats) if repeats and not runs else None,
+                "verbatim": bool(draft.get("verbatim", True)),
             }
         )
     queued = ordered(requests)
@@ -360,3 +560,100 @@ def ordered(requests: list[SimulationRequest]) -> list[SimulationRequest]:
 
     chunks = sorted(_chunks(requests), key=lambda c: (not full(c), -cost(c), -len(c)))
     return [request for chunk in chunks for request in chunk]
+
+
+if __name__ == "__main__":
+    import asyncio
+    import sys
+
+    def choices(*values: str) -> list[dict[str, str]]:
+        return [{"value": v, "label": v.title()} for v in values]
+
+    by_market = {
+        "region": {"ASI": choices("MINVOL1M", "ILLIQUID_MINVOL1M"), "USA": choices("TOP3000")}
+    }
+    schema: dict[str, Any] = {
+        "instrumentType": {"choices": choices("EQUITY")},
+        "region": {"choices": {"instrumentType": {"EQUITY": choices("ASI", "USA")}}},
+        "delay": {"choices": {"region": {"ASI": choices("1"), "USA": choices("1")}}},
+        "universe": {"choices": by_market},
+        "neutralization": {
+            "choices": {
+                "region": {r: choices("NONE", "INDUSTRY", "SECTOR") for r in ("ASI", "USA")}
+            }
+        },
+        "pasteurization": {"choices": choices("ON", "OFF")},
+        "nanHandling": {"choices": choices("ON", "OFF")},
+        "maxTrade": {"choices": choices("ON", "OFF")},
+        "maxPosition": {"choices": choices("ON", "OFF")},
+        "language": {"choices": choices("FASTEXPR")},
+    }
+
+    class Catalog:
+        async def field_availability(self, field: str) -> list[dict[str, Any]]:
+            held = {"eps": [("ASI", 1, "MINVOL1M"), ("ASI", 1, "ILLIQUID_MINVOL1M")]}
+            return [
+                {"instrument_type": INSTRUMENT_TYPE, "region": r, "delay": d, "universe": u}
+                for r, d, u in held.get(field, [("USA", 1, "TOP3000")])
+            ]
+
+        async def synced_tuples(self) -> list[dict[str, Any]]:
+            return []
+
+    asi = {"region": "ASI", "universe": "MINVOL1M", "delay": "1"}
+    drafts = [
+        {
+            "expression": "group_rank(ts_mean(eps, 5), industry)",
+            "given": asi | {"decay": "4-6", "neutralization": "Industry"},
+        },
+        {"expression": "rank(eps)", "given": {}},
+        {"expression": "rank(close)", "given": {}},
+        {
+            "expression": "group_rank(ts_mean(eps, 5), industry)",
+            "given": asi | {"decay": "5", "neutralization": "Industry"},
+        },
+        {"expression": "rank(eps) rank(close)", "given": asi},
+    ]
+
+    def run(fill: Fill) -> dict[str, Any]:
+        return asyncio.run(plan(schema, Catalog(), drafts, fill, random.Random(7)))
+
+    explored_ = run(Fill(draws=3))
+    fixed = run(Fill(region="USA", delay=1, universe="TOP3000", neutralization="SECTOR"))
+    over = run(Fill(neutralization="SECTOR", decay=2, everywhere=True))
+    alphas = explored_["alphas"]
+
+    def of(found: dict[str, Any], n: int, name: str) -> list[Any]:
+        return [r["settings"][name] for r in found["alphas"][n]["runs"]]
+
+    checks: dict[str, tuple[object, object]] = {
+        "a decay range runs once per decay": (of(explored_, 0, "decay"), [4, 5, 6]),
+        "nothing given: drawn where its fields are": (
+            {r["settings"]["region"] for r in alphas[1]["runs"]},
+            {"ASI"},
+        ),
+        "as many draws as asked, all different": (len(alphas[1]["runs"]), 3),
+        "never a None neutralization when drawn": (
+            "NONE" in {r["settings"]["neutralization"] for a in alphas for r in a["runs"]},
+            False,
+        ),
+        "what was drawn is said": (alphas[1]["explored"][:3], ["Region", "Delay", "Universe"]),
+        "a repeat of an earlier run runs once": (
+            (alphas[3]["runs"], alphas[3]["duplicate_of"]),
+            ([], 1),
+        ),
+        "an unreadable expression says why": (
+            alphas[4]["problems"][0].startswith("Could not be read"),
+            True,
+        ),
+        "the batch's settings fill what the text leaves out": (
+            (of(fixed, 2, "region"), of(fixed, 2, "neutralization"), of(fixed, 0, "region")),
+            (["USA"], ["SECTOR"], ["ASI", "ASI", "ASI"]),
+        ),
+        "...and replace it when asked": (of(over, 0, "decay"), [2]),
+        "every runnable run is queued once": (len(explored_["requests"]), 3 + 3 + 3),
+    }
+    wrong = [f"{name}: {got!r}" for name, (got, want) in checks.items() if got != want]
+    if wrong:
+        raise SystemExit(f"paste alphas self-check failed: {'; '.join(wrong)}")
+    sys.stdout.write(f"{len(checks)} cases as expected\n")

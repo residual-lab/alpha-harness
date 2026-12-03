@@ -30,6 +30,7 @@ from ..llm.text import FENCE
 from ..tasks import spawn
 from . import scheduler, search
 from .fastexpr import (
+    Node,
     ParseError,
     data_fields,
     explicit,
@@ -204,16 +205,21 @@ def check(text: str, ctx: Context, table: dict[str, Any]) -> tuple[str, frozense
         raise Rejected(f"{len(data)} data fields ({', '.join(data)}); Power Pool allows 3.")
     if not used & (ctx.own - set(GROUPING_FIELDS)):
         raise Rejected(f"Uses no field of {ctx.id}.")
+    vectors_wrapped(tree, ctx.types)
+    return render(explicit(tree, table)), used
+
+
+def vectors_wrapped(tree: Node, types: dict[str, str]) -> None:
+    """:class:`Rejected` unless every VECTOR field sits straight inside a vec_ operator."""
     for _, node, parent in walk_with_parents(tree):
         if (
             node.kind == "name"
-            and ctx.types.get(node.value) == "VECTOR"
+            and types.get(node.value) == "VECTOR"
             and (parent is None or parent.kind != "call" or not parent.value.startswith("vec_"))
         ):
             raise Rejected(
                 f"{node.value} is a VECTOR field: put it straight inside a vec_ operator."
             )
-    return render(explicit(tree, table)), used
 
 
 def draw(
@@ -243,7 +249,7 @@ def operators_text(operators: list[dict[str, Any]]) -> str:
     return "\n".join(f"## {c}\n" + "\n".join(lines) for c, lines in sorted(by.items()))
 
 
-def _line(f: Field) -> str:
+def field_line(f: Field) -> str:
     coverage = "?" if f.coverage is None else f"{f.coverage * 100:.0f}%"
     regions = f" · {f.regions}/4 regions" if f.regions is not None else ""
     return f"{f.id} · {f.type} · {coverage}{regions} · {f.description}"
@@ -347,7 +353,7 @@ def user_prompt(
                 else []
             ),
             "PRICE AND VOLUME FIELDS · count as data fields\n"
-            + "\n".join(_line(f) for f in ctx.basics),
+            + "\n".join(field_line(f) for f in ctx.basics),
             "GROUPING_FIELDS FIELDS · not counted\n" + ", ".join(ctx.groups),
             f"DATASET\n{ctx.id} · {ctx.name} · {ctx.category}\n{ctx.description}",
         ]
@@ -374,7 +380,7 @@ def user_prompt(
     ordered = ctx.fields[start:] + ctx.fields[:start]
     lines: list[str] = []
     for f in ordered[:FIELDS_PER_CALL]:
-        line = _line(f)
+        line = field_line(f)
         if room - len(line) < 0:
             break
         room -= len(line) + 1
@@ -433,7 +439,7 @@ async def refill(optimizer: Optimizer, row: Study, want: int, waiting: bool) -> 
     return sent
 
 
-async def _pause(optimizer: Optimizer, study_id: int, message: str) -> None:
+async def pause(optimizer: Optimizer, study_id: int, message: str) -> None:
     async with optimizer.lock(study_id):
         row = await optimizer.get(study_id)
         if row is None:
@@ -467,20 +473,20 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
             FieldFilter.model_validate(run.field_filter) if run.field_filter else None,
         )
         if not models:
-            return await _pause(
+            return await pause(
                 optimizer,
                 study_id,
                 f"{run.model} is no longer set up. Set it up again under LLM Integration › "
                 "Models, then resume.",
             )
         if not operators:
-            return await _pause(
+            return await pause(
                 optimizer,
                 study_id,
                 "Your BRAIN operators could not be read. Sign in again, then resume.",
             )
         if ctx is None:
-            return await _pause(
+            return await pause(
                 optimizer,
                 study_id,
                 f"{dataset} is not in the downloaded catalog. Sync it, then resume.",
@@ -542,7 +548,7 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
                         else f"all {len(spent)} models a Key can run have used their daily "
                         "allowance. The task carries on when the first one resets."
                     )
-                    await _note(optimizer, study_id, f"Waiting for LLM budget: {reason}")
+                    await note(optimizer, study_id, f"Waiting for LLM budget: {reason}")
                 return None
             _retry[study_id] = time.monotonic() + 60.0
             entry["error"] = str(down)[:300]
@@ -626,13 +632,13 @@ async def _write(optimizer: Optimizer, study_id: int) -> None:
                 stored.message = None
         await optimizer.notify()
         if failing:
-            await _pause(optimizer, study_id, failing)
+            await pause(optimizer, study_id, failing)
     except Exception:
         log.exception("power_pool.write_failed", study_id=study_id)
         _retry[study_id] = time.monotonic() + 60.0
 
 
-async def _note(optimizer: Optimizer, study_id: int, message: str) -> None:
+async def note(optimizer: Optimizer, study_id: int, message: str) -> None:
     async with optimizer.db.session() as session:
         stored = await session.get(Study, study_id)
         if stored is not None:

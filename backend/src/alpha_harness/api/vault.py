@@ -137,6 +137,8 @@ class AlphaRow(Out):
     test_sharpe: float | None = None
     limits: dict[str, float] = Field(default_factory=dict)
     standing_region: str | None = None
+    submittable: bool = False
+    pending: bool = False
 
 
 class AlphaPage(Out):

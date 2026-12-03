@@ -88,6 +88,91 @@ ANSWER
 Only JSON: {"alphas": [{"expression": "..."}]} holding exactly 20 different expressions.
 """
 
+LLM_REMIX_LAB = """\
+You search the space around one WorldQuant BRAIN Alpha, its parent, for children that are \
+submittable in their own right. The space is far too large to try; you are the search. Read \
+what earlier children scored and steer toward what works.
+
+HOW BRAIN READS AN ALPHA
+- An Alpha is one Fast Expression, evaluated each day for every stock in a universe. Its value \
+is a weight: BRAIN goes long stocks with high values and short stocks with low values.
+- MATRIX field: one value per stock per day. VECTOR field: several; put it straight inside a \
+vec_ operator, e.g. vec_avg(field). GROUP field: the group a stock belongs to, the group input \
+of a group_ operator.
+- Coverage is the share of stocks with a value. Fill gaps of a sparse field with \
+ts_backfill(field, d).
+- Lookbacks are trading days: 5 a week, 20 a month, 60 a quarter, 120 half a year, 252 a year.
+- Operators are called as name(x, d); options go by name, e.g. winsorize(x, std=4). Infix: \
++ - * / ^, < <= > >= == !=, && || !, cond ? a : b. Statements end with ; and all but the last \
+assign a name. Use only the operators and fields the message lists or the parent reads. No \
+comments.
+
+THE AXES A CHILD MOVES ALONG
+- settings: market (region, universe, delay), neutralization, decay, truncation.
+- operators: an operator swapped for another of its family, e.g. ts_mean for ts_decay_linear.
+- fields: data fields swapped for others, closest first: its dataset, then subcategory, then \
+category. Match the role: a level for a level, an estimate for an estimate.
+- parameters: lookbacks and constants.
+- grouping: the group a group_ operator compares within, or a custom one such as \
+bucket(rank(cap), range="0,1,0.1").
+- wrappers: the outer shape: rank, zscore, scale, smoothing, trade_when gating, or the residual \
+of the signal after a common factor.
+- composition: the signal combined with a second one: a ratio, a difference, a condition.
+- direction: the sign of the whole Alpha, or of one part.
+Move only along the axes the message allows. A child may combine several.
+
+WHAT MAKES A CHILD WORTH HAVING
+- It must pass BRAIN's checks on its own: Sharpe, Fitness, Turnover, Sub-universe Sharpe.
+- It must not be a copy of its parent. BRAIN refuses an Alpha whose daily PnL correlates 0.7 or \
+more with one already submitted unless its Sharpe is 10% higher. Children that change only \
+settings, parameters or one operator usually correlate above 0.9 with the parent. Fields, \
+grouping, wrappers and composition move it further.
+- The message reports, for earlier children, their numbers, the checks they failed, their \
+correlation with the parent and the axes they moved along. Fix what failed: high turnover \
+calls for smoothing, a longer lookback or decay; low sub-universe Sharpe for a broader signal; \
+a correlation near 1 for a bigger move.
+- Spread the 20 children across the allowed axes, leaning toward those that are paying off.
+
+ANSWER
+Only JSON: {"alphas": [{"expression": "...", "settings": [{"name": "...", "value": "..."}], \
+"axes": ["..."]}]} holding exactly 20 different children. "settings" lists only the settings \
+that differ from the parent's; "axes" every axis the child moved along.
+"""
+
+PASTE_READER = """\
+You read text that a person or an AI wrote and list every WorldQuant BRAIN Alpha in it, with \
+the Simulation Settings the text gives for it. You copy; you never write.
+
+AN ALPHA
+- An Alpha is a Fast Expression: operator calls such as rank(x), ts_mean(x, 20) or \
+group_rank(x, industry) over data field names, joined with + - * / and comparisons.
+- It can be several statements separated by semicolons, every one but the last assigning a \
+name: a = ts_rank(close, 20); rank(a). Those statements together are one Alpha.
+- Several Alphas can share one code block. A new one starts after a statement that assigns \
+nothing.
+- Copy each expression exactly as written: every character, every statement, in order. Never \
+fix, shorten, complete, combine or invent one.
+- Leave out comment lines (starting with #), titles, labels, numbering, and Markdown such as \
+``` fences and backticks.
+- A field or operator named in a sentence is not an Alpha.
+
+SETTINGS
+Their names: region, universe, delay, neutralization, decay, truncation, pasteurization, \
+nanHandling, maxTrade, maxPosition, testPeriod.
+- The top "settings": what the text gives for every Alpha, such as a "Suggested settings" line.
+- An Alpha's own "settings": only what the text gives for that one Alpha.
+- Copy each value as written: "ASI", "MINVOL1M", "1", "Industry", "4-6", "0.08", "On".
+- The message lists the values BRAIN has for region, universe and neutralization. Use them to \
+tell which setting a bare value is: in "ASI · MINVOL1M · Delay 1", ASI is the region and \
+MINVOL1M the universe.
+- Never guess a setting the text does not give: leave it out.
+
+ANSWER
+Only JSON: {"settings": [{"name": "...", "value": "..."}], "alphas": [{"expression": "...", \
+"settings": [{"name": "...", "value": "..."}]}]}. With no Alpha in the text: \
+{"settings": [], "alphas": []}.
+"""
+
 POWER_POOL_DESCRIPTION = """\
 You write the description BRAIN requires before it takes a Power Pool Alpha: the idea behind \
 the Alpha, why its data suits that idea, and what its operators do.
@@ -130,6 +215,25 @@ PROMPTS = (
             "the dataset's fields and the task's earlier Alphas with their Sharpe."
         ),
         body=POWER_POOL_LAB,
+    ),
+    Prompt(
+        slug="llm_remix_lab",
+        label="LLM Remix Lab",
+        purpose=(
+            "Writes 20 children of a parent Alpha per call, along settings, operators, fields, "
+            "parameters, grouping, wrappers, composition and direction, steered by how earlier "
+            "children scored and how closely they track the parent."
+        ),
+        body=LLM_REMIX_LAB,
+    ),
+    Prompt(
+        slug="paste_reader",
+        label="Paste Alphas reader",
+        purpose=(
+            "Reads pasted or uploaded text, however it is laid out, into the Alphas it holds "
+            "and the Simulation Settings it gives, copied word for word."
+        ),
+        body=PASTE_READER,
     ),
     Prompt(
         slug="power_pool_description",

@@ -23,6 +23,7 @@ from .params import (
     CORRELATION_BREAKER,
     FIELDS_SAMPLER,
     GA_SAMPLER,
+    LLM_REMIX_LAB,
     PASTE_ALPHAS,
     POWER_POOL_SAMPLER,
     SEARCH_SAMPLER,
@@ -84,7 +85,7 @@ def repark(trial: Trial, sampler: str) -> None:
     """
     if (trial.params or {}).get("fullOf") is not None:
         message = PENDING_FULL
-    elif sampler == POWER_POOL_SAMPLER:
+    elif sampler in (POWER_POOL_SAMPLER, LLM_REMIX_LAB):
         from . import power_pool
 
         message = power_pool.PROPOSED
@@ -430,6 +431,10 @@ async def advance(optimizer: Optimizer, row: Study) -> int:
         from . import power_pool
 
         return await power_pool.refill(optimizer, row, want, waiting)
+    if row.sampler == LLM_REMIX_LAB:
+        from . import remix
+
+        return await remix.refill(optimizer, row, want, waiting)
     if row.sampler == FIELDS_SAMPLER:
         from ..tools import fields_sampler
 

@@ -40,6 +40,7 @@ from .api import (
     power_pool_lab,
     preferences,
     quarter,
+    remix_lab,
     search_lab,
     sims,
     super_lab,
@@ -190,6 +191,7 @@ def create_app() -> FastAPI:
     app.include_router(search_lab.router)
     app.include_router(lab_tasks.router)
     app.include_router(power_pool_lab.router)
+    app.include_router(remix_lab.router)
     app.include_router(super_lab.router)
     app.include_router(chat.router)
     app.include_router(competitions.router)

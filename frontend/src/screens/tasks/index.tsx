@@ -21,7 +21,13 @@ import { cn } from '@/lib/cn'
 import { DASH, fmt } from '@/lib/format'
 import { useNow } from '@/lib/now'
 import { useRefetchOn } from '@/lib/ws'
-import { AlphaTable, type AlphaTableRow, fromRanked, option } from '@/screens/alpha-table'
+import {
+  AlphaTable,
+  type AlphaTableRow,
+  fromRanked,
+  option,
+  PASSING_ROW,
+} from '@/screens/alpha-table'
 import { DatasetChips, useDatasetTree } from '@/screens/data/dataset-chips'
 import { alphaIds, useDetailSheet } from '@/screens/pool/detail'
 import { MAX_SIMULATIONS } from '@/screens/research-labs/lab-task'
@@ -57,8 +63,8 @@ import { type Column, DataTable } from '@/ui/table'
 
 const SETTINGS_SAMPLER = 'settings-sampler'
 const PASTE_ALPHAS = 'paste-alphas'
-const ONE_ALPHA = new Set(['correlation-breaker', 'fields-sampler'])
-const REPLACES_REUSED = new Set(['search', 'template', 'ga', 'power-pool'])
+const ONE_ALPHA = new Set(['correlation-breaker', 'fields-sampler', 'remix'])
+const REPLACES_REUSED = new Set(['search', 'template', 'ga', 'power-pool', 'remix'])
 
 const objective = (task: LabTask) =>
   option('Summary', 'value', task.objectiveLabel, {
@@ -591,11 +597,7 @@ function TaskDetail({
   const found = top.data ?? []
   const awaitingFull = (r: RankedAlpha | AlphaTableRow) => r.quick && r.refusedBy?.length === 0
   const verdict = (r: AlphaTableRow) =>
-    r.submittable || r.pending
-      ? 'bg-pnl-positive-tint'
-      : awaitingFull(r)
-        ? ''
-        : 'bg-pnl-negative-tint'
+    r.submittable || r.pending ? PASSING_ROW : awaitingFull(r) ? '' : 'bg-pnl-negative-tint'
   const rows = useMemo(() => found.map(fromRanked), [found])
 
   const done = task.status === 'COMPLETE' || task.status === 'FAILED'

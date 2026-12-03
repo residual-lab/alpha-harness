@@ -1760,6 +1760,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/remix-lab/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview
+         * @description The parent, the space around it and what a task would send. Free: no LLM call, no
+         *     simulation.
+         */
+        post: operations["preview_api_remix_lab_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remix-lab/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Task */
+        post: operations["add_task_api_remix_lab_tasks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/search-lab/options": {
         parameters: {
             query?: never;
@@ -2252,9 +2290,32 @@ export interface paths {
         put?: never;
         /**
          * Paste Preview
-         * @description Every Alpha in the pasted text, its settings resolved. Free: simulates nothing.
+         * @description Every read Alpha, the simulations it runs and why any cannot. Free: simulates nothing.
+         *     What is explored is drawn from ``seed``, so the task queues what the preview showed.
          */
         post: operations["paste_preview_api_tools_paste_alphas_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tools/paste-alphas/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Paste Read
+         * @description The Alphas in pasted text and the settings it gives each. With a ``model``, a model
+         *     reads it, however it is laid out; without one, it must be in the shape Copy Alphas
+         *     writes. Spends one model request per piece of the text, and simulates nothing.
+         */
+        post: operations["paste_read_api_tools_paste_alphas_read_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2272,7 +2333,7 @@ export interface paths {
         put?: never;
         /**
          * Paste Task
-         * @description Queue every pasted Alpha that can run, ordered to finish soonest.
+         * @description Queue every simulation the read Alphas can run, ordered to finish soonest.
          */
         post: operations["paste_task_api_tools_paste_alphas_tasks_post"];
         delete?: never;
@@ -2883,6 +2944,11 @@ export interface components {
             neutralization: string | null;
             /** Operatorcount */
             operatorCount: number | null;
+            /**
+             * Pending
+             * @default false
+             */
+            pending: boolean;
             /** Pyramids */
             pyramids?: string[];
             /** Region */
@@ -2897,6 +2963,11 @@ export interface components {
             standingRegion?: string | null;
             /** Status */
             status: string | null;
+            /**
+             * Submittable
+             * @default false
+             */
+            submittable: boolean;
             /** Tags */
             tags?: string[];
             /** Testsharpe */
@@ -4175,6 +4246,12 @@ export interface components {
             queuedAt?: string | null;
             /** Region */
             region: string | null;
+            /** Remixaxes */
+            remixAxes?: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
             /** Running */
             running: number;
             /** Seeds */
@@ -4437,6 +4514,60 @@ export interface components {
              */
             maxTrade: "ON" | "OFF";
         };
+        /** ParentField */
+        ParentField: {
+            /** Category */
+            category: string | null;
+            /** Dataset */
+            dataset: string | null;
+            /** Description */
+            description: string;
+            /** Field */
+            field: string;
+            /** Subcategory */
+            subcategory: string | null;
+            /** Type */
+            type: string | null;
+        };
+        /** PasteDraft */
+        PasteDraft: {
+            /** Expression */
+            expression: string;
+            /** Given */
+            given?: {
+                [key: string]: string;
+            };
+            /**
+             * Verbatim
+             * @default true
+             */
+            verbatim: boolean;
+        };
+        /** PasteFill */
+        PasteFill: {
+            /** Decay */
+            decay?: number | null;
+            /** Delay */
+            delay?: number | null;
+            /**
+             * Draws
+             * @default 1
+             */
+            draws: number;
+            /**
+             * Everywhere
+             * @default false
+             */
+            everywhere: boolean;
+            /** Neutralization */
+            neutralization?: string | null;
+            /** Region */
+            region?: string | null;
+            /** Truncation */
+            truncation?: number | null;
+            /** Universe */
+            universe?: string | null;
+        };
         /** PastePlan */
         PastePlan: {
             /** Alphas */
@@ -4452,13 +4583,24 @@ export interface components {
         };
         /** PasteRequest */
         PasteRequest: {
+            /** Alphas */
+            alphas: components["schemas"]["PasteDraft"][];
             /**
              * Cores
              * @default 8
              */
             cores: number;
-            /** Text */
-            text: string;
+            fill?: components["schemas"]["PasteFill"];
+            /**
+             * Seed
+             * @default 0
+             */
+            seed: number;
+            /**
+             * Source
+             * @default
+             */
+            source: string;
         };
         /** PasteResults */
         PasteResults: {
@@ -4483,16 +4625,25 @@ export interface components {
             defaulted: string[];
             /** Duplicateof */
             duplicateOf: number | null;
+            /** Explored */
+            explored: string[];
             /** Expression */
             expression: string;
-            /** Labels */
-            labels: {
-                [key: string]: string;
-            };
             /** Number */
             number: number;
             /** Problems */
             problems: string[];
+            /** Runs */
+            runs: components["schemas"]["PastedRun"][];
+            /** Verbatim */
+            verbatim: boolean;
+        };
+        /** PastedRun */
+        PastedRun: {
+            /** Labels */
+            labels: {
+                [key: string]: string;
+            };
             /** Settings */
             settings: {
                 [key: string]: unknown;
@@ -5118,6 +5269,26 @@ export interface components {
             /** Value */
             value: number;
         };
+        /** ReadAlphas */
+        ReadAlphas: {
+            /** Alphas */
+            alphas: components["schemas"]["PasteDraft"][];
+            /** Model */
+            model: string | null;
+            /** Problems */
+            problems: string[];
+            /** Seconds */
+            seconds: number;
+            /** Tokens */
+            tokens: number;
+        };
+        /** ReadRequest */
+        ReadRequest: {
+            /** Model */
+            model?: string | null;
+            /** Text */
+            text: string;
+        };
         /** @enum {string} */
         Reasoning: "quick" | "normal" | "careful" | "deep";
         /** ReasoningOption */
@@ -5160,6 +5331,87 @@ export interface components {
             total: number;
             /** Universes */
             universes: string[];
+        };
+        /** RemixAxis */
+        RemixAxis: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+        };
+        /** RemixPreview */
+        RemixPreview: {
+            /** Alphaid */
+            alphaId: string;
+            /** Axes */
+            axes: components["schemas"]["RemixAxis"][];
+            /** Expression */
+            expression: string;
+            /** Llmcalls */
+            llmCalls: number;
+            /** Markets */
+            markets: number;
+            /** Operators */
+            operators: number;
+            /** Parentfields */
+            parentFields: components["schemas"]["ParentField"][];
+            /** Problems */
+            problems: string[];
+            prompt: components["schemas"]["PowerPoolPrompt"] | null;
+            settings: components["schemas"]["AlphaSettings"];
+            /** Stats */
+            stats: {
+                [key: string]: number;
+            };
+            /** Tiers */
+            tiers: components["schemas"]["RemixTier"][];
+            /** Verdict */
+            verdict: string | null;
+            /** Warnings */
+            warnings: string[];
+        };
+        /** RemixRequest */
+        RemixRequest: {
+            /** Alpha Id */
+            alpha_id: string;
+            /** Axes */
+            axes?: string[];
+            /**
+             * Cores
+             * @default 8
+             */
+            cores: number;
+            /**
+             * Idea
+             * @default
+             */
+            idea: string;
+            /** Model */
+            model?: string | null;
+            /**
+             * Only Model
+             * @default false
+             */
+            only_model: boolean;
+            /**
+             * Promote Below
+             * @default 0.7
+             */
+            promote_below: number;
+            /**
+             * Simulations
+             * @default 0
+             */
+            simulations: number;
+            /** Tiers */
+            tiers?: string[];
+        };
+        /** RemixTier */
+        RemixTier: {
+            /** Fields */
+            fields: number;
+            /** Tier */
+            tier: string;
         };
         /**
          * ResolveOptionsRequest
@@ -9112,6 +9364,72 @@ export interface operations {
             };
         };
     };
+    preview_api_remix_lab_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemixRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemixPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_task_api_remix_lab_tasks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemixRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddedTask"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     options_api_search_lab_options_get: {
         parameters: {
             query?: never;
@@ -9876,6 +10194,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PastePlan"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    paste_read_api_tools_paste_alphas_read_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadAlphas"];
                 };
             };
             /** @description Validation Error */

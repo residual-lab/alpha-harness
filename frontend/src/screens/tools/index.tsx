@@ -23,7 +23,7 @@ const ABOUT: Record<(typeof TOOL_TABS)[number]['tab'], string> = {
   'fields-sampler':
     "Swap one Alpha's data fields for others, one at a time, and grow from every swap that passes.",
   'paste-alphas':
-    'Simulate the Alphas an LLM wrote, each at its own Simulation Settings, and copy their results back.',
+    'Paste or upload Alphas in any layout: AI reads them out, and what the text leaves unset is explored.',
 }
 
 const SEARCH = {

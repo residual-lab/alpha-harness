@@ -45,6 +45,7 @@ from ..labs.objectives import FAILURE, OBJECTIVES, StudyNotFoundError
 from ..labs.params import (
     CORRELATION_BREAKER,
     FIELDS_SAMPLER,
+    LLM_REMIX_LAB,
     SETTINGS_SAMPLER,
     SUPER_LAB,
     TASK_SAMPLERS,
@@ -62,7 +63,7 @@ log = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/api/lab-tasks", tags=["lab-tasks"])
 
-ONE_EXPRESSION = frozenset({SETTINGS_SAMPLER, CORRELATION_BREAKER, FIELDS_SAMPLER})
+ONE_EXPRESSION = frozenset({SETTINGS_SAMPLER, CORRELATION_BREAKER, FIELDS_SAMPLER, LLM_REMIX_LAB})
 
 RUNNABLE = (StudyStatus.IDLE, StudyStatus.PAUSED, StudyStatus.FAILED)
 FINISHED = (StudyStatus.COMPLETE, StudyStatus.FAILED)
@@ -133,6 +134,7 @@ class LabTask(Out):
     started_at: str | None
     finished_at: str | None
     llm_models: dict[str, int] = Field(default_factory=dict[str, int])
+    remix_axes: dict[str, dict[str, int]] = Field(default_factory=dict[str, dict[str, int]])
 
 
 class LabTasks(Out):
@@ -360,6 +362,7 @@ def _setup(row: Study) -> dict[str, Any]:
         "datasetIds": params.get("datasetIds") or [],
         "fields": _fields(params.get("space")),
         "llmModels": (params.get("llm") or {}).get("byModel") or {},
+        "remixAxes": (params.get("llm") or {}).get("axes") or {},
         "queuedAt": params.get("queuedAt"),
     }
 

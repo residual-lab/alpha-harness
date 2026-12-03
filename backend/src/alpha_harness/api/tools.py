@@ -7,7 +7,9 @@ simulates on its own: previews only read, and queueing hands work to the schedul
 lab.
 """
 
+import random
 import re
+import time
 from typing import Annotated, Any, Literal, Self
 
 from fastapi import APIRouter
@@ -37,7 +39,13 @@ from ..labs.params import (
 )
 from ..labs.search import MAX_SIMULATIONS
 from ..schemas import Out
-from ..tools import correlation_breaker, fields_sampler, paste_alphas, settings_sampler
+from ..tools import (
+    correlation_breaker,
+    fields_sampler,
+    paste_alphas,
+    paste_reader,
+    settings_sampler,
+)
 from .deps import State, refuse
 from .portfolio import CopiedAlphas, copied_alphas
 from .vault import AlphaSettings
@@ -505,20 +513,59 @@ async def fields_task_args(body: FieldsRequest, state: Any) -> dict[str, Any]:
     }
 
 
-class PasteRequest(BaseModel):
+class ReadRequest(BaseModel):
     text: str = Field(min_length=1, max_length=2_000_000)
+    model: str | None = None
+
+
+class PasteDraft(Out):
+    expression: str = Field(max_length=20_000)
+    given: dict[str, str] = Field(default_factory=dict[str, str])
+    verbatim: bool = True
+
+
+class ReadAlphas(Out):
+    alphas: list[PasteDraft]
+    model: str | None
+    tokens: int
+    seconds: float
+    problems: list[str]
+
+
+class PasteFill(BaseModel):
+    region: str | None = None
+    delay: int | None = Field(default=None, ge=0, le=1)
+    universe: str | None = None
+    neutralization: str | None = None
+    decay: int | None = Field(default=None, ge=0, le=MAX_DECAY)
+    truncation: float | None = Field(default=None, ge=0, le=1)
+    draws: int = Field(default=1, ge=1, le=paste_alphas.MAX_RUNS)
+    everywhere: bool = False
+
+
+class PasteRequest(BaseModel):
+    alphas: list[PasteDraft] = Field(max_length=MAX_SIMULATIONS)
+    fill: PasteFill = Field(default_factory=PasteFill)
     cores: int = Field(default=SIMULATION_SLOTS, ge=1, le=SIMULATION_SLOTS)
+    seed: int = Field(default=0, ge=0, le=2**31)
+    source: str = Field(default="", max_length=2_000_000)
+
+
+class PastedRun(Out):
+    settings: dict[str, Any]
+    labels: dict[str, str]
 
 
 class PastedAlpha(Out):
     number: int
     expression: str
-    settings: dict[str, Any]
-    labels: dict[str, str]
+    runs: list[PastedRun]
+    explored: list[str]
     categories: list[str]
     defaulted: list[str]
     problems: list[str]
     duplicate_of: int | None
+    verbatim: bool
 
 
 class PastePlan(Out):
@@ -529,26 +576,66 @@ class PastePlan(Out):
     problems: list[str]
 
 
-async def _paste_plan(state: Any, text: str) -> dict[str, Any]:
+async def _schema(state: Any) -> dict[str, Any]:
     metadata = state.metadata
-    schema = await metadata.cached_settings_schema() or await metadata.refresh_metadata()
-    found = paste_alphas.plan(schema, text)
+    return await metadata.cached_settings_schema() or await metadata.refresh_metadata()
+
+
+@router.post("/paste-alphas/read")
+async def paste_read(body: ReadRequest, state: State) -> ReadAlphas:
+    """The Alphas in pasted text and the settings it gives each. With a ``model``, a model
+    reads it, however it is laid out; without one, it must be in the shape Copy Alphas
+    writes. Spends one model request per piece of the text, and simulates nothing."""
+    started = time.monotonic()
+    problems: list[str] = []
+    if body.model:
+        try:
+            schema = await state.metadata.cached_settings_schema()
+            found = await paste_reader.read(state.llm, body.text, body.model, schema)
+        except paste_reader.Unreadable as exc:
+            raise refuse(502, "paste_unreadable", str(exc)) from exc
+        drafts, model, tokens = found["alphas"], found["model"], found["tokens"]
+        if not drafts:
+            problems.append(f"{model} found no Alpha in the text.")
+    else:
+        drafts = [d | {"verbatim": True} for d in paste_alphas.parse(body.text)]
+        model, tokens = None, 0
+        if not drafts:
+            problems.append(
+                "No Alpha found. Without a model, each one must start with a line reading "
+                '"Alpha Expression:". Choose a model to read any layout.'
+            )
+    return ReadAlphas(
+        alphas=[PasteDraft.model_validate(d) for d in drafts],
+        model=model,
+        tokens=tokens,
+        seconds=round(time.monotonic() - started, 1),
+        problems=problems,
+    )
+
+
+async def _paste_plan(state: Any, body: PasteRequest) -> dict[str, Any]:
+    fill = paste_alphas.Fill(**body.fill.model_dump())
+    drafts = [d.model_dump() for d in body.alphas]
+    found = await paste_alphas.plan(
+        await _schema(state), state.queries, drafts, fill, random.Random(body.seed)
+    )
     problems: list[str] = []
     if not found["alphas"]:
-        problems.append('No Alpha found. Each one starts with a line reading "Alpha Expression:".')
+        problems.append("No Alpha to run. Read the text first.")
     elif not found["requests"]:
-        problems.append("None of the pasted Alphas can run as written.")
+        problems.append("None of the Alphas can run as they are.")
     elif len(found["requests"]) > MAX_SIMULATIONS:
-        problems.append(f"At most {MAX_SIMULATIONS:,} Alphas can run in one task.")
+        problems.append(f"At most {MAX_SIMULATIONS:,} simulations can run in one task.")
     read = {a["number"]: paste_alphas.fields_of(a["expression"]) for a in found["alphas"]}
-    regions = {str(a["settings"].get("region")) for a in found["alphas"]}
+    regions = {str(r["settings"].get("region")) for a in found["alphas"] for r in a["runs"]}
     described = {
         region: await state.queries.described(
             sorted(
                 {
                     f
                     for a in found["alphas"]
-                    if a["settings"].get("region") == region
+                    if any(r["settings"].get("region") == region for r in a["runs"])
                     for f in read[a["number"]]
                 }
             ),
@@ -557,7 +644,9 @@ async def _paste_plan(state: Any, text: str) -> dict[str, Any]:
         for region in regions
     }
     for a in found["alphas"]:
-        known = described[str(a["settings"].get("region"))]
+        known: dict[str, Any] = {}
+        for run in a["runs"]:
+            known |= described.get(str(run["settings"].get("region")), {})
         a["categories"] = sorted(
             {str(c) for f in read[a["number"]] if (c := (known.get(f) or {}).get("category_name"))}
         )
@@ -566,8 +655,9 @@ async def _paste_plan(state: Any, text: str) -> dict[str, Any]:
 
 @router.post("/paste-alphas/preview")
 async def paste_preview(body: PasteRequest, state: State) -> PastePlan:
-    """Every Alpha in the pasted text, its settings resolved. Free: simulates nothing."""
-    found = await _paste_plan(state, body.text)
+    """Every read Alpha, the simulations it runs and why any cannot. Free: simulates nothing.
+    What is explored is drawn from ``seed``, so the task queues what the preview showed."""
+    found = await _paste_plan(state, body)
     return PastePlan.model_validate(
         found | {"simulations": len(found["requests"]), "maxCores": state.engine.slots}
     )
@@ -575,8 +665,8 @@ async def paste_preview(body: PasteRequest, state: State) -> PastePlan:
 
 @router.post("/paste-alphas/tasks", status_code=201)
 async def paste_task(body: PasteRequest, state: State) -> AddedTask:
-    """Queue every pasted Alpha that can run, ordered to finish soonest."""
-    found = await _paste_plan(state, body.text)
+    """Queue every simulation the read Alphas can run, ordered to finish soonest."""
+    found = await _paste_plan(state, body)
     if found["problems"]:
         raise refuse(422, "paste_alphas_blocked", found["problems"][0])
     requests = found["requests"]
@@ -593,8 +683,9 @@ async def paste_task(body: PasteRequest, state: State) -> AddedTask:
         ),
         simulations=len(requests),
         batch_size=(body.cores + 1) * MULTI_SIMULATION_SIZE,
-        template_source=body.text,
-        template_name=f"Paste Alphas · {len(requests)} Alphas",
+        template_source=body.source
+        or "\n\n".join(a["expression"] for a in found["alphas"] if a["runs"]),
+        template_name=f"Paste Alphas · {len(found['alphas'])} Alphas",
         seeds=settings_sampler.seed_trials(requests),
     )
 

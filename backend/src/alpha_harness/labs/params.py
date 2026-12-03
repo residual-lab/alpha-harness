@@ -26,6 +26,7 @@ GA_SAMPLER = "ga"
 SEARCH_SAMPLER = "search"
 TEMPLATE_SAMPLER = "template"
 POWER_POOL_SAMPLER = "power-pool"
+LLM_REMIX_LAB = "remix"
 SETTINGS_SAMPLER = "settings-sampler"
 CORRELATION_BREAKER = "correlation-breaker"
 FIELDS_SAMPLER = "fields-sampler"
@@ -36,6 +37,7 @@ TASK_SAMPLERS = {
     TEMPLATE_SAMPLER: "Template Lab",
     GA_SAMPLER: "Evolution Lab",
     POWER_POOL_SAMPLER: "LLM Power Pool Lab",
+    LLM_REMIX_LAB: "LLM Remix Lab",
     SETTINGS_SAMPLER: "Settings Sampler",
     CORRELATION_BREAKER: "Correlation Breaker",
     FIELDS_SAMPLER: "Fields Sampler",
@@ -95,6 +97,33 @@ class PowerPoolParams(TaskParams):
     only_model: bool = False
     hypothesis: str = ""
     favour_operators: list[str] = Field(default_factory=list[str])
+    llm: dict[str, Any] = Field(default_factory=dict)
+    calls: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class RemixParams(TaskParams):
+    """LLM Remix Lab: an LLM searches around one parent Alpha along the ``axes`` allowed.
+
+    ``parent_settings`` are the parent's own, which a child keeps where it moves along no
+    setting; ``universe``, ``neutralization``, ``decay`` and ``truncation`` beside them are
+    what the task card shows. A child that is submittable and correlates below
+    ``promote_below`` with the parent becomes a parent too.
+    """
+
+    alpha_id: str = ""
+    expression: str = ""
+    parent_settings: dict[str, Any] = Field(default_factory=dict[str, Any])
+    universe: str = ""
+    neutralization: str = ""
+    decay: int = 0
+    truncation: float = DEFAULT_TRUNCATION
+    stats: dict[str, float] = Field(default_factory=dict[str, float])
+    axes: list[str] = Field(default_factory=list[str])
+    tiers: list[str] = Field(default_factory=list[str])
+    promote_below: float = 0.7
+    model: str = ""
+    only_model: bool = False
+    idea: str = ""
     llm: dict[str, Any] = Field(default_factory=dict)
     calls: list[dict[str, Any]] = Field(default_factory=list)
 
@@ -164,6 +193,7 @@ BY_SAMPLER: dict[str, type[TaskParams]] = {
     TEMPLATE_SAMPLER: TemplateParams,
     GA_SAMPLER: EvolutionParams,
     POWER_POOL_SAMPLER: PowerPoolParams,
+    LLM_REMIX_LAB: RemixParams,
     SETTINGS_SAMPLER: SettingsParams,
     CORRELATION_BREAKER: BreakerParams,
     FIELDS_SAMPLER: FieldsSamplerParams,

@@ -20,7 +20,15 @@ import structlog
 from ..brain.filters import PLATFORM_TZ
 from ..db.duck import ALPHA_COLUMNS, TRAIN_COLUMNS, Catalog
 from . import metrics
-from .yields import SUBMITTED, checks_of, children_check, limits_of, without_quota_checks
+from .yields import (
+    SUBMITTED,
+    checks_of,
+    children_check,
+    is_submitted,
+    limits_of,
+    verdict,
+    without_quota_checks,
+)
 
 if TYPE_CHECKING:
     import numpy.typing as npt
@@ -280,6 +288,8 @@ def _iso(value: Any) -> str | None:
 
 
 def _page_row(r: dict[str, Any]) -> dict[str, Any]:
+    checks = checks_of(r["checks"])
+    judged = None if is_submitted(r) else verdict(checks, r.get("simulation_mode"))
     return {
         "alphaId": r["alpha_id"],
         "name": r["name"],
@@ -298,7 +308,9 @@ def _page_row(r: dict[str, Any]) -> dict[str, Any]:
         "returns": r["returns"],
         "drawdown": r["drawdown"],
         "margin": r["margin"],
-        "limits": limits_of(checks_of(r["checks"])),
+        "limits": limits_of(checks),
+        "submittable": judged == "submittable",
+        "pending": judged == "pending",
         "operatorCount": r["operator_count"],
         "calmar": r["calmar"],
         "dateCreated": _iso(r["date_created"]),
@@ -755,7 +767,8 @@ class AlphaVault:
                        a.operator_count, {ALPHA_METRICS["calmar"]} AS calmar,
                        a.date_created, a.date_submitted, a.long_count, a.short_count,
                        a.max_trade, a.max_position, a.classifications, a.pyramids, a.tags,
-                       a.train_sharpe, a.test_sharpe, {standing}, {order} AS sort_key
+                       a.train_sharpe, a.test_sharpe, a.simulation_mode, {standing},
+                       {order} AS sort_key
                 FROM {source} a
                 WHERE {where}
                 ORDER BY sort_key {direction} NULLS LAST, a.alpha_id

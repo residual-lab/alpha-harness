@@ -20,7 +20,7 @@ import { errorMessage } from '@/api/http'
 import { REGION_AGNOSTIC_REGION, SIMULATION_SLOTS } from '@/api/platform'
 import { fmt } from '@/lib/format'
 import { usePreferences, useSavePreferences } from '@/lib/preferences'
-import { DEFAULT_SCOPE, useScopeOptions } from '@/lib/scope'
+import { DEFAULT_SCOPE, regionLabel, useScopeOptions } from '@/lib/scope'
 import { useProviderLabel, useRunnableModels } from '@/screens/ai/shared'
 import { Button, Chips, ErrorNotice, Input, Segmented, Skeleton, Switch } from '@/ui/kit'
 import { BACKDROP, Select } from '@/ui/overlay'
@@ -170,16 +170,20 @@ const LIST_FORMAT = new Intl.ListFormat('en', { type: 'conjunction' })
 function SimulationRows({ current, change }: Rows) {
   const engine = useQuery({ queryKey: ['simulations', 'engine'], queryFn: simulations.engine })
   const awake = engine.data?.awake
-  const regions = useScopeOptions(DEFAULT_SCOPE).regions.filter(
-    (r) => r.value !== REGION_AGNOSTIC_REGION,
-  )
+  const offered = useScopeOptions(DEFAULT_SCOPE).regions
+  const regions = [
+    ...offered.filter((r) => r.value !== REGION_AGNOSTIC_REGION),
+    ...(offered.some((r) => r.value === REGION_AGNOSTIC_REGION)
+      ? [{ value: REGION_AGNOSTIC_REGION, label: regionLabel(REGION_AGNOSTIC_REGION) }]
+      : []),
+  ]
   const quick = current.quickRegions ?? []
   const quickAllowed = engine.data?.quickAllowed ?? true
   return (
     <>
       <SettingRow
         title="Quick mode"
-        description="Simulates with only the checks that score an Alpha, leaving out correlation, Theme and Competition. The figures are the same as in full, and a GLB batch finished 30% sooner. A Quick Alpha cannot be submitted, so each one that passes every check is simulated again in full, which costs one more simulation."
+        description="Simulates with only the checks that score an Alpha, leaving out correlation, Theme and Competition. The figures are the same as in full, and a GLB batch finished 30% sooner. A Quick Alpha cannot be submitted, so each one that passes every check is simulated again in full, which costs one more simulation. All Regions is the region-agnostic Alphas, whose re-run in full costs four simulations, as every region-agnostic run does."
         control={() => (
           <Chips
             label="Regions that simulate in Quick mode"
@@ -196,7 +200,7 @@ function SimulationRows({ current, change }: Rows) {
             ? 'Your BRAIN account does not have Quick mode, so every simulation runs in full.'
             : quick.length === 0
               ? 'Off: every simulation runs in full.'
-              : `Quick in ${LIST_FORMAT.format(quick)}. Every other region runs in full.`}
+              : `Quick in ${LIST_FORMAT.format(quick.map(regionLabel))}. Every other region runs in full.`}
         </Status>
       </SettingRow>
       <SettingRow

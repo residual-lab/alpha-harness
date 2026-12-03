@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { ChartLineIcon, CopyIcon, SearchIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
@@ -27,6 +27,7 @@ import {
   ErrorNotice,
   Fieldset,
   Input,
+  LINK,
   Metric,
   Panel,
   Segmented,
@@ -196,7 +197,20 @@ export function Stored({
   return (
     <>
       {market && <SeedPickBar market={market} />}
-      <Panel title="Stored Alphas" bodyClassName="flex flex-col gap-4">
+      <Panel
+        title="Stored Alphas"
+        description={
+          <>
+            Green rows are unsubmitted Alphas nothing BRAIN checked refuses: ready to submit, or
+            still being judged. The{' '}
+            <Link to="/pool/$tab" params={{ tab: 'submittable' }} className={LINK}>
+              Submittable
+            </Link>{' '}
+            tab picks the best of them.
+          </>
+        }
+        bodyClassName="flex flex-col gap-4"
+      >
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative w-full max-w-sm">
             <SearchIcon
