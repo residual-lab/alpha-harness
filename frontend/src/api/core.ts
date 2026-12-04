@@ -34,6 +34,14 @@ export const competitions = {
   list: () => http.get<Schemas['Competitions']>('/api/competitions'),
 }
 
+export type SpcEntrySummary = Schemas['SpcEntrySummary']
+export type SpcEntry = Schemas['SpcEntry']
+
+export const spc = {
+  entries: () => http.get<Schemas['SpcEntries']>('/api/spc/entries'),
+  entry: (slug: string) => http.get<SpcEntry>(`/api/spc/entries/${encodeURIComponent(slug)}`),
+}
+
 export const today = {
   get: (scope?: Partial<Scope>) => http.get<Today>(`/api/today${scopeQs(scope)}`),
   bar: () => http.get<BarStatus>('/api/today/bar'),

@@ -1942,6 +1942,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/spc/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Entries */
+        get: operations["entries_api_spc_entries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spc/entries/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Entry */
+        get: operations["entry_api_spc_entries__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/super-lab/plan": {
         parameters: {
             query?: never;
@@ -5795,6 +5829,65 @@ export interface components {
             /** Universe */
             universe: string | null;
         };
+        /** SpcEntries */
+        SpcEntries: {
+            /** Entries */
+            entries: components["schemas"]["SpcEntrySummary"][];
+            /** Folder */
+            folder: string;
+        };
+        /** SpcEntry */
+        SpcEntry: {
+            /** Characters */
+            characters: number;
+            /** Frequency */
+            frequency: string;
+            /** Instruments */
+            instruments: number;
+            /** Model */
+            model: string;
+            /** Modelversion */
+            modelVersion: string;
+            /** Name */
+            name: string;
+            /** Prompt */
+            prompt: string;
+            /** Sampleoutput */
+            sampleOutput: string;
+            /** Slug */
+            slug: string;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+            /** Weight */
+            weight: number;
+        };
+        /** SpcEntrySummary */
+        SpcEntrySummary: {
+            /** Characters */
+            characters: number;
+            /** Frequency */
+            frequency: string;
+            /** Instruments */
+            instruments: number;
+            /** Model */
+            model: string;
+            /** Modelversion */
+            modelVersion: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+            /** Weight */
+            weight: number;
+        };
         /** StatsItem */
         StatsItem: {
             /**
@@ -9611,6 +9704,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CancelResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    entries_api_spc_entries_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpcEntries"];
+                };
+            };
+        };
+    };
+    entry_api_spc_entries__slug__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpcEntry"];
                 };
             };
             /** @description Validation Error */
