@@ -29,8 +29,6 @@ def _command() -> list[str] | None:
         return ["caffeinate", "-i", "-w", str(os.getpid())]
     if sys.platform.startswith("linux") and "microsoft" not in platform.release().lower():
         if shutil.which("systemd-inhibit"):
-            # ``cat`` on our stdin pipe: if this process is killed the pipe closes, ``cat``
-            # exits, and the lock goes with it.
             return [
                 "systemd-inhibit",
                 "--what=sleep:idle",
@@ -55,16 +53,12 @@ class StayAwake:
         if self.state == "held" and (self._proc is None or self._proc.poll() is None):
             return
         if self._proc is not None:
-            # The inhibitor died while holding (polkit refused it, say): the machine can
-            # sleep, so say so rather than report "held". ``release`` clears this once the
-            # work drains, so the next busy spell tries again.
             if self.state == "held":
                 log.warning("awake.inhibitor_exited", code=self._proc.returncode)
             self.state = "unavailable"
             return
         try:
             if sys.platform == "win32":
-                # Thread-bound: always called from the event-loop thread.
                 import ctypes
 
                 ok = ctypes.windll.kernel32.SetThreadExecutionState(
@@ -72,8 +66,6 @@ class StayAwake:
                 )
                 self.state = "held" if ok else "unavailable"
                 return
-            # Narrowed in the positive branch, not by an early return on None: this is
-            # unreachable on Windows, where pyrefly stops refining and reads the declared type.
             cmd = _command()
             if cmd is None:
                 self.state = "unavailable"

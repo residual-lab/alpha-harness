@@ -36,11 +36,6 @@ class BrainModel(BaseModel):
     )
 
 
-# --- enumerations ---------------------------------------------------------
-# Resolve the authoritative values at runtime from OPTIONS /simulations. These exist for
-# ergonomics and for the few places a literal is genuinely fixed.
-
-
 class SimulationType(StrEnum):
     """What a simulation is, and what the Alphas it makes are.
 
@@ -56,17 +51,7 @@ class SimulationType(StrEnum):
     RA_CHILD = "RA_CHILD"
 
 
-#: The simulation mode whose Alphas BRAIN refuses to submit — and refuses even to check:
-#: ``GET /alphas/{id}/check`` answers ``400 Cannot check submission for QUICK mode alphas``.
-#:
-#: Measured against the same expressions run both ways: every figure is identical, train and
-#: test years included. What a quick Alpha does *not* get is the investability-constrained and
-#: risk-neutralized blocks, the yearly-stats recordset, and twelve of the nineteen checks: it
-#: keeps the seven that score it and loses correlation, Theme and Competition. It costs one
-#: simulation and one concurrent core, like a full one, but can finish sooner: a GLB batch of
-#: ten took 334 s against 478 s, sent side by side.
 QUICK_MODE = "QUICK"
-#: BRAIN's default mode: a request that names it is the same request as one that does not.
 FULL_MODE = "FULL"
 
 
@@ -111,9 +96,6 @@ class CheckResult(StrEnum):
     ERROR = "ERROR"
 
 
-# --- authentication -------------------------------------------------------
-
-
 class TokenInfo(BrainModel):
     expiry: float | None = None
 
@@ -134,9 +116,6 @@ class AuthState(BrainModel):
         return self.user.id if self.user else None
 
 
-# --- simulation -----------------------------------------------------------
-
-
 class SimulationSettings(BrainModel):
     """The settings block of a simulation request.
 
@@ -154,19 +133,13 @@ class SimulationSettings(BrainModel):
     truncation: float = DEFAULT_TRUNCATION
     pasteurization: str = DEFAULT_PASTEURIZATION
     unit_handling: str = DEFAULT_UNIT_HANDLING
-    #: Always ``ON`` in what this application sends; see :class:`SimulationRequest`.
     nan_handling: str = DEFAULT_NAN_HANDLING
     language: str = LANGUAGE
     visualization: bool = False
     test_period: str | None = None
     max_trade: str | None = None
     max_position: str | None = None
-    #: ``FULL`` or ``QUICK``; BRAIN defaults it to ``FULL``. Left unset, the engine sends
-    #: ``QUICK`` in the regions Settings name (see :data:`QUICK_MODE`).
     simulation_mode: str | None = None
-    #: SUPER only. Which selection weights count (``POSITIVE`` is BRAIN's default), how many
-    #: of the top-ranked Alphas are kept (at least 10), and whether each component counts
-    #: from its in-sample start (``IS``) or only from its out-of-sample start (``OS``).
     selection_handling: str | None = None
     selection_limit: int | None = None
     component_activation: str | None = None
@@ -217,9 +190,6 @@ class SimulationRequest(BrainModel):
         return self.model_dump(by_alias=True, exclude_none=True)
 
 
-# --- alpha ----------------------------------------------------------------
-
-
 class Check(BrainModel):
     """One entry of the submission-check array.
 
@@ -235,7 +205,6 @@ class Check(BrainModel):
     result: CheckResult | None = None
     limit: Any = None
     value: Any = None
-    # MATCHES_COMPETITION carries arrays instead of a numeric value.
     matched: list[Any] | None = None
     unmatched: list[Any] | None = None
 
@@ -261,8 +230,6 @@ class SampleStats(BrainModel):
     fitness: float | None = None
     sharpe: float | None = None
     start_date: str | None = None
-    #: On a submitted Alpha only: BRAIN's Production and Self-Correlation, as its Submitted
-    #: Alphas page shows them.
     prod_correlation: float | None = None
     self_correlation: float | None = None
     checks: list[Check] = Field(default_factory=list)
@@ -290,7 +257,6 @@ class Alpha(BrainModel):
     date_submitted: datetime | None = None
     date_modified: datetime | None = None
     name: str | None = None
-    #: Nullable on the wire, so a null must not fail the page.
     favorite: bool | None = None
     hidden: bool | None = None
     color: str | None = None
@@ -299,14 +265,10 @@ class Alpha(BrainModel):
     grade: str | None = None
     stage: str | None = None
     status: str | None = None
-    #: Region-agnostic only: an ``RA_PARENT`` lists its per-region children here, and each
-    #: ``RA_CHILD`` names the parent. Measured; the parent carries no statistics of its own.
     children: list[str] = Field(default_factory=list)
     parent: str | None = None
-    # `is` is a Python keyword; the wire name is restored on serialisation.
     in_sample: SampleStats | None = Field(default=None, alias="is")
     os: SampleStats | None = None
-    #: Undocumented: the years before a test period.
     train: SampleStats | None = None
     test: SampleStats | None = None
     prod: SampleStats | None = None
@@ -328,9 +290,6 @@ class Alpha(BrainModel):
             if code and code.code:
                 return code.code
         return None
-
-
-# --- recordsets -----------------------------------------------------------
 
 
 class RecordProperty(BrainModel):
@@ -369,9 +328,6 @@ class RecordSet(BrainModel):
             padded = list(record) + [None] * (len(names) - len(record))
             out.append(dict(zip(names, padded, strict=False)))
         return out
-
-
-# --- data catalog ---------------------------------------------------------
 
 
 class DataCategoryRef(BrainModel):
@@ -415,24 +371,16 @@ class BulkField(msgspec.Struct, rename="camel"):
     declared; msgspec skips the rest of each object.
     """
 
-    #: Required: a field without one cannot be keyed, and a null key corrupts DuckDB's index.
     id: str
     description: str | None = None
     type: str | None = None
     coverage: float | None = None
-    #: The share of the history that is actually populated, as against ``coverage``, which is
-    #: the share of the instruments. A field can be complete on one and threadbare on the other.
     date_coverage: float | None = None
     user_count: int | None = None
     alpha_count: int | None = None
     pyramid_multiplier: float | None = None
-    #: Untyped: plain names once, ``{id, name, multiplier}`` objects since. Stored as JSON
-    #: and read by name, so either shape works and a third cannot fail a market's sync.
     themes: list[Any] | None = None
-    #: When BRAIN first offered the field here. New fields are uncrowded by construction.
     date_created: date | None = None
-    #: How many regions hold this field. Only region ``ALL`` sends it, and it is the one
-    #: local signal of whether a field can survive a region-agnostic intersection.
     region_coverage: int | None = None
     dataset: FieldRef | None = None
     category: FieldRef | None = None
@@ -445,7 +393,6 @@ class BulkFields(msgspec.Struct):
     results: list[BulkField] = []
 
 
-#: Reused: building the decoders once is most of their cost.
 BULK_FIELDS = msgspec.json.Decoder(list[BulkField])
 BULK_FIELDS_ENVELOPE = msgspec.json.Decoder(BulkFields)
 

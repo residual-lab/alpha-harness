@@ -1,8 +1,3 @@
-/**
- * Settings: floats over whatever screen is open, like ⌘K, so changing a choice never costs the
- * place you were at. Sections down the left; each row says what it does and changes it at once.
- */
-
 import { Dialog as BDialog } from '@base-ui/react/dialog'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -25,7 +20,7 @@ import { errorMessage } from '@/api/http'
 import { REGION_AGNOSTIC_REGION, SIMULATION_SLOTS } from '@/api/platform'
 import { fmt } from '@/lib/format'
 import { usePreferences, useSavePreferences } from '@/lib/preferences'
-import { DEFAULT_SCOPE, useScopeOptions } from '@/lib/scope'
+import { DEFAULT_SCOPE, regionLabel, useScopeOptions } from '@/lib/scope'
 import { useProviderLabel, useRunnableModels } from '@/screens/ai/shared'
 import { Button, Chips, ErrorNotice, Input, Segmented, Skeleton, Switch } from '@/ui/kit'
 import { BACKDROP, Select } from '@/ui/overlay'
@@ -54,8 +49,6 @@ const SECTIONS: { id: SectionId; label: string; icon: LucideIcon }[] = [
 export function SettingsDialog() {
   const { open, setOpen } = useSettings()
   const [section, setSection] = useState<SectionId>('simulations')
-  // Focus lands on the section's content, not the first nav item: a ring there read as a
-  // second selection.
   const content = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -165,8 +158,6 @@ interface Rows {
   change: (patch: Partial<Preferences>) => void
 }
 
-// ── Simulations ──────────────────────────────────────────────────────────────────────────
-
 const AWAKE: Record<components['schemas']['EngineStatus']['awake'], string> = {
   held: 'Holding it awake now: simulations are pending.',
   idle: 'Nothing is pending right now, so it may sleep.',
@@ -179,18 +170,20 @@ const LIST_FORMAT = new Intl.ListFormat('en', { type: 'conjunction' })
 function SimulationRows({ current, change }: Rows) {
   const engine = useQuery({ queryKey: ['simulations', 'engine'], queryFn: simulations.engine })
   const awake = engine.data?.awake
-  // Region-agnostic runs are scored as a family of regions, which Quick mode has not been
-  // tried against, so only single regions are offered.
-  const regions = useScopeOptions(DEFAULT_SCOPE).regions.filter(
-    (r) => r.value !== REGION_AGNOSTIC_REGION,
-  )
+  const offered = useScopeOptions(DEFAULT_SCOPE).regions
+  const regions = [
+    ...offered.filter((r) => r.value !== REGION_AGNOSTIC_REGION),
+    ...(offered.some((r) => r.value === REGION_AGNOSTIC_REGION)
+      ? [{ value: REGION_AGNOSTIC_REGION, label: regionLabel(REGION_AGNOSTIC_REGION) }]
+      : []),
+  ]
   const quick = current.quickRegions ?? []
   const quickAllowed = engine.data?.quickAllowed ?? true
   return (
     <>
       <SettingRow
         title="Quick mode"
-        description="Simulates with only the checks that score an Alpha, leaving out correlation, Theme and Competition. The figures are the same as in full, and a GLB batch finished 30% sooner. A Quick Alpha cannot be submitted, so each one that passes every check is simulated again in full, which costs one more simulation."
+        description="Simulates with only the checks that score an Alpha, leaving out correlation, Theme and Competition. The figures are the same as in full, and a GLB batch finished 30% sooner. A Quick Alpha cannot be submitted, so each one that passes every check is simulated again in full, which costs one more simulation. All Regions is the region-agnostic Alphas, whose re-run in full costs four simulations, as every region-agnostic run does."
         control={() => (
           <Chips
             label="Regions that simulate in Quick mode"
@@ -207,7 +200,7 @@ function SimulationRows({ current, change }: Rows) {
             ? 'Your BRAIN account does not have Quick mode, so every simulation runs in full.'
             : quick.length === 0
               ? 'Off: every simulation runs in full.'
-              : `Quick in ${LIST_FORMAT.format(quick)}. Every other region runs in full.`}
+              : `Quick in ${LIST_FORMAT.format(quick.map(regionLabel))}. Every other region runs in full.`}
         </Status>
       </SettingRow>
       <SettingRow
@@ -244,8 +237,6 @@ function SimulationRows({ current, change }: Rows) {
   )
 }
 
-// ── Tasks ────────────────────────────────────────────────────────────────────────────────
-
 const CORES = Array.from({ length: SIMULATION_SLOTS }, (_, i) => ({
   value: i + 1,
   label: String(i + 1),
@@ -269,11 +260,8 @@ function TaskRows({ current, change }: Rows) {
   )
 }
 
-// ── Alphas ───────────────────────────────────────────────────────────────────────────────
-
 type CheckResult = components['schemas']['CheckResult']
 
-/** In the order a consultant reads them: best to worst. */
 const RESULTS: { value: CheckResult; label: string; title: string }[] = [
   { value: 'PASS', label: 'Pass', title: 'The Alpha met the check.' },
   {
@@ -333,7 +321,6 @@ function PnlRow({ current, change }: Rows) {
           items={ticked(RESULTS, chosen)}
           value={chosen}
           disabled={!current.pnlDownload}
-          // Nothing chosen would download nothing; turning it off says that plainly.
           onChange={(next) => next.length > 0 && change({ pnlCheckResults: next })}
         />
         <Status>
@@ -346,7 +333,6 @@ function PnlRow({ current, change }: Rows) {
   )
 }
 
-/** A tag as BRAIN keeps them. */
 const TAG = /^[A-Za-z0-9_-]{1,40}$/
 
 function AutoTagRow({ current, change }: Rows) {
@@ -387,7 +373,6 @@ function AutoTagRow({ current, change }: Rows) {
   )
 }
 
-/** The Select's value for no choice: model refs always hold a colon, so it names none. */
 const AUTOMATIC = 'automatic'
 
 function DescriptionModelRow({ current, change }: Rows) {
@@ -400,7 +385,6 @@ function DescriptionModelRow({ current, change }: Rows) {
   const items = [
     { value: AUTOMATIC, label: 'Automatic' },
     ...runnable.map((m) => ({ value: m.ref, label: named(m) })),
-    // A choice that can no longer run keeps its place, so it reads as it was made, and why.
     ...(runs
       ? []
       : [
@@ -426,7 +410,6 @@ function DescriptionModelRow({ current, change }: Rows) {
     <SettingRow
       title="Power Pool Alpha Descriptions"
       description={
-        // A sentence a line, each short enough not to wrap in the dialog.
         <>
           <span className="block">
             Writes a Power Pool Alpha's description when you press Write with AI on its page.
@@ -452,8 +435,6 @@ function DescriptionModelRow({ current, change }: Rows) {
     </SettingRow>
   )
 }
-
-// ── Updates ──────────────────────────────────────────────────────────────────────────────
 
 const CHECK_EVERY: { value: string; label: string }[] = [
   { value: '1', label: 'Every hour' },
@@ -577,9 +558,6 @@ function UpdateRows({ current, change }: Rows) {
   )
 }
 
-// ── Layout ───────────────────────────────────────────────────────────────────────────────
-
-/** A tick on the chosen chips: pressed and unpressed alone read as on and disabled. */
 function ticked<V extends string, T extends { value: V; label: string }>(items: T[], chosen: V[]) {
   return items.map((item) => ({
     ...item,
@@ -608,9 +586,7 @@ function SettingRow({
   title: ReactNode
   description: ReactNode
   control: (labels: { 'aria-labelledby': string; 'aria-describedby': string }) => ReactNode
-  /** What belongs to the row but sits under it: a status, or finer choices. */
   children?: ReactNode
-  /** The control goes under the text, for one too wide to sit beside it. */
   stacked?: boolean
 }) {
   const id = useId()

@@ -22,29 +22,22 @@ if TYPE_CHECKING:
     from ..db.models import Study
 
 
-#: Studies with this sampler breed generations (labs.ga) instead of asking Optuna.
 GA_SAMPLER = "ga"
-#: Studies with this sampler write their own expressions (labs.search), asked define-by-run.
 SEARCH_SAMPLER = "search"
 TEMPLATE_SAMPLER = "template"
 POWER_POOL_SAMPLER = "power-pool"
-#: Studies that re-run one proven expression across markets and settings (tools.settings_sampler).
+LLM_REMIX_LAB = "remix"
 SETTINGS_SAMPLER = "settings-sampler"
-#: Studies that re-shape one Alpha's expression at its own settings (tools.correlation_breaker).
 CORRELATION_BREAKER = "correlation-breaker"
-#: Studies that swap one Alpha's data fields for others, growing from what passes
-#: (tools.fields_sampler).
 FIELDS_SAMPLER = "fields-sampler"
-#: Studies that combine your submitted Alphas into SuperAlphas (labs.super_alpha).
 SUPER_LAB = "super-alpha"
-#: Studies that run Alphas pasted from an LLM's answer, as given (tools.paste_alphas).
 PASTE_ALPHAS = "paste-alphas"
-#: Studies that are research-lab tasks, run only from the Tasks tab, by their lab's name.
 TASK_SAMPLERS = {
     SEARCH_SAMPLER: "Search Lab",
     TEMPLATE_SAMPLER: "Template Lab",
     GA_SAMPLER: "Evolution Lab",
     POWER_POOL_SAMPLER: "LLM Power Pool Lab",
+    LLM_REMIX_LAB: "LLM Remix Lab",
     SETTINGS_SAMPLER: "Settings Sampler",
     CORRELATION_BREAKER: "Correlation Breaker",
     FIELDS_SAMPLER: "Fields Sampler",
@@ -60,11 +53,8 @@ class TaskParams(Out):
 
     region: str
     delay: int
-    #: Concurrent slots the task holds; its rounds are ten simulations per core.
     cores: int = 1
-    #: When it was handed to the scheduler, which starts waiting tasks oldest first.
     queued_at: str | None = None
-    #: Stopped early: it only scores what is already out, then completes.
     stopping: bool = False
 
     def dump(self) -> dict[str, Any]:
@@ -74,14 +64,12 @@ class TaskParams(Out):
 
 class SearchParams(TaskParams):
     space: dict[str, Any]
-    #: Held for every simulation, unless the space searches its own ``decays``.
     decay: int = 0
     dataset_ids: list[str] = Field(default_factory=list)
     n_startup_trials: int = 20
 
 
 class TemplateParams(SearchParams):
-    #: The template as typed, ``$variables`` and all (``labs.template``).
     template: str = ""
     truncation: float = DEFAULT_TRUNCATION
     pasteurization: str = DEFAULT_PASTEURIZATION
@@ -96,7 +84,6 @@ class EvolutionParams(TaskParams):
     mutation_rate: float | None = None
     test_period: str | None = None
     neutralizations: list[str] = Field(default_factory=list)
-    #: On, a child always has one of its parents' decays: mutation never changes it.
     keep_decay: bool = False
 
 
@@ -105,20 +92,39 @@ class PowerPoolParams(TaskParams):
     neutralizations: list[str]
     universe: str | None = None
     dataset_ids: list[str] = Field(default_factory=list)
-    #: The Data Explorer's filter the datasets were chosen under, applied on every call.
     field_filter: dict[str, Any] | None = None
     model: str = ""
-    #: Off, a call ``model`` cannot make (no budget left, provider down) goes to the next model
-    #: a Key can run; on, the task waits for ``model`` alone.
     only_model: bool = False
-    #: The consultant's own idea, which every call writes its Alphas to test; empty explores.
     hypothesis: str = ""
-    #: Operators no Alpha submitted this quarter used, as the task was added; every call asks
-    #: the LLM to use them where they fit. Empty leaves the choice to it.
     favour_operators: list[str] = Field(default_factory=list[str])
-    #: Running LLM tallies: ``calls``, ``empty``, ``failed``, ``byDataset`` and ``byModel``.
     llm: dict[str, Any] = Field(default_factory=dict)
-    #: The last hundred LLM calls, for the task's detail view.
+    calls: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class RemixParams(TaskParams):
+    """LLM Remix Lab: an LLM searches around one parent Alpha along the ``axes`` allowed.
+
+    ``parent_settings`` are the parent's own, which a child keeps where it moves along no
+    setting; ``universe``, ``neutralization``, ``decay`` and ``truncation`` beside them are
+    what the task card shows. A child that is submittable and correlates below
+    ``promote_below`` with the parent becomes a parent too.
+    """
+
+    alpha_id: str = ""
+    expression: str = ""
+    parent_settings: dict[str, Any] = Field(default_factory=dict[str, Any])
+    universe: str = ""
+    neutralization: str = ""
+    decay: int = 0
+    truncation: float = DEFAULT_TRUNCATION
+    stats: dict[str, float] = Field(default_factory=dict[str, float])
+    axes: list[str] = Field(default_factory=list[str])
+    tiers: list[str] = Field(default_factory=list[str])
+    promote_below: float = 0.7
+    model: str = ""
+    only_model: bool = False
+    idea: str = ""
+    llm: dict[str, Any] = Field(default_factory=dict)
     calls: list[dict[str, Any]] = Field(default_factory=list)
 
 
@@ -130,17 +136,12 @@ class SettingsParams(TaskParams):
     """
 
     alpha_id: str = ""
-    #: How many region/delay/universe markets the sweep covers, for the task's detail line.
     markets: int = 0
-    #: Held at the source Alpha's values for every simulation in the sweep.
     decay: int = 0
-    #: Swept in place of ``decay`` when given, every simulation run at each.
     decays: list[int] = Field(default_factory=list[int])
     truncation: float = DEFAULT_TRUNCATION
-    #: Truncation set per market by the Truncation Agent instead of held at ``truncation``.
     truncation_agent: bool = False
     nan_handling: str = DEFAULT_NAN_HANDLING
-    #: ``P{years}Y{months}M0D``. Empty on a task added before it was recorded.
     test_period: str = ""
     visualization: bool = False
 
@@ -157,7 +158,6 @@ class BreakerParams(TaskParams):
     neutralization: str = ""
     decay: int = 0
     truncation: float = DEFAULT_TRUNCATION
-    #: The recipes queued, by id, for the task's detail line.
     recipes: list[str] = Field(default_factory=list)
 
 
@@ -166,11 +166,8 @@ class FieldsSamplerParams(BreakerParams):
     winner is swept the same way, so ``mode`` and ``k`` are kept for those later sweeps."""
 
     mode: Literal["sweep", "similar", "buckets"] = "sweep"
-    #: Similar: the most fields taken from each tier. Buckets: the picks from each bucket.
     k: int = 10
-    #: The source Alpha's fields chosen to be swapped first.
     fields: list[str] = Field(default_factory=list)
-    #: Other Alphas of the same expression whose settings every swap also runs at.
     alphas: list[str] = Field(default_factory=list)
 
 
@@ -180,9 +177,7 @@ class SuperParams(TaskParams):
     universe: str = ""
     neutralization: str = ""
     selection_limit: int = 30
-    #: ``IS``, ``OS``, or both: each pairing then runs once under each.
     activation: list[str] = Field(default_factory=lambda: ["IS", "OS"])
-    #: The recipes queued, as ``selection · combo``, for the task's detail line.
     recipes: list[str] = Field(default_factory=list)
 
 
@@ -190,7 +185,6 @@ class PasteParams(TaskParams):
     """Paste Alphas: every simulation written up front, each at the settings it was pasted
     with. ``region`` and ``delay`` are the first Alpha's, shown on the task card."""
 
-    #: How many region/delay/universe markets they run in, for the task's detail line.
     markets: int = 0
 
 
@@ -199,6 +193,7 @@ BY_SAMPLER: dict[str, type[TaskParams]] = {
     TEMPLATE_SAMPLER: TemplateParams,
     GA_SAMPLER: EvolutionParams,
     POWER_POOL_SAMPLER: PowerPoolParams,
+    LLM_REMIX_LAB: RemixParams,
     SETTINGS_SAMPLER: SettingsParams,
     CORRELATION_BREAKER: BreakerParams,
     FIELDS_SAMPLER: FieldsSamplerParams,

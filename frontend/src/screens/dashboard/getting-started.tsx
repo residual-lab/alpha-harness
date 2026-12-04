@@ -1,8 +1,3 @@
-/**
- * Getting Started: what a new consultant sets up before anything else, ticked off from real
- * state (never a stored flag) and hidden once all is done. Every open step is one click away.
- */
-
 import { Link } from '@tanstack/react-router'
 import { CheckIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -18,19 +13,15 @@ interface Step {
   key: string
   title: string
   done: boolean
-  /** What an open step is waiting on, under its title. */
   detail?: ReactNode
   action: (variant: Variant) => ReactNode
 }
 
-/** A market in one of these has its fields stored: a task can already run there. */
 const LANDED = new Set<SyncMarket['state']>(['fields', 'details', 'done'])
 
 export function GettingStarted({ today }: { today: Today | undefined }) {
   const models = useRunnableModels()
-  // The first sign-in starts the first sync by itself; its progress arrives on the socket.
   const live = useLive((s) => s.sync)
-  // Nothing while pending: returning users (setup done) would otherwise see a skeleton collapse.
   if (!today) return null
 
   const sync = live ?? today.catalog.running
@@ -39,7 +30,6 @@ export function GettingStarted({ today }: { today: Today | undefined }) {
     {
       key: 'data',
       title: 'Sync BRAIN Datasets',
-      // Done the moment the first market lands, not when the whole catalog has.
       done: today.catalog.anySynced || Boolean(live?.markets?.some((m) => LANDED.has(m.state))),
       detail: syncing ? (
         'Downloading from BRAIN…'
@@ -67,7 +57,6 @@ export function GettingStarted({ today }: { today: Today | undefined }) {
       ),
     },
     {
-      // A Key alone runs nothing: the Assistant and Power Pool Lab need a model on it.
       key: 'model',
       title: 'Set Up a Model',
       done: !models.ready || models.runnable.length > 0,

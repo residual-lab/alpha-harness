@@ -56,11 +56,7 @@ ALLOWED_ORIGINS = frozenset({"http://localhost:5173", "http://127.0.0.1:5173"}) 
 ALLOWED_HOSTS = frozenset({"localhost", "127.0.0.1"}) | _PUBLIC_HOSTS
 
 
-#: Home-relative. Must stay on native ext4 — see CLAUDE.md.
 DATA_DIR = Path.home().joinpath(".alpha-harness").resolve()
-#: Owner-only on POSIX. Not on Windows: Python 3.13+ turns 0o700 into an access list of its
-#: own that stops the folder inheriting the profile's, and the profile's already admits only
-#: this account, SYSTEM and Administrators.
 PRIVATE_DIR_MODE = 0o777 if os.name == "nt" else 0o700
 
 

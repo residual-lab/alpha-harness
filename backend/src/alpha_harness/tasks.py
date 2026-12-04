@@ -23,8 +23,6 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-#: Finished tasks stay visible this long, so a job that completes between two polls is
-#: still seen rather than vanishing as though it never ran.
 LINGER_SECONDS = 60.0
 
 
@@ -35,14 +33,12 @@ class Task:
     id: str
     kind: str
     label: str
-    #: 0.0-1.0 where it is knowable, ``None`` where it genuinely is not.
     progress: float | None = None
     detail: str = ""
-    state: str = "running"  # running | done | failed | cancelled
+    state: str = "running"
     error: str | None = None
     started: float = field(default_factory=time.monotonic)
     finished: float | None = None
-    #: Free-form, for the thing that owns the task — a run id, a scope label.
     meta: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -109,8 +105,6 @@ class TaskRegistry:
             "busy": bool(running),
             "running": len(running),
             "failed": len([t for t in tasks if t["state"] == "failed"]),
-            # Averaged only over tasks that can report progress; a sync that knows it is
-            # 40% done should not be dragged toward zero by one that cannot say.
             "progress": (sum(known) / len(known)) if known else None,
             "tasks": tasks,
         }
@@ -128,8 +122,6 @@ class TaskRegistry:
         await self._on_change(self.summary())
 
 
-#: Detached jobs started from request handlers and labs, held so none is collected mid
-#: flight and all can be cancelled before the stores they use are closed.
 _background: set[asyncio.Task[Any]] = set()
 
 
@@ -137,11 +129,9 @@ def spawn[T](coro: Awaitable[T], *, name: str) -> asyncio.Task[T | None]:
     """Run ``coro`` detached, tracked for :func:`cancel_background`."""
 
     async def run() -> T | None:
-        # Detached work runs on its own, so it stands down while BRAIN cannot be asked.
         background()
         try:
             return await coro
-        # Nobody awaits a detached job, so an uncaught error would otherwise vanish.
         except Exception:
             log.exception("background.failed", name=name)
             return None

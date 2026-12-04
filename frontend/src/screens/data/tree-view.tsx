@@ -1,5 +1,3 @@
-/** The Fields tab's dataset filter: a Category → Subcategory → Dataset tree. */
-
 import { ChevronRightIcon, CopyIcon, DownloadIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
@@ -15,10 +13,6 @@ import { ContextMenu } from '@/ui/overlay'
 import { DatasetChips } from './dataset-chips'
 import { buildTree } from './dataset-tree'
 
-/**
- * The dataset filter as a Category → Subcategory → Dataset tree. The choice is always the
- * dataset ids under what is ticked, which is what the fields query and the labs take.
- */
 export function DatasetTree({
   scope,
   source,
@@ -27,9 +21,7 @@ export function DatasetTree({
   value,
   onChange,
 }: {
-  /** The market, for copying a node's fields. */
   scope: Scope
-  /** The market's whole tree, unfiltered, so a ticked category takes every dataset in it. */
   source: CatalogFacets
   counts: CatalogFacets | undefined
   names: Map<string, string>
@@ -44,8 +36,6 @@ export function DatasetTree({
   const nameOf = (id: string) => names.get(id) ?? id
   const matches = (text: string) => text.toLowerCase().includes(term)
   const hit = (id: string) => matches(id) || matches(nameOf(id))
-  // Every field of a category, subcategory or dataset, as Copy Selected Data Fields writes it:
-  // to the clipboard, or to a Markdown file named by the node's BRAIN id.
   const actions = (ids: string[], where: string, file: string) => ({
     onCopy: () =>
       copyText(
@@ -91,11 +81,8 @@ export function DatasetTree({
       else next.add(key)
       return next
     })
-  // A search opens everything it shows.
   const isOpen = (key: string) => term !== '' || open.has(key)
 
-  // Most fields first at every level, by the counts shown beside each row: those follow the
-  // other filters, so the order does too. Ties, and the moment before counts arrive, go by name.
   const byCount = <T,>(items: T[], ids: (item: T) => string[], name: (item: T) => string) =>
     [...items].sort(
       (a, b) => (total(ids(b)) ?? 0) - (total(ids(a)) ?? 0) || name(a).localeCompare(name(b)),
@@ -107,7 +94,6 @@ export function DatasetTree({
       (id) => nameOf(id),
     )
 
-  // A matching category or subcategory shows all of itself; otherwise only the datasets that match.
   const shown = byCount(
     tree.flatMap((trunk) => {
       const whole = !term || matches(trunk.name)
@@ -232,7 +218,6 @@ export function DatasetTree({
   )
 }
 
-/** One node: its checkbox is ticked when every dataset under it is, and part-ticked when some are. */
 function TreeRow({
   depth,
   label,
@@ -309,7 +294,6 @@ function TreeRow({
             </span>
           }
         />
-        {/* The right-click menu's first item, in sight on hover so it can be found at all. */}
         <button
           type="button"
           aria-label={`Copy the Data Fields of ${label}`}

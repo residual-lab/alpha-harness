@@ -1,13 +1,6 @@
 @import "tailwindcss";
 @source not "../dist";
 
-/*
- * Colour runs in three tiers (DESIGN.md → Colour).
- *
- * Tier 1, primitives: `spec-*` are the DESIGN.md hex values and the hue stops are generated,
- * both by tools/oklch.ts (SPEC and HUES), so edit there and paste what `primitives()` returns.
- * They sit in :root, outside @theme, so no utility class can reach them.
- */
 :root {
   --white: oklch(1 0 0);
   --black: oklch(0 0 0);
@@ -29,7 +22,6 @@
   --spec-ink-tertiary: #52565e;
   --spec-pnl-positive: #27a644;
   --spec-pnl-negative: #e5484d;
-  /* The sign's hues lifted until a figure clears APCA Lc 60 on every surface it sits on. */
   --spec-pnl-positive-text: #54cb67;
   --spec-pnl-negative-text: #ff9792;
   --spec-status-running: #3b82f6;
@@ -46,10 +38,6 @@
   --rose-400: oklch(0.7 0.108 356.8);
 }
 
-/*
- * Tier 3, kit component states: rest, hover, press, open, invalid and disabled for the
- * primitives in ui/kit.tsx and ui/overlay.tsx. Tier 2 references only.
- */
 :root {
   --btn-primary-bg: var(--color-primary);
   --btn-primary-bg-hover: var(--color-primary-hover);
@@ -67,19 +55,11 @@
   --focus-ring: var(--color-primary-hover);
 }
 
-/*
- * Tier 2, semantic tokens: the only colours components use. The `spec-*` primitives are taken
- * verbatim; the rest are opaque oklab mixes over the surface they sit on, so the colour in the
- * token is the colour on screen. Tailwind's palette is dropped so no ad-hoc colour can slip in,
- * and `static` emits every variable because canvas charts read them at runtime.
- */
 @theme static {
   --color-*: initial;
   --color-white: var(--white);
   --color-black: var(--black);
 
-  /* In-flow elevation is a surface step. Only what floats over the page casts a shadow, and
-     it is this one: Tailwind's scale is dropped so no other can slip in. */
   --shadow-*: initial;
   --shadow-float:
     0 8px 24px -6px color-mix(in oklab, var(--black) 70%, transparent),
@@ -99,11 +79,8 @@
   --color-ink-muted: var(--spec-ink-muted);
   --color-ink-subtle: var(--spec-ink-subtle);
   --color-ink-tertiary: var(--spec-ink-tertiary);
-  /* Inactive: disabled controls. */
   --color-ink-disabled: var(--neutral-600);
   --color-ink-tint: color-mix(in oklab, var(--spec-ink) 10%, var(--spec-surface-1));
-  /* Pyramids ramp: eleven steps of the positive hue over surface-1, one per Pyramid
-     Multiplier BRAIN offers. Tops out at 72% so white figures stay at APCA 78. */
   --color-pyramid-0: color-mix(in oklab, var(--spec-pnl-positive) 5%, var(--spec-surface-1));
   --color-pyramid-1: color-mix(in oklab, var(--spec-pnl-positive) 12%, var(--spec-surface-1));
   --color-pyramid-2: color-mix(in oklab, var(--spec-pnl-positive) 18%, var(--spec-surface-1));
@@ -116,12 +93,10 @@
   --color-pyramid-9: color-mix(in oklab, var(--spec-pnl-positive) 65%, var(--spec-surface-1));
   --color-pyramid-10: color-mix(in oklab, var(--spec-pnl-positive) 72%, var(--spec-surface-1));
 
-  /* Primary execution controls, focus and selection. */
   --color-primary: var(--spec-primary);
   --color-on-primary: var(--spec-on-primary);
   --color-primary-hover: var(--spec-primary-hover);
   --color-primary-focus: var(--spec-primary-focus);
-  /* Drawn opaque over surface-1, not as an alpha, so the contrast is measurable. */
   --color-primary-subtle: color-mix(in oklab, var(--spec-primary) 12%, var(--spec-surface-1));
   --color-link: var(--lavender-300);
 
@@ -133,13 +108,11 @@
   --color-status-queued: var(--spec-status-queued);
   --color-status-warning: var(--spec-status-warning);
   --color-status-idle: var(--spec-status-idle);
-  /* Loss as a non-text state: danger hover border, failed tiles. */
   --color-pnl-negative-dim: color-mix(
     in oklab,
     var(--spec-pnl-negative) 70%,
     var(--spec-surface-1)
   );
-  /* Notice fills. */
   --color-pnl-positive-tint: color-mix(
     in oklab,
     var(--spec-pnl-positive) 12%,
@@ -155,7 +128,6 @@
     var(--spec-status-warning) 12%,
     var(--spec-surface-1)
   );
-  /* Status outlines. */
   --color-pnl-positive-edge: color-mix(
     in oklab,
     var(--spec-pnl-positive) 40%,
@@ -172,7 +144,6 @@
     var(--spec-surface-2)
   );
 
-  /* Template Lab operator categories. */
   --color-category-cross-sectional: color-mix(
     in oklab,
     var(--orchid-400) 10%,
@@ -210,7 +181,6 @@
     var(--spec-surface-2)
   );
 
-  /* Onboarding nudge: a slow amber flash on a nav item the consultant has not opened yet. */
   --animate-attention: attention 1.6s ease-in-out infinite;
   @keyframes attention {
     0%,
@@ -222,7 +192,6 @@
     }
   }
 
-  /* Sync matrix: an ink shimmer sweeping across a market while its fields download. */
   --animate-sweep: sweep 1.4s linear infinite;
   @keyframes sweep {
     from {
@@ -236,8 +205,6 @@
   --font-sans: "Inter Variable", Inter, -apple-system, system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "Geist Mono", SFMono-Regular, monospace;
 
-  /* DESIGN.md → Typography, and nothing else: Tailwind's size scale is dropped. 28px is the cap,
-     and `display` is spoken for: the Dashboard's one sentence about the day. */
   --text-*: initial;
   --text-caption: 11px;
   --text-caption--line-height: 1.25;
@@ -260,7 +227,6 @@
   --text-display--letter-spacing: -0.6px;
   --text-display--font-weight: 600;
 
-  /* DESIGN.md → Shapes. Pill is for the quota gauge and status LEDs only. */
   --radius-*: initial;
   --radius-xs: 3px;
   --radius-sm: 5px;
@@ -269,14 +235,12 @@
   --radius-pill: 9999px;
 }
 
-/* Inline figures: mono, tabular. */
 @utility num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums lining-nums;
   letter-spacing: -0.2px;
 }
 
-/* DESIGN.md mono-metric: Sharpe, Fitness, Turnover and Margin in grids and badges. */
 @utility mono-metric {
   font-family: var(--font-mono);
   font-size: 13px;
@@ -286,7 +250,6 @@
   font-variant-numeric: tabular-nums lining-nums;
 }
 
-/* DESIGN.md eyebrow: uppercase taxonomy labels with slight positive tracking. */
 @utility eyebrow {
   font-family: var(--font-sans);
   font-size: 11px;
@@ -297,7 +260,6 @@
   color: var(--color-ink-subtle);
 }
 
-/* DESIGN.md subtle top edge highlight for elevated panels: a faint "pixel rendered" feel. */
 @utility panel-highlight {
   box-shadow: inset 0 1px 0 0 var(--color-hairline-strong);
 }
@@ -318,7 +280,6 @@
     font-size: 13px;
     line-height: 1.4;
     letter-spacing: -0.05px;
-    /* Figures inside sentences align too; standalone figures still take `num`. */
     font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
   }
@@ -337,7 +298,6 @@
     scrollbar-width: thin;
     scrollbar-color: var(--color-hairline-strong) transparent;
   }
-  /* Tailwind v4 leaves buttons on the arrow; rows and boxes here already point, so these do too. */
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]),
   summary {

@@ -13,6 +13,7 @@ though the alpha already exists — so the full request is hashed to recognise a
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
@@ -28,24 +29,16 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from datetime import datetime
 
-#: What one row costs off the day's allowance. BRAIN charges a region-agnostic row per
-#: region it is translated into rather than per request. GLB is *not* doubled here: its
-#: rule is about concurrency, not the allowance — see :data:`SLOT_COST`.
 SIMULATION_COST = case(
     (SimulationRecord.sim_type == SimulationType.REGION_AGNOSTIC, RA_CHILDREN), else_=1
 )
 
-#: What one row costs in *concurrent cores*, which is not the same as what it costs off the
-#: day's allowance. Counting GLB as one would let the engine keep eight GLB simulations out
-#: while BRAIN allows four, so two thirds of a round would sit refused and the cores would
-#: read as fluctuating rather than full.
 SLOT_COST = case(
     (SimulationRecord.sim_type == SimulationType.REGION_AGNOSTIC, RA_SLOTS),
     (SimulationRecord.region == GLB_REGION, GLB_SLOTS),
     else_=1,
 )
 
-#: Platform status -> our local lifecycle.
 _STATUS_MAP = {
     SimulationStatus.COMPLETE: SimStatus.COMPLETE,
     SimulationStatus.WARNING: SimStatus.WARNING,
@@ -54,9 +47,7 @@ _STATUS_MAP = {
     SimulationStatus.TIMEOUT: SimStatus.TIMEOUT,
     SimulationStatus.CANCELLED: SimStatus.CANCELLED,
 }
-#: Platform statuses of a simulation that has not finished.
 _RUNNING = (SimulationStatus.WAITING, SimulationStatus.SIMULATING)
-#: What BRAIN's own client shows when a finished simulation carries no message of its own.
 SILENT = {
     SimulationStatus.FAIL: "WorldQuant BRAIN is experiencing some difficulties. Please "
     "contact support if this problem persists.",
@@ -64,9 +55,6 @@ SILENT = {
     "problem persists.",
     SimulationStatus.TIMEOUT: "Simulation timed out.",
 }
-
-
-# -- dedup -------------------------------------------------------------------
 
 
 def _canonical_json(payload: Any) -> str:
@@ -97,9 +85,6 @@ async def remember(session: Any, record: SimulationRecord, alpha_id: str) -> Non
     """Record what this payload produced, so an identical request reuses it for free."""
     if await session.get(DedupEntry, record.request_hash) is None:
         session.add(DedupEntry(request_hash=record.request_hash, alpha_id=alpha_id))
-
-
-# -- writes ------------------------------------------------------------------
 
 
 async def transition(
@@ -153,8 +138,6 @@ async def finish(
     )
     if not won or alpha_id is None:
         return None
-    # Without this, re-running an identical alpha spends daily quota to recreate something
-    # that already exists. Batch parents are excluded: their payload is the array.
     if not record.is_batch:
         await remember(session, record, alpha_id)
     return alpha_id
@@ -272,9 +255,6 @@ async def cancel_after_lost_race(
     return False
 
 
-# -- reading BRAIN's answers -------------------------------------------------
-
-
 OutcomeKind = Literal["pending", "fanout", "finished", "retry", "gone", "unauthorized"]
 
 
@@ -310,7 +290,6 @@ def read_outcome(status_code: int, body: Any, retry_after: float | None) -> Outc
         return Outcome("gone", SimStatus.ERROR, message="BRAIN no longer has this simulation.")
     data: dict[str, Any] = body if isinstance(body, dict) else {}
     if status_code >= 400:
-        # A 429, 403 or 5xx is about the read, not the simulation: it is still running.
         return Outcome("retry", delay=retry_after, message=_text(data, "detail"))
 
     progress = data.get("progress")
@@ -327,21 +306,16 @@ def read_outcome(status_code: int, body: Any, retry_after: float | None) -> Outc
         )
 
     if data.get("status") and platform is None:
-        # A status outside the documented eight. A running simulation may report a new one;
-        # closing it would discard a paid-for alpha.
         unknown = f"Unrecognised status {data['status']!r}"
         return Outcome("retry", delay=retry_after, message=unknown)
     children = tuple(str(c) for c in data.get("children") or ())
     if children:
-        # The children carry the outcomes, and may still be running: "ERROR is terminal
-        # only when children is absent". Whatever the parent says, they must be read.
         return Outcome("fanout", platform_status=platform, children=children, progress=1.0)
 
     message = _text(data, "message") or _text(data, "detail") or _text(data, "details")
     alpha_id = data.get("alpha") if isinstance(data.get("alpha"), str) else None
     location = data.get("location")
     if isinstance(location, str) and location and not message and platform != "COMPLETE":
-        # ``location`` is the partial alpha's id, not a place in the expression.
         message = f"BRAIN reported {platform or 'a problem'}; partial alpha {location}."
 
     if platform is not None:
@@ -353,11 +327,9 @@ def read_outcome(status_code: int, body: Any, retry_after: float | None) -> Outc
             message=message or SILENT.get(platform),
         )
     if message is not None and alpha_id is None:
-        # ``{detail}`` / ``{details}``: the documented error bodies without a status.
         return Outcome("finished", SimStatus.ERROR, message=message)
     if alpha_id is not None:
         return Outcome("finished", SimStatus.COMPLETE, alpha_id=alpha_id, message=message)
-    # Nothing documented matches. Keep reading rather than close what may still be running.
     return Outcome("retry", delay=retry_after, message=f"Unrecognised body: {data!r:.200}")
 
 
@@ -368,9 +340,12 @@ def _platform_status(raw: Any) -> SimulationStatus | None:
         return None
 
 
+_LINK = re.compile(r"\s*<(link\w*)>.*?</\1>", re.DOTALL)
+
+
 def _text(data: dict[str, Any], key: str) -> str | None:
     value = data.get(key)
-    return value if isinstance(value, str) and value else None
+    return _LINK.sub("", value).strip() or None if isinstance(value, str) else None
 
 
 def describe_fields(fields: Any, fallback: str) -> str:
@@ -415,9 +390,6 @@ class SubmissionFailed(RuntimeError):
         self.cause = cause
 
 
-# -- wire shape --------------------------------------------------------------
-
-
 def serialise(record: SimulationRecord) -> dict[str, Any]:
     """Wire shape for the API and the live WebSocket feed."""
     return {
@@ -438,8 +410,6 @@ def serialise(record: SimulationRecord) -> dict[str, Any]:
         "simType": record.sim_type,
         "isBatch": record.is_batch,
         "childIds": record.child_ids or [],
-        # The batch parent's record id, so a child stays tied to its batch even after the
-        # parent has finished and left the active set.
         "parentId": record.parent_record_id,
         "createdAt": _iso(record.created_at),
         "submittedAt": _iso(record.submitted_at),
@@ -451,3 +421,19 @@ def serialise(record: SimulationRecord) -> dict[str, Any]:
 
 def _iso(value: datetime | None) -> str | None:
     return None if value is None else value.isoformat()
+
+
+if __name__ == "__main__":
+    import sys
+
+    link = "<linkToCommonErrorMessages>Learn more</linkToCommonErrorMessages>"
+    said = f"Unexpected end of input. {link}"
+    checks = {
+        "BRAIN's link markup is dropped": _text({"message": said}, "message")
+        == "Unexpected end of input.",
+        "a plain message is kept": _text({"message": "Bad field x"}, "message") == "Bad field x",
+        "nothing left is no message": _text({"message": " <linkX>a</linkX> "}, "message") is None,
+    }
+    if failed := [name for name, ok in checks.items() if not ok]:
+        raise SystemExit(f"lifecycle self-check failed: {'; '.join(failed)}")
+    sys.stdout.write(f"{len(checks)} cases as expected\n")

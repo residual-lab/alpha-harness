@@ -1,8 +1,3 @@
-/**
- * The Alpha page read the way BRAIN's own page reads it: its number and date formats, its
- * metrics, its periods, and its sentence for each check. Pure functions; the rules are BRAIN's.
- */
-
 import {
   PLATFORM_COMPETITIONS_URL,
   PLATFORM_TIMEZONE,
@@ -15,21 +10,16 @@ import { isNum, moment } from '@/lib/format'
 import type { AlphaInfo } from './api'
 import { CHECK_MESSAGES } from './messages'
 
-// ── Figures ────────────────────────────────────────────────────────────────────────────────
-
 const TWO = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const WHOLE = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
-/** What a message prints for a bare number: up to three decimals. */
 const PLAIN = new Intl.NumberFormat('en-US')
 
-/** A figure as BRAIN prints it; in a check message a whole number drops its decimals. */
 export function brainValue(value: number, type: string, inCheck = false): string {
   const scaled = type === 'percent' ? value * 100 : type === 'permyriad' ? value * 10_000 : value
   const text = (inCheck && scaled % 1 === 0 ? WHOLE : TWO).format(scaled)
   return type === 'percent' ? `${text}%` : type === 'permyriad' ? `${text} bps` : text
 }
 
-/** A table cell: blank where BRAIN has no figure, counts and labels as sent. */
 export const cell = (value: unknown, type: string) =>
   !isNum(value)
     ? value == null
@@ -43,11 +33,9 @@ export interface Metric {
   id: string
   title: string
   type: 'decimal' | 'percent' | 'permyriad'
-  /** BRAIN's explanation, behind the dot beside the title. */
   tip: string
 }
 
-/** The six figures every summary row shows, in BRAIN's order. */
 export const METRICS: Metric[] = [
   {
     id: 'sharpe',
@@ -93,7 +81,6 @@ export interface Column {
   type: string
 }
 
-/** The yearly table's columns; `stage` only colours the row. */
 export const YEARLY: Column[] = [
   { id: 'year', title: 'Year', type: 'year' },
   { id: 'sharpe', title: 'Sharpe', type: 'decimal' },
@@ -106,7 +93,6 @@ export const YEARLY: Column[] = [
   { id: 'shortCount', title: 'Short Count', type: 'integer' },
 ]
 
-/** The one-row table the OS period adds above the yearly one. */
 export const OS_TABLE: Column[] = [
   { id: 'sharpe60', title: 'Sharpe 60', type: 'decimal' },
   { id: 'sharpe125', title: 'Sharpe 125', type: 'decimal' },
@@ -117,8 +103,6 @@ export const OS_TABLE: Column[] = [
   { id: 'preCloseSharpeRatio', title: 'Pre-Close Ratio', type: 'decimal' },
   { id: 'selfCorrelation', title: 'Self-Correlation', type: 'decimal' },
 ]
-
-// ── Dates ──────────────────────────────────────────────────────────────────────────────────
 
 const ZONED_DAY = new Intl.DateTimeFormat('en-US', {
   month: '2-digit',
@@ -135,27 +119,19 @@ const STAMP = new Intl.DateTimeFormat('en-US', {
   hour: 'numeric',
   minute: '2-digit',
 })
-/** A date inside a check message. */
-// BRAIN sends a bare day, which parses as UTC midnight: read in UTC, or west of it the message
-// names the day before.
 const MESSAGE_DAY = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC' })
 
-/** `09/30/2026 EDT`: a day on BRAIN's own clock, as its Created and Start Date read. */
 export function platformDay(iso: string | null | undefined): string {
-  // A bare day is that day in New York, not the UTC midnight that would read as the day before.
   const date = moment(iso?.length === 10 ? `${iso}T12:00:00Z` : iso)
   if (!date) return ''
   const part = (type: string) => ZONED_DAY.formatToParts(date).find((p) => p.type === type)?.value
   return `${part('month')}/${part('day')}/${part('year')} ${part('timeZoneName')}`
 }
 
-/** `Wed, 09/30/2026, 10:03 AM` on this computer's clock: Last saved, Last Run. */
 export const stamp = (iso: string | null | undefined) => {
   const date = moment(iso)
   return date ? STAMP.format(date) : ''
 }
-
-// ── Periods ────────────────────────────────────────────────────────────────────────────────
 
 export type Period = 'train' | 'test' | 'is' | 'os'
 
@@ -165,10 +141,6 @@ export interface Tab {
   available: boolean
 }
 
-/**
- * The Period tabs. An unsubmitted Alpha with a test period offers TRAIN alone until the test
- * period is shown, then TRAIN, TEST and IS; any other Alpha, IS and OS.
- */
 export function periodTabs(
   periods: Partial<Record<Period, unknown>>,
   testControl: boolean,
@@ -184,8 +156,6 @@ export function periodTabs(
   return [tab('is', !!periods.is), tab('os', !!periods.os)]
 }
 
-/** The tab a section opens on: TEST once the test period shows, TRAIN while it hides, else the
- *  Alpha's own stage, production counting as OS. */
 export const firstPeriod = (
   stage: string | null,
   testControl: boolean,
@@ -193,16 +163,11 @@ export const firstPeriod = (
 ): Period =>
   testControl ? (testShown ? 'test' : 'train') : stage === 'OS' || stage === 'PROD' ? 'os' : 'is'
 
-/** TRAIN and TEST are parts of IS: their checks and title are IS's. */
 export const stageOf = (period: Period): 'is' | 'os' =>
   period === 'train' || period === 'test' ? 'is' : period
 
-// ── Checks ─────────────────────────────────────────────────────────────────────────────────
-
-/** Result groups in the order BRAIN lists them. */
 export const RESULT_ORDER = ['PASS', 'FAIL', 'WARNING', 'ERROR', 'PENDING']
 
-/** BRAIN's checks grouped by result, groups in BRAIN's order, each in the order sent. */
 export function byResult(checks: AlphaCheck[]): [string, AlphaCheck[]][] {
   const groups = new Map<string, AlphaCheck[]>()
   for (const check of checks) {
@@ -224,7 +189,6 @@ export interface Part {
   href?: string
 }
 
-/** Each check's figures as the metric they measure. */
 const MEASURES: Record<string, 'decimal' | 'percent'> = {
   LOW_FITNESS: 'decimal',
   LOW_SHARPE: 'decimal',
@@ -259,7 +223,6 @@ const shown = (value: unknown) =>
         ? ''
         : String(value)
 
-/** One of BRAIN's messages filled in, its `**bold**` runs kept apart. */
 export function message(key: string, values: Values = {}): Part[] {
   const template =
     (values['value'] === null ? CHECK_MESSAGES[`${key}.null`] : undefined) ?? CHECK_MESSAGES[key]
@@ -286,7 +249,6 @@ const competition = (match: Record<string, unknown>): Part => ({
   href: `${PLATFORM_COMPETITIONS_URL}${String(match['id'])}`,
 })
 
-/** BRAIN's sentence for one check, in the stage's own wording. */
 export function checkMessage(check: AlphaCheck, stage: 'IS' | 'OS'): Part[] {
   const name = check.name
   const result = check.result ?? 'PENDING'
@@ -300,7 +262,6 @@ export function checkMessage(check: AlphaCheck, stage: 'IS' | 'OS'): Part[] {
     c[k] = measure && isNum(v) ? brainValue(v, measure, true) : MATCHES.has(name) ? String(v) : v
   }
   for (const k of ['startDate', 'endDate', 'date']) {
-    // An unreadable date stays as BRAIN wrote it: formatting an Invalid Date throws.
     if (typeof c[k] === 'string') c[k] = moment(c[k]) ?? c[k]
   }
   const said = (parts: Part[]) => (parts.length ? parts : [{ text: `${name} ${result}` }])
@@ -378,26 +339,20 @@ export function checkMessage(check: AlphaCheck, stage: 'IS' | 'OS'): Part[] {
   return said(message(`${key}${weighed ? '.WITH_VALUES' : ''}.${result}`, c))
 }
 
-// ── Power Pool ─────────────────────────────────────────────────────────────────────────────
-
-/** While its Power Pool check is open, BRAIN holds the Alpha's description to its template. */
 export const describedForPowerPool = (alpha: AlphaInfo) =>
   (alpha.periods.is?.checks ?? []).some(
     (c) => c.name === POWER_POOL_CHECK && (c.result === 'PASS' || c.result === 'PENDING'),
   )
 
-/** Power Pool Correlation applies: the check above is open, or BRAIN classes it eligible. */
 export const isPowerPool = (alpha: AlphaInfo) =>
   describedForPowerPool(alpha) ||
   alpha.classifications.some((c) => c.id === 'POWER_POOL:POWER_POOL_ELIGIBLE')
 
-/** BRAIN's template, exactly as its Use the template button writes it. */
 export const POWER_POOL_TEMPLATE = POWER_POOL_DESCRIPTION_HEADINGS.map((h) => `${h}: `).join('\n')
 
 const TEMPLATE =
   /^\s*idea:(\s+(.+?)\n)\s*rationale for data used:\s+((.+?)\n)\s*rationale for operators used:(\s+(.+?))/is
 
-/** The first of the template's headings missing, out of order or with nothing after it. */
 function templateGap(text: string): string | undefined {
   const lower = text.toLowerCase()
   const starts: number[] = []
@@ -411,7 +366,6 @@ function templateGap(text: string): string | undefined {
   )
 }
 
-/** What BRAIN says is wrong with a Power Pool description, in its words, and which heading. */
 export function descriptionProblems(text: string): string[] {
   const found = TEMPLATE.exec(text)
   const gap = templateGap(text)

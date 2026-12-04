@@ -24,7 +24,6 @@ from zoneinfo import ZoneInfo
 
 from .platform import PLATFORM_TIMEZONE
 
-#: Where the platform's calendar lives, for both quota and date filters.
 PLATFORM_TZ = ZoneInfo(PLATFORM_TIMEZONE)
 
 
@@ -65,16 +64,11 @@ class AlphaQuery:
 
     limit: int = 50
     offset: int = 0
-    #: ``-dateCreated`` for newest first. The leading minus is the platform's own syntax.
     order: str = "-dateCreated"
     filters: list[Filter] | None = None
 
-    #: Tri-state on purpose. ``False`` excludes hidden alphas, ``True`` returns only
-    #: hidden ones, and ``None`` means "do not filter" — which the platform does *not*
-    #: default to, so it is sent as both values.
     hidden: bool | None = False
 
-    #: Convenience bounds, normalised to the platform's calendar.
     created_after: date | datetime | None = None
     created_before: date | datetime | None = None
 

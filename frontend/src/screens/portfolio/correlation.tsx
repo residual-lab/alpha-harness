@@ -1,11 +1,8 @@
-/** Correlation of the selected Alphas' daily PnL, as a heatmap small enough to take in at once. */
-
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '@/lib/cn'
 import { fmt } from '@/lib/format'
 import type { PortfolioResult } from './api'
 
-/** The lowest and highest correlation shown, which the colour scale runs between. */
 type Range = { low: number; high: number }
 
 function rangeOf(values: number[]): Range {
@@ -15,11 +12,8 @@ function rangeOf(values: number[]): Range {
 const GREEN = 'var(--color-pnl-positive)'
 const AMBER = 'var(--color-status-warning)'
 const RED = 'var(--color-pnl-negative)'
-/** Where amber sits on the scale. Squared, so the many pairs near the low end stay green and
- *  only the high ones heat up: amber lands at the square root of the halfway point. */
 const AMBER_AT = Math.SQRT1_2
 
-/** Green at the lowest correlation, red at the highest, through amber. */
 function fill(value: number, { low, high }: Range) {
   const t = high > low ? ((value - low) / (high - low)) ** 2 : 1
   return t < 0.5
@@ -43,10 +37,8 @@ function Legend({ range }: { range: Range }) {
   )
 }
 
-/** Opens an Alpha in the detail sheet, with the other one of its pair a step away. */
 type Open = (alphaId: string, ids?: string[]) => void
 
-/** Past its grid limit the backend sends only the most correlated pairs, highest first. */
 function TopPairs({ result, onOpen }: { result: PortfolioResult; onOpen: Open }) {
   const { ids, topPairs, measuredPairs } = result
   const range = rangeOf(topPairs.map((p) => p.correlation))
@@ -91,15 +83,11 @@ function TopPairs({ result, onOpen }: { result: PortfolioResult; onOpen: Open })
   )
 }
 
-/** A square and the gap after it, in CSS pixels. */
 const CELL = 12
 const PITCH = CELL + 1
 
-/** Each square's colour as a canvas takes it, resolved by the browser once: the tokens are
- *  fixed for the session. */
 const PAINT = new Map<string, string>()
 
-/** Up to 22,500 squares, so one canvas rather than an element each. */
 function paint(canvas: HTMLCanvasElement, { ids, correlation }: PortfolioResult, range: Range) {
   const context = canvas.getContext('2d')
   if (!context) return
@@ -141,9 +129,7 @@ function Grid({ result, onOpen }: { result: PortfolioResult; onOpen: Open }) {
   useLayoutEffect(() => {
     if (canvas.current && range) paint(canvas.current, result, range)
   }, [result, range])
-  // The backend decides: a grid it can send, or only the top pairs when it cannot.
   if (!correlation.length || !range) return <TopPairs result={result} onOpen={onOpen} />
-  // None over the gaps between squares.
   const cell = ({ nativeEvent: { offsetX: x, offsetY: y } }: React.MouseEvent) =>
     x % PITCH < CELL && y % PITCH < CELL
       ? ([Math.floor(y / PITCH), Math.floor(x / PITCH)] as [number, number])
@@ -176,15 +162,12 @@ function Grid({ result, onOpen }: { result: PortfolioResult; onOpen: Open }) {
       </p>
       <div className="overflow-x-auto">
         <div className="relative mx-auto w-fit">
-          {/* A picture to point at; the members table is the keyboard's way to each Alpha. */}
           <canvas
             ref={canvas}
             width={side}
             height={side}
             role="img"
             aria-label={`Correlation of ${ids.length} Alphas, newest first`}
-            // A canvas pixel per CSS pixel, squares on whole pixels: pixelated scaling keeps it
-            // crisp at any devicePixelRatio without the backing store growing with it.
             className={cn('block bg-surface-1 [image-rendering:pixelated]', at && 'cursor-pointer')}
             onPointerMove={(e) => {
               const hit = cell(e)
@@ -210,5 +193,4 @@ function Grid({ result, onOpen }: { result: PortfolioResult; onOpen: Open }) {
   )
 }
 
-/** Memoised: drawn again only when the result itself changes. */
 export const CorrelationMatrix = memo(Grid)

@@ -1,8 +1,3 @@
-/**
- * Why nothing is being sent to BRAIN right now. The header chip, the Matrix, the notifications
- * and the window title all say it in the same words.
- */
-
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { simulations } from '@/api/core'
@@ -10,7 +5,6 @@ import type { EngineStatus } from '@/api/types'
 import { inDesktop, notify } from './desktop'
 
 export interface Pause {
-  /** `identity` is finished in the banner above every screen, so the Matrix leaves it out. */
   key: 'identity' | 'offline' | 'session' | 'limit' | 'busy'
   chip: string
   title: string
@@ -19,7 +13,6 @@ export interface Pause {
 
 const QUEUED = 'Queued work stays queued.'
 
-/** Most pressing first; empty while sending runs. */
 export function pausesOf(status: EngineStatus | undefined): Pause[] {
   if (!status) return []
   const pauses: Pause[] = []
@@ -72,8 +65,6 @@ export function pausesOf(status: EngineStatus | undefined): Pause[] {
   return pauses
 }
 
-/** Tells someone who is not looking: a notification when sending stops, and the window title
- * for as long as it stays stopped. */
 export function PauseAlerts() {
   const engine = useQuery({ queryKey: ['simulations', 'engine'], queryFn: simulations.engine })
   const pauses = pausesOf(engine.data)
@@ -84,7 +75,6 @@ export function PauseAlerts() {
     const now = pausesOf(engine.data)
     const before = seen.current
     seen.current = new Set(now.map((pause) => pause.title))
-    // Only what changes while the app is open: what was so when it opened is on screen.
     if (before)
       for (const pause of now) if (!before.has(pause.title)) void notify(pause.title, pause.body)
   }, [engine.data])
@@ -96,7 +86,6 @@ export function PauseAlerts() {
 
   useEffect(() => {
     if (inDesktop || !('Notification' in window) || Notification.permission !== 'default') return
-    // Browsers ask only from a click, so the workspace's first one asks.
     const ask = () => void Notification.requestPermission()
     window.addEventListener('pointerdown', ask, { once: true })
     return () => window.removeEventListener('pointerdown', ask)

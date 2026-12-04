@@ -41,9 +41,7 @@ type Floats = npt.NDArray[np.float64]
 type Bools = npt.NDArray[np.bool_]
 type Days = npt.NDArray[np.datetime64]
 
-#: Days two Alphas must share before their correlation means anything.
 MIN_OVERLAP = 250
-#: Half the last decimal of BRAIN's four-decimal turnover.
 ROUNDING = 0.00005
 EPS = float(np.finfo(np.float64).eps)
 
@@ -55,7 +53,6 @@ class Stats:
     turnover: float
     drawdown: float
     margin: float
-    #: ``None`` below two days, where a spread is undefined.
     sharpe: float | None
     fitness: float | None
     days: int
@@ -151,8 +148,6 @@ def calibrate(
             if d.year == year and (split is None or year != split.year or (d >= split) == test)
         ]
         have = sum(turnover[i] for i in segment)
-        # BRAIN rounds its figure to four decimals: a segment already within that is exact, and
-        # scaling it to the rounded figure would only add the rounding.
         if segment and have > 0 and abs(have / len(segment) - target) > ROUNDING:
             for i in segment:
                 turnover[i] *= target * len(segment) / have
@@ -211,7 +206,6 @@ def _closing(
         for d in (last + timedelta(days=k) for k in range(1, (end - last).days + 1))
         if d.weekday() < 5
     ]
-    # The extra day falls on the end date, or on the next weekday when the end is itself one.
     after = end + timedelta(days=1)
     while after.weekday() >= 5:
         after += timedelta(days=1)
@@ -341,8 +335,6 @@ def after_cost(pnl: Floats, turnover: Floats, bps: float) -> Floats:
     return pnl - turnover * BOOK_SIZE * bps / 10_000
 
 
-#: The trading cost every after-cost figure is quoted at, in basis points of the dollars
-#: traded. The screens that let it be changed default to the same number.
 DEFAULT_COST_BPS = 5.0
 
 
@@ -382,8 +374,6 @@ def correlations(m: Floats, against: Floats | None = None) -> Floats:
     each of its own. A sweep judged against a pool of fifty never reads its own pairs, which
     at 2,500 Alphas were 98% of a second's work and half a gigabyte.
     """
-    # Float: ``@`` on two boolean arrays is an OR-of-ANDs, which would turn ``count`` into
-    # "did they ever overlap" and quietly retire the whole correlation ceiling.
     have = (~np.isnan(m)).astype(np.float64)
     z = np.nan_to_num(m)
     if against is None:
@@ -392,16 +382,12 @@ def correlations(m: Floats, against: Floats | None = None) -> Floats:
         have_r = (~np.isnan(against)).astype(np.float64)
         z_r = np.nan_to_num(against)
 
-    # In place, in the order the plain formulas run, so the figures match them to the bit: at
-    # 2,000 Alphas each Alpha-by-Alpha array is 30 MB, and 20,000 against a pool make each
-    # days-by-Alphas one 150 MB.
     count = have.T @ have_r
     usable = count >= MIN_OVERLAP
     safe = np.maximum(count, 1.0, out=count)
     sum_l = z.T @ have_r
     sum_r = sum_l.T if against is None else have.T @ z_r
     cov = z.T @ z_r
-    # Squared in place once ``cov`` is taken: one days-by-Alphas copy the fewer.
     np.square(z, out=z)
     if against is not None:
         np.square(z_r, out=z_r)
@@ -412,10 +398,6 @@ def correlations(m: Floats, against: Floats | None = None) -> Floats:
     scratch = np.multiply(sum_l, sum_r)
     scratch /= safe
     cov -= scratch
-    # Each sum of squares becomes its spread in place. A flat series' moments cancel only to
-    # rounding, which divided by itself reads as a correlation (two flat at 12.34 gave 1.0):
-    # so a spread within ``count * eps`` of the sum of squares counts as none. Measured, flat
-    # series land within a quarter of that, real PnL a trillion times beyond it.
     for square, total in ((square_l, sum_l), (square_r, sum_r)):
         if square is not None:
             np.square(total, out=scratch)
@@ -427,7 +409,6 @@ def correlations(m: Floats, against: Floats | None = None) -> Floats:
             square[square <= scratch] = 0.0
             np.sqrt(square, out=square)
     dev_l = square_l
-    # ``count`` is whole numbers, so exactly symmetric, and so is the spread worked out from it.
     dev_r = dev_l.T if square_r is None else square_r
     usable &= dev_l > 0
     usable &= dev_r > 0
@@ -435,8 +416,6 @@ def correlations(m: Floats, against: Floats | None = None) -> Floats:
     np.maximum(scratch, 1e-12, out=scratch)
     out = np.divide(cov, scratch, out=cov)
     out[~usable] = np.nan
-    # Cancellation in the one-pass moments can land a correlation a few ulps outside [-1, 1],
-    # which is harmless arithmetic and an alarming thing to print next to a 0.50 ceiling.
     np.clip(out, -1.0, 1.0, out=out)
     if against is None:
         np.fill_diagonal(out, 1.0)
@@ -483,11 +462,10 @@ if __name__ == "__main__":
     starts = rng.integers(0, 500, alphas)
     pnl[np.arange(days)[:, None] < starts] = np.nan
     pnl[rng.random(pnl.shape) < 0.03] = np.nan
-    pnl[:, 0] = 5.0  # never moves: no spread to correlate
+    pnl[:, 0] = 5.0
     pnl[:, 1] = np.nan
     pool = rng.normal(0.0, 1e4, (days, 6))
     alone, against = correlations(pnl), correlations(pnl, pool)
-    # Flat at values whose moments do not cancel exactly, beside one that moves.
     flat = np.column_stack(
         [np.full(250, 12.34), np.full(250, 12.34), np.full(250, 1.1), np.full(250, 0.1)]
     )

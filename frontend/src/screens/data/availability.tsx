@@ -1,5 +1,3 @@
-/** The availability filters: whether a field also exists in other regions. */
-
 import { useQuery } from '@tanstack/react-query'
 import { GlobeIcon, MapPinIcon, SunriseIcon } from 'lucide-react'
 import { type ReactNode, useEffect } from 'react'
@@ -55,7 +53,6 @@ export function AvailabilityFilters({
 }: {
   scope: Scope
   counts: Counts | undefined
-  /** A filter of the caller's own, e.g. one Template Lab variable's; the Data Explorer's by default. */
   value?: FieldFilterState | undefined
   onChange?: ((change: Partial<FieldFilterState>) => void) | undefined
 }) {
@@ -67,16 +64,13 @@ export function AvailabilityFilters({
 
   const offersAgnostic = runsRegionAgnostic(scope)
   const offersRegion = !isRegionAgnostic(scope)
-  // BRAIN offers Fast D1 in USA Delay 1 alone.
   const offersFast = scope.region === 'USA' && scope.delay === 1
-  // Region ALL arrives by its own download; without it no field can be found there.
   const allDownloaded = scopes.data
     ? scopes.data.some(
         (s) => s.region === REGION_AGNOSTIC_REGION && s.instrument_type === scope.instrumentType,
       )
     : true
 
-  // A toggle this market does not offer would filter the table while no button shows it.
   useEffect(() => {
     const drop: Record<string, false> = {}
     if (filter.region_agnostic && !offersAgnostic) drop['region_agnostic'] = false
@@ -101,7 +95,6 @@ export function AvailabilityFilters({
       {offersAgnostic && (
         <Toggle
           on={Boolean(filter.region_agnostic)}
-          // Pressed already, it stays releasable: a disabled button could not be turned off.
           disabled={!allDownloaded && !filter.region_agnostic}
           icon={<GlobeIcon />}
           label="Region Agnostic"

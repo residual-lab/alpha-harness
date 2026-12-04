@@ -7,17 +7,10 @@ from typing import Any
 from ..brain.schemas import QUICK_MODE, Alpha, SampleStats
 from ..vault.yields import implausible, without_quota_checks
 
-#: A missing number scores this: deliberately terrible, so a broken trial is never mistaken
-#: for a good one. Every objective is maximised.
 FAILURE = -10.0
-#: Checks an Alpha fails for how it trades rather than how well: more Sharpe never passes them,
-#: so a search scoring on Sharpe alone would keep spending simulations around them.
 STRUCTURAL_CHECKS = frozenset(
     {"HIGH_TURNOVER", "LOW_TURNOVER", "CONCENTRATED_WEIGHT", "LOW_SUB_UNIVERSE_SHARPE"}
 )
-#: What each one costs a trial's score in the search, in Sharpe or Fitness points: about the
-#: distance from a passing figure to a failing one, so a trial failing one ranks below the
-#: clean trials near the cutoff without vanishing from what the sampler learns.
 STRUCTURAL_PENALTY = 1.0
 
 
@@ -41,7 +34,6 @@ class Objective:
 
 OBJECTIVES: dict[str, Objective] = {
     "sharpe": Objective("sharpe", "Sharpe"),
-    # Over the train years only, so the held-out test years stay unseen by the search.
     "train_sharpe": Objective("train_sharpe", "Train Sharpe"),
     "train_fitness": Objective("train_fitness", "Train Fitness"),
 }
@@ -119,7 +111,6 @@ def train_extra(alpha: Alpha, objectives: list[Objective]) -> dict[str, float | 
 def summarise(alpha: Alpha) -> dict[str, Any]:
     """The per-trial result row the UI shows, with nothing dropped."""
     stats = alpha.in_sample
-    # Shaped as the vault stores them, so a trial reads the same whichever way it was scored.
     checks = without_quota_checks(
         [
             {

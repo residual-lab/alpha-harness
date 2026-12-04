@@ -1,5 +1,3 @@
-/** The Datasets and Settings panels of a lab task, and the task settings every lab asks for. */
-
 import { DatabaseIcon, FilterIcon } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { MAX_DECAY, SIMULATION_SLOTS } from '@/api/platform'
@@ -31,7 +29,6 @@ import { decaysOf, type LabDraft } from './lab-task'
 
 const DECAYS = [0, 3, 5, 7, 10]
 
-/** A task may hold every slot BRAIN allows. */
 const CORES = Array.from({ length: SIMULATION_SLOTS }, (_, i) => ({ value: i + 1, label: i + 1 }))
 
 export function CoresSetting({
@@ -48,7 +45,6 @@ export function CoresSetting({
   )
 }
 
-/** Reports `null` while the field is empty. */
 export function SimulationsSetting({
   value,
   max,
@@ -60,7 +56,6 @@ export function SimulationsSetting({
   placeholder?: string
   onChange: (simulations: number | null) => void
 }) {
-  // Said here, beside the box, so every lab's Run greys out with its reason in view.
   const over = value !== null && value > max
   return (
     <Field
@@ -85,7 +80,6 @@ export function SimulationsSetting({
   )
 }
 
-/** What either lab's preview says about a task. */
 export interface LabPlan {
   fields: { total: number; matrix: number; vector: number }
   leftOut: { vector: number }
@@ -95,7 +89,6 @@ export interface LabPlan {
   warnings: string[]
 }
 
-/** The market a lab's task runs in. Another region or delay starts its datasets afresh. */
 export function MarketPanel({
   scope,
   onChange,
@@ -103,7 +96,6 @@ export function MarketPanel({
 }: {
   scope: Scope
   onChange: (change: Partial<Scope>) => void
-  /** Beside the picker, e.g. a lab's own say over which universes it searches. */
   children?: ReactNode
 }) {
   return (
@@ -130,15 +122,11 @@ export function DatasetsPanel({
   onClearFilter,
 }: {
   ids: string[]
-  /** The market the datasets belong to, which places each under its category. */
   scope: Scope
   description?: ReactNode
-  /** Chosen in the sheet, without leaving the lab. */
   onApply: (ids: string[], filter: FieldFilterState | null) => void
-  /** On to the Data Explorer with what the sheet holds, for the filters it has no room for. */
   onExplore: (ids: string[], filter: FieldFilterState | null) => void
   onRemove: (ids: string[]) => void
-  /** The Data Explorer's filter the datasets were chosen under, which narrows their fields. */
   filter: FieldFilterState | null | undefined
   onClearFilter: () => void
 }) {
@@ -216,7 +204,6 @@ function DatasetsSheet({
 }) {
   const [datasetIds, setDatasetIds] = useState(ids)
   const [narrowed, setNarrowed] = useState<FieldFilterState>(filter ?? {})
-  // `null` when nothing narrows, as the Data Explorer hands a filter back.
   const kept = () => labFilter(narrowed)
   return (
     <Sheet
@@ -263,7 +250,6 @@ export function SettingsPanel({
   error,
 }: {
   draft: LabDraft
-  /** What the task runs while the Simulations box is empty. */
   suggested?: number | null
   set: (change: Partial<LabDraft>) => void
   vector: string[]
@@ -277,11 +263,8 @@ export function SettingsPanel({
   const cores = useCores(draft.cores)
   const typed = decaysOf(draft.decays)
   const held = typed?.length === 1 ? typed[0] : undefined
-  // Open on arrival when Advanced holds what the presets can't show.
   const [advanced] = useState(() => held === undefined || !decays.includes(held))
   const showVector = (plan?.fields.vector ?? 0) > 0 || (plan?.leftOut.vector ?? 0) > 0
-  // BRAIN's own legal list for this market, which is wider than the four a lab searches by
-  // default — picking any of them is what tells the lab to search those instead.
   const { neutralizations } = useScopeOptions({
     instrumentType: 'EQUITY',
     region: draft.region,
@@ -304,7 +287,6 @@ export function SettingsPanel({
             <Segmented
               label="Decay"
               items={decays.map((v) => ({ value: v, label: v }))}
-              // None lit while Advanced holds several, or one that isn't a preset.
               value={held ?? -1}
               onChange={(decay) => set({ decays: String(decay) })}
             />

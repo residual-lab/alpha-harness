@@ -1,6 +1,3 @@
-/** Tools: every tool, two by two, in the same cards as Research Labs so the two group
- *  screens read as one pattern. */
-
 import { Link } from '@tanstack/react-router'
 import {
   ClipboardPasteIcon,
@@ -20,18 +17,15 @@ const ICONS: Record<(typeof TOOL_TABS)[number]['tab'], LucideIcon> = {
   'paste-alphas': ClipboardPasteIcon,
 }
 
-/** What each one is for, since a name alone does not say when to reach for it. */
 const ABOUT: Record<(typeof TOOL_TABS)[number]['tab'], string> = {
   'settings-sampler': 'Sweep one Alpha across Simulation Settings to find where it works best.',
   'correlation-breaker': 'Re-shape an Alpha that is already in the Production Pool.',
   'fields-sampler':
     "Swap one Alpha's data fields for others, one at a time, and grow from every swap that passes.",
   'paste-alphas':
-    'Simulate the Alphas an LLM wrote, each at its own Simulation Settings, and copy their results back.',
+    'Paste or upload Alphas in any layout: AI reads them out, and what the text leaves unset is explored.',
 }
 
-/** Each tool's own search params. Both take one and default it to nothing, and a `Link`
- *  cannot infer that through the union of routes. */
 const SEARCH = {
   'settings-sampler': { alpha: undefined },
   'correlation-breaker': { alpha: undefined },

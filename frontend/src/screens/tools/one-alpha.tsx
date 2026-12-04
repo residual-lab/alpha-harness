@@ -1,13 +1,7 @@
-/**
- * What the Correlation Breaker and the Fields Sampler share: one Alpha, named by its ID, re-run
- * as variants at the settings it was judged on.
- */
-
 import { DASH } from '@/lib/format'
 import { alphaIdOf } from '@/screens/pool/api'
 import { Button, ErrorNotice, Field, Input, Metric, Notice, Panel } from '@/ui/kit'
 
-/** The settings every variant runs at, and cannot change. */
 export interface Held {
   region?: string | null
   delay?: number | null
@@ -26,14 +20,12 @@ const HELD = [
   { label: 'Truncation', of: (s: Held) => String(s.truncation ?? DASH) },
 ] as const
 
-/** The held settings, one boxed figure each, inside a grid that may carry more beside them. */
 export function HeldMetrics({ settings }: { settings: Held }) {
   return HELD.map((part) => (
     <Metric key={part.label} boxed size="sm" label={part.label} value={part.of(settings)} />
   ))
 }
 
-/** The Alpha ID box, and whatever reading that Alpha found wrong. */
 export function AlphaPanel({
   draft,
   setDraft,
@@ -47,7 +39,6 @@ export function AlphaPanel({
   error: unknown
   problems: readonly string[] | undefined
 }) {
-  // An expression pasted here reaches BRAIN as an Alpha ID and comes back "not found".
   const notAnId = draft.trim() !== '' && !/^[A-Za-z0-9]+$/.test(draft.trim())
   return (
     <Panel title="Alpha">

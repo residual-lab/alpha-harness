@@ -1,8 +1,3 @@
-/**
- * One Alpha, showing what BRAIN's own Alpha page shows and nothing more. Submission stays on
- * BRAIN: Submit opens the Alpha there.
- */
-
 import { useQuery } from '@tanstack/react-query'
 import { Link, useCanGoBack, useParams, useRouter } from '@tanstack/react-router'
 import { ArrowLeftIcon, ExternalLinkIcon } from 'lucide-react'
@@ -41,7 +36,6 @@ export function AlphaScreen() {
     retry: false,
   })
   const [stored, setStored] = useState(false)
-  // Back to wherever it was opened from; Alphas only when it was opened here directly.
   const canGoBack = useCanGoBack()
   const router = useRouter()
 
@@ -62,7 +56,6 @@ export function AlphaScreen() {
       {page.isError && (
         <>
           <ErrorNotice error={page.error} title={`Could not load ${alphaId}`} />
-          {/* This screen reads BRAIN; the vault's own copy still opens while BRAIN is away. */}
           <Button className="w-fit" variant="secondary" onClick={() => setStored(true)}>
             Show the stored copy
           </Button>
@@ -76,8 +69,6 @@ export function AlphaScreen() {
               {p}
             </Notice>
           ))}
-          {/* Keyed so moving to another Alpha remounts: a running correlation, the shown test
-              period and every open section belong to the Alpha they were opened on. */}
           <Body key={alphaId} alpha={page.data.alpha} />
         </>
       )}
@@ -85,7 +76,6 @@ export function AlphaScreen() {
   )
 }
 
-/** BRAIN's short names for an Alpha's status. */
 const STATUS: Record<string, { label: string; tone: Tone }> = {
   UNSUBMITTED: { label: 'UNSUB', tone: 'neutral' },
   SUBMITTED: { label: 'SUB', tone: 'neutral' },
@@ -94,7 +84,6 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
 }
 
 function Body({ alpha: a }: { alpha: AlphaInfo }) {
-  // An unsubmitted Alpha with a test period keeps it hidden until asked, as BRAIN does.
   const testControl = a.status === 'UNSUBMITTED' && Boolean(a.periods.test?.startDate)
   const [testShown, setTestShown] = useState(!testControl)
   const regionAgnostic = a.type === 'RA_PARENT'
@@ -102,7 +91,6 @@ function Body({ alpha: a }: { alpha: AlphaInfo }) {
   return (
     <>
       <Header alpha={a} hidingTest={hidingTest} onShowTest={() => setTestShown(true)} />
-      {/* Two columns, as BRAIN lays it out, once each is wide enough for the yearly table. */}
       <div className="@container">
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 @min-[80rem]:grid-cols-2">
           <div className="flex min-w-0 flex-col gap-4">
@@ -121,7 +109,6 @@ function Body({ alpha: a }: { alpha: AlphaInfo }) {
             )}
             <ChartPanel alpha={a} testShown={testShown} />
             {!hidingTest && (
-              // Keyed: showing or hiding the test period opens its sections on TEST or TRAIN.
               <TestingStatus
                 key={String(testShown)}
                 alpha={a}
@@ -143,9 +130,6 @@ function Body({ alpha: a }: { alpha: AlphaInfo }) {
             {!regionAgnostic && !hidingTest && a.stage === 'IS' && (
               <PerformanceComparison alpha={a} />
             )}
-            {/* Both, so the draft resets on a save *and* on a sibling: batch children share a
-              dateModified to the second, and a stale draft would save one Alpha's name onto
-              another. */}
             <PropertiesPanel key={`${a.alphaId}:${a.dateModified ?? ''}`} alpha={a} />
             {regionAgnostic && <RegionalChildren alpha={a} />}
           </div>
@@ -199,7 +183,6 @@ function Header({
                 disabled={!unsubmitted || failing || quick}
               />
             )}
-            {/* Not ready to submit, it still opens on BRAIN: only the invitation changes. */}
             {unsubmitted && !failing && !quick && !hidingTest ? (
               <Button
                 size="sm"
@@ -247,7 +230,6 @@ function CodePanel({ alpha: a }: { alpha: AlphaInfo }) {
   )
 }
 
-/** BRAIN's Performance series, the choices of its Chart. */
 const SERIES: { value: RecordsetName; label: string }[] = [
   { value: 'pnl', label: 'PnL' },
   { value: 'sharpe', label: 'Sharpe' },

@@ -1,8 +1,3 @@
-/**
- * The assistant: providers, keys and their daily budgets, the prompts it sends, and the chat.
- * Bodies are snake_case only. Keys never come back — only `hint`.
- */
-
 import type { components } from '@/api/generated'
 import { ApiError, http, qs } from '@/api/http'
 import type { ScopeBody } from '@/api/types'
@@ -21,7 +16,6 @@ export interface AddKeyRequest {
   key: string
   label?: string | null
   provider?: string
-  /** Daily request ceiling. The backend refuses a paid provider's key without one. */
   daily_limit?: number | null
 }
 
@@ -32,9 +26,7 @@ export interface SetModelRequest {
   model: string
   requests_per_minute: number
   requests_per_day: number
-  /** IANA time zone whose midnight starts the provider's new day for this model. */
   reset_timezone: string
-  /** Most tokens one Power Pool prompt may use; null for the default. */
   max_prompt_tokens: number | null
 }
 
@@ -78,20 +70,14 @@ export type ChatReply = Omit<Schemas['ChatReply'], 'picks'> & { picks: ChatPick[
 export const llm = {
   providers: () => http.get<LLMProvidersResponse>('/api/llm/providers'),
   models: () => http.get<LLMModels>('/api/llm/models'),
-  /** Sets a model up, or changes its limits. 400 llm_error when the id is another provider's. */
   setModel: (body: SetModelRequest) => http.put<LLMModel>('/api/llm/models', body),
-  /** Query parameters, because model ids carry slashes. */
   removeModel: (provider: string, model: string) =>
     http.del<void>(`/api/llm/models${qs({ provider, model })}`),
-  /** Asked live of the provider's first enabled Key. */
   offered: (provider: string) =>
     http.get<OfferedModels>(`/api/llm/providers/${encodeURIComponent(provider)}/models`),
   keys: () => http.get<LLMKeyStatus>('/api/llm/keys'),
-  /** 400 llm_error for a duplicate key. */
   addKey: (body: AddKeyRequest) => http.post<LLMKey>('/api/llm/keys', body),
   setEnabled: (id: number, enabled: boolean, dailyLimit?: number | null) =>
-    // snake_case, like every other body here: the backend reads `daily_limit` and silently
-    // ignores anything else, so a camelCase key would arrive as "no cap given".
     http.put<LLMKey>(`/api/llm/keys/${id}`, {
       enabled,
       daily_limit: dailyLimit ?? undefined,
@@ -106,14 +92,11 @@ export const llm = {
 export const chat = {
   options: () => http.get<ChatOptions>('/api/chat/options'),
   threads: (limit = 30) => http.get<ChatThreadSummary[]>(`/api/chat/threads${qs({ limit })}`),
-  /** 404 no_such_thread. */
   thread: (id: number) => http.get<ChatThread>(`/api/chat/threads/${id}`),
   deleteThread: (id: number) => http.del<void>(`/api/chat/threads/${id}`),
-  /** Spends one assistant request. An undownloaded scope fails with a plain 500. */
   say: (body: ChatSayRequest) => http.post<ChatReply>('/api/chat', body),
 }
 
-/** The extra facts a 429 llm_budget_exhausted carries: when to retry, and what is left. */
 export function budgetDetail(error: unknown): string | null {
   if (!(error instanceof ApiError) || error.code !== 'llm_budget_exhausted') return null
   const keys = (error.body['keys'] ?? []) as { dailyRemaining?: number }[]

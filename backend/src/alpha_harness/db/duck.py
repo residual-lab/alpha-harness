@@ -29,7 +29,6 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-# One row per field per (instrumentType, region, delay, universe).
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS data_field (
     field_id          VARCHAR NOT NULL,
@@ -283,7 +282,6 @@ ALPHA_COLUMNS = (
     "brain",
 )
 
-#: Written only with an Alpha that has a ``train`` block (see ``AlphaVault.save_alphas``).
 TRAIN_COLUMNS = (
     "train_sharpe",
     "train_fitness",
@@ -301,11 +299,6 @@ _KEYS = {
     "alpha_pnl": ("alpha_id", "date"),
 }
 
-#: Writes go through Arrow rather than SQL parameter binding, which was the bottleneck on
-#: large batches by three orders of magnitude. Each column's Arrow type follows its DuckDB
-#: type, read off the schema when the catalog opens, rather than inferred: a column that
-#: happens to be all NULL in one batch would otherwise infer as Arrow's null type and fail to
-#: insert into a typed column.
 _ARROW: dict[str, pa.DataType] = {
     "VARCHAR": pa.string(),
     "DOUBLE": pa.float64(),
@@ -314,7 +307,6 @@ _ARROW: dict[str, pa.DataType] = {
     "TIMESTAMP": pa.timestamp("us", tz="UTC"),
 }
 
-#: The relation a bulk load is registered as while its statements read from it.
 _INCOMING = "_incoming"
 
 
@@ -342,8 +334,6 @@ def _upsert_sql(
     return insert + f"DO UPDATE SET {updates}"
 
 
-#: Restored after a rebuild: ``CREATE TABLE ... AS SELECT`` copies types but not
-#: nullability, and DuckDB has no ``CREATE TABLE (LIKE ...)`` to copy the schema with.
 _FIELD_NOT_NULL = ("field_id", "instrument_type", "region", "delay", "universe")
 
 
@@ -367,13 +357,9 @@ class CatalogUnusableError(RuntimeError):
     """
 
 
-#: The share of the machine's memory the catalog may hold, and the share DuckDB takes unasked.
 MEMORY_SHARE = 0.25
 DUCKDB_DEFAULT_SHARE = 0.8
-#: What DuckDB's error says, whatever its type, when the write-ahead log will not replay.
 WAL_UNREPLAYABLE = "Failure while replaying WAL"
-#: What DuckDB's fatal error says when a table's key index has lost track of its rows. Every
-#: write to those rows then fails the same way, so the table is rebuilt (:meth:`Catalog.upsert`).
 INDEX_DESYNC = "Failed to delete all rows from index"
 
 
@@ -417,27 +403,16 @@ class Catalog:
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        #: Only mints cursors, under :attr:`_mint`. DuckDB's rule is a cursor per thread,
-        #: never one connection object shared between threads.
         self._root: duckdb.DuckDBPyConnection | None = None
         self._mint = threading.Lock()
-        #: The one cursor writes run on, under :attr:`_lock`.
         self._writer: duckdb.DuckDBPyConnection | None = None
         self._lock = asyncio.Lock()
-        #: Clear while the catalog reopens after a fatal error, so no read starts on a
-        #: connection about to close.
         self._steady = asyncio.Event()
         self._steady.set()
-        #: Bumped as each write finishes, so what was worked out from a read can tell when it
-        #: has gone stale without reading again.
         self.revision = 0
-        #: Reads in flight. Futures rather than a count: a cancelled caller does not stop
-        #: its thread, and ``close`` must wait for the thread, not the caller.
         self._reads: set[asyncio.Future[Any]] = set()
         self._closing = False
-        #: Whether full-text search is available; see :func:`_load_fts`.
         self.fts = False
-        #: Table -> column -> Arrow type, read off the schema on open; see :data:`_ARROW`.
         self._types: dict[str, dict[str, pa.DataType]] = {}
 
     async def open(self) -> None:
@@ -450,33 +425,18 @@ class Catalog:
         except duckdb.Error as exc:
             if WAL_UNREPLAYABLE not in str(exc):
                 raise
-            # A write-ahead log DuckDB cannot replay keeps the catalog shut on every start.
-            # What it holds is all re-downloadable, so it is set aside, kept for a look, and
-            # the catalog opens as it was last checkpointed.
             wal = self.path.with_name(f"{self.path.name}.wal")
             aside = wal.with_name(f"{wal.name}.unreplayable-{time.strftime('%Y%m%d%H%M%S')}")
             wal.rename(aside)
             log.warning("catalog.wal_set_aside", path=str(aside), error=str(exc)[:500])
             root = self._connect()
-        # DuckDB's zone otherwise defaults to the machine's, shifting every stored time by the
-        # local offset. GLOBAL, so read cursors get it too. Never as a ``connect`` option: that
-        # makes DuckDB download its time zone extension before loading the one built in, and
-        # where the download is blocked the catalog does not open at all.
         root.execute("SET GLOBAL TimeZone = 'UTC'")
-        # DuckDB keeps what it reads up to 80% of the machine's memory, which on a long run
-        # reads as a leak. Scaled from its own figure, in its own unit, so nothing here has to
-        # measure the machine; reset first so a reopen does not shrink it twice.
         root.execute("RESET GLOBAL memory_limit")
         row = root.execute("SELECT current_setting('memory_limit')").fetchone()
         if row is not None:
             amount, unit = str(row[0]).split()
             share = float(amount) * MEMORY_SHARE / DUCKDB_DEFAULT_SHARE
             root.execute(f"SET GLOBAL memory_limit = '{share:.1f} {unit}'")
-        # DuckDB's allocator on Linux hands back a thread's freed memory only past a 128 MiB
-        # peak, so sorting 2,000 series left 300 MB behind, measured; at zero it does after
-        # every task, at no cost measured. Windows builds use the system's, which gave it back
-        # unasked. Not ``allocator_background_threads``: any other DuckDB connection opening or
-        # closing switches that off for the whole process.
         root.execute("SET GLOBAL allocator_flush_threshold = '0 MiB'")
         root.execute(SCHEMA)
         for table, column, kind in root.execute(
@@ -492,8 +452,6 @@ class Catalog:
         try:
             return duckdb.connect(str(self.path))
         except duckdb.IOException as exc:
-            # DuckDB is single-writer, so a second backend is the likely cause. The raw
-            # exception is a wall of text ending in a URL; say the useful thing instead.
             if "lock" not in str(exc).lower():
                 raise
             raise CatalogLockedError(self.path, str(exc)) from exc
@@ -536,7 +494,6 @@ class Catalog:
             if writer is not None:
                 writer.close()
         finally:
-            # Whatever the cursor did: an instance left open is the one a reopen would get back.
             if root is not None:
                 root.close()
 
@@ -555,9 +512,6 @@ class Catalog:
                     await work
                 raise
             except duckdb.FatalException as exc:
-                # DuckDB refuses everything after a fatal error until the database is opened
-                # again, so it is reopened here: one failed write must not fail every later one.
-                # Reads still running hold cursors of the connection being closed.
                 self._steady.clear()
                 try:
                     await asyncio.gather(*self._reads, return_exceptions=True)
@@ -583,13 +537,10 @@ class Catalog:
         kept = f"{table}__kept"
         key = ", ".join(_KEYS[table])
         with _transaction(conn):
-            # Every name is a module constant: a table in _KEYS and its key columns.
             copy = f"CREATE OR REPLACE TABLE {kept} AS SELECT DISTINCT ON ({key}) * FROM {table}"  # noqa: S608
             conn.execute(copy)
             conn.execute(f"DROP TABLE {table}")
             conn.execute(SCHEMA)
-            # Only the columns both tables have: one the old table still carried has nowhere
-            # to go, and naming it fails the whole repair.
             listed = (
                 "SELECT column_name FROM duckdb_columns() "
                 "WHERE schema_name = 'main' AND table_name = ? ORDER BY column_index"
@@ -614,8 +565,6 @@ class Catalog:
             if self._root is None:
                 raise RuntimeError("Catalog is not open; call await catalog.open() first")
             return self._root.cursor()
-
-    # -- reads -----------------------------------------------------------
 
     async def query(self, sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
         """Run a read query and return rows as dicts. Does not wait for writes."""
@@ -650,8 +599,6 @@ class Catalog:
             return None
         return next(iter(rows[0].values()))
 
-    # -- writes ----------------------------------------------------------
-
     async def upsert(
         self,
         table: str,
@@ -669,7 +616,6 @@ class Catalog:
         """
         if not rows:
             return 0
-        # Built before the lock: no writer waits on the conversion.
         batch = await asyncio.to_thread(self.to_arrow, table, columns, rows)
         statement = (_upsert_sql(table, columns, overwrite=overwrite, keep=keep), [])
         try:
@@ -677,9 +623,6 @@ class Catalog:
         except CatalogUnusableError as exc:
             if INDEX_DESYNC not in str(exc):
                 raise
-            # Reported on a live vault: DuckDB's index for the table no longer matched its
-            # rows, and every save of those Alphas failed the whole catalog. Rebuilt from its
-            # own rows, the index is whole again, and the write is tried once more.
             log.warning("catalog.index_rebuilt", table=table, error=str(exc)[:300])
             await self._locked(self._rebuild_sync, table)
             await self._locked(self._load, batch, statement)

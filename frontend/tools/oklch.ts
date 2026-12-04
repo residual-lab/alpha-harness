@@ -1,12 +1,3 @@
-/**
- * Offline generator for the token system (DESIGN.md → Colour): the operator ramps, built in
- * OKLCH and kept inside the sRGB gamut.
- *
- * The palette in `src/index.css` was generated here and is pasted in, so nothing at runtime
- * imports this: it lives in `tools/` beside the codegen, and `tsconfig.node.json` type-checks
- * it. Reach for it when adding a hue to the operator ramps.
- */
-
 export type Oklch = { l: number; c: number; h: number }
 type Triple = [number, number, number]
 
@@ -30,12 +21,10 @@ function linearOf(color: Oklch): Triple {
 
 const encode = (v: number) => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)
 
-/** Gamma-encoded sRGB, unclamped, so an out-of-gamut colour shows up outside 0–1. */
 export const srgb = (color: Oklch): Triple => linearOf(color).map(encode) as Triple
 
 export const inGamut = (color: Oklch) => srgb(color).every((v) => v >= -1e-6 && v <= 1 + 1e-6)
 
-/** The largest in-gamut chroma at this lightness and hue. */
 export function maxChroma(l: number, h: number): number {
   let [lo, hi] = [0, 0.4]
   for (let i = 0; i < 32; i++) {
@@ -45,8 +34,6 @@ export function maxChroma(l: number, h: number): number {
   }
   return lo
 }
-
-// ── Palette ─────────────────────────────────────────────────────────────────────────────
 
 export const STOPS = [
   '050',
@@ -63,8 +50,6 @@ export const STOPS = [
 ] as const
 export const LIGHTNESS = [0.98, 0.94, 0.88, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.12] as const
 
-/** Hue, the chroma a stop at L 0.55 would ask for before the gamut clamp, and the one stop
- *  of its scale the sheet uses. */
 export const HUES: Record<string, [hue: number, peak: number, stop: (typeof STOPS)[number]]> = {
   neutral: [262, 0.012, '600'],
   lavender: [276, 0.16, '300'],
@@ -77,21 +62,16 @@ export const HUES: Record<string, [hue: number, peak: number, stop: (typeof STOP
 }
 
 const MID = 0.55
-const SPAN = 0.43 // MID to either end of the scale
-const DRIFT = 8 // degrees at the ends
-const COOL = 264 // shadows lean blue
-const WARM = 80 // highlights lean amber
+const SPAN = 0.43
+const DRIFT = 8
+const COOL = 264
+const WARM = 80
 
-/** Rotate `h` toward `target` by at most `max` degrees, the short way round. */
 function toward(h: number, target: number, max: number): number {
   const d = ((target - h + 540) % 360) - 180
   return (h + Math.sign(d) * Math.min(Math.abs(d), max) + 360) % 360
 }
 
-/**
- * One tone of a hue: chroma follows a bell curve around L 0.55 and stays at 95% of the sRGB
- * boundary, so no stop clips; the hue drifts cooler in shadows and warmer in highlights.
- */
 export function tone(l: number, [hue, peak]: [number, number]): Oklch {
   const t = (l - MID) / SPAN
   const h = Number(toward(hue, t < 0 ? COOL : WARM, DRIFT * Math.min(1, Math.abs(t))).toFixed(1))
@@ -100,11 +80,9 @@ export function tone(l: number, [hue, peak]: [number, number]): Oklch {
   return { l, c, h }
 }
 
-/** Shortest numerals, as Biome writes them, so the formatted sheet still equals the generator. */
 export const css = ({ l, c, h }: Oklch) =>
   `oklch(${Number(l.toFixed(2))} ${Number(c.toFixed(3))} ${Number(h.toFixed(1))})`
 
-/** DESIGN.md colours, verbatim: the spec is the source of truth, so these are not generated. */
 export const SPEC: Record<string, string> = {
   primary: '#5e6ad2',
   'on-primary': '#ffffff',
@@ -130,7 +108,6 @@ export const SPEC: Record<string, string> = {
   'status-idle': '#34343a',
 }
 
-/** Every Tier 1 primitive, name → value, in declaration order. */
 export function primitives(): [string, string][] {
   const out: [string, string][] = [
     ['white', 'oklch(1 0 0)'],

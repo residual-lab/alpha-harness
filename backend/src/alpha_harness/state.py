@@ -49,17 +49,11 @@ from .vault.store import AlphaVault
 
 log = structlog.get_logger(__name__)
 
-#: How far back startup looks for finished Alphas the vault missed. Older ones reach it
-#: through Sync from BRAIN.
 RECAPTURE_WINDOW = timedelta(days=3)
 
-#: Least time between asking BRAIN whether a refused session is usable again.
 SESSION_CHECK_SECONDS = 60.0
-#: How often the session is looked at while the connection is open.
 SESSION_WATCH_SECONDS = 60.0
-#: A closed connection is probed after this, doubling up to the cap while it stays closed.
 PROBE_FIRST_SECONDS, PROBE_MAX_SECONDS = 5.0, 60.0
-#: Least time between silent sign-ins; a failed one spends BRAIN's lockout budget.
 LOGIN_RETRY_SECONDS = 3600.0
 
 
@@ -128,55 +122,37 @@ class AppState:
         self._first_sync_lock = asyncio.Lock()
         self._last_session_check = float("-inf")
         self._last_login_attempt = float("-inf")
-        #: Set when startup could not read the saved session: BRAIN or the network was down.
         self._restore_pending = False
 
-    # -- lifecycle -------------------------------------------------------
-
     async def startup(self) -> None:
-        # The catalog's single-writer lock is this process's claim on the data directory, so it
-        # comes first: a second backend must fail here, before it backs up or migrates.
         await self.catalog.open()
         await asyncio.to_thread(snapshot, self.settings.sqlite_path, updates.current())
         await self.db.create_all()
         preferences.apply(self, await preferences.load(self.db))
         await self.models.load()
-        # A catalog downloaded before the search index existed still has none; building it
-        # costs a couple of seconds and nothing else depends on it, so it must not block.
         if not await search.ready(self.catalog):
             spawn(search.build(self.catalog), name="catalog-fts-index")
-        # Same shape: an Alpha whose series was stored before After-Cost Sharpe existed has none,
-        # and it is worked out from that series rather than downloaded again.
         spawn(self.alphas.rebuild_after_cost_sharpe(), name="vault-after-cost-sharpe")
 
-        # Reuse a cached session before anything else; a restart should not cost a
-        # proof-of-work solve or count against the sign-in lockout budget.
         try:
             session = await self.auth.restore()
             if session.authenticated:
                 log.info("startup.session_restored", user_id=session.user_id)
-                # Batching needs MULTI_SIMULATION; without it every batch is one run.
                 self.engine.configure_from_permissions(session.permissions)
         except Exception:
             log.warning("startup.session_restore_failed", exc_info=True)
             self._restore_pending = True
 
-        # Not caught: dispatching new work on top of an unreconciled queue is how orphans
-        # and double sends start, so a failure here stops startup and says why.
         await self.tracker.reconcile()
 
-        # A sync killed with the process would otherwise report RUNNING forever.
         try:
             await self.sync.reset_interrupted()
             await self._replay_last_sync()
         except Exception:
             log.warning("startup.sync_reset_failed", exc_info=True)
-        # After the reset, or a sync killed with the last process would read as one running. A
-        # restored session never passes through sign-in, where the first sync otherwise starts.
         if self.auth.session.authenticated:
             spawn(self.first_sync(), name="catalog-first-sync")
 
-        # A capture in flight when we last stopped died with the process; retry those.
         try:
             await self._recapture()
         except Exception:
@@ -252,9 +228,7 @@ class AppState:
                         await self.hub.broadcast(TOPIC_SESSION, restored.to_dict())
                         spawn(self.first_sync(), name="catalog-first-sync")
             except BrainError as exc:
-                # BRAIN or the network still down: the next minute tries again.
                 log.info("session.watch_unreachable", error=str(exc))
-            # One failed check must not end renewal for the rest of the process.
             except Exception:
                 log.exception("session.watch_failed")
 
@@ -267,7 +241,6 @@ class AppState:
         elif link.state == Link.SIGNED_OUT:
             await self.renew_session()
         elif link.state == Link.VERIFYING and link.inquiry:
-            # Finished in the browser while nothing here was asking: closing it is all it takes.
             info = await self.auth.verify(link.inquiry)
             if info.authenticated:
                 self.engine.configure_from_permissions(info.permissions)
@@ -279,7 +252,6 @@ class AppState:
         starter market first, so the Dashboard's first step needs no trip to Sync. Spawned, so
         it never holds up a sign-in, and as background work it stands down while BRAIN cannot
         be asked; a sync that fails says why on the Sync screen, like one started there."""
-        # Two sign-in paths can finish together; the second must find the first one's sync.
         async with self._first_sync_lock:
             if not await self.sync.first_wanted():
                 return
@@ -287,7 +259,6 @@ class AppState:
                 await self.metadata.cached_settings_schema()
                 or await self.metadata.refresh_metadata()
             )
-            # Region ALL is a download of its own, started only from the Sync screen.
             targets = [t for t in offered_markets(schema) if t.region != REGION_AGNOSTIC_REGION]
             if targets:
                 log.info("sync.first_started", markets=len(targets))
@@ -321,19 +292,13 @@ class AppState:
             if now - self._last_login_attempt < LOGIN_RETRY_SECONDS:
                 return False
             if self.auth.session.inquiry:
-                # An identity check only the person can finish. A silent sign-in would start
-                # yet another, and each spends BRAIN's lockout budget: hourly, that locked an
-                # account out without anyone signing in.
                 return False
             if not await self.auth.can_sign_in_silently():
                 return False
-            # Set only for a sign-in BRAIN may have answered: the hour exists to protect the
-            # lockout budget, and a request that never arrived spent none of it.
             previous, self._last_login_attempt = self._last_login_attempt, now
             try:
                 info = await self.auth.login(silent=True)
                 if info.authenticated:
-                    # A sign-in that worked spent none of the lockout budget.
                     self._last_login_attempt = float("-inf")
                     self.engine.configure_from_permissions(info.permissions)
                 await self.hub.broadcast(TOPIC_SESSION, info.to_dict())
@@ -356,7 +321,6 @@ class AppState:
         await self.optimizer.stop()
         await self.engine.stop()
         await self.tracker.stop()
-        # Detached work reads and writes the stores closed below, so it goes first.
         await cancel_background()
         await self.backfill.stop()
         await self.sync.shutdown()

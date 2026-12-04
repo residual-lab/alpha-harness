@@ -46,13 +46,9 @@ class SessionInfo:
     permissions: list[str] = field(default_factory=list)
     expires_at: float | None = None
     verification_url: str | None = None
-    #: The Persona inquiry of a pending verification; closed by :meth:`Authenticator.verify`.
     inquiry: str | None = None
     detail: str | None = None
-    #: BRAIN refused the login itself (wrong password, throttled, locked), so trying the same
-    #: one again can only spend the lockout budget. A rejected captcha is not a refusal.
     refused: bool = False
-    #: The identity check expired unfinished: a new one has to be started.
     verification_expired: bool = False
 
     @property
@@ -66,7 +62,6 @@ class SessionInfo:
         return max(0, round(self.expires_at - time.time()))
 
     def to_dict(self) -> dict[str, Any]:
-        # The countdown, not the moment: the page's clock need not agree with this one.
         return camel_dict(self, exclude=("refused", "expires_at")) | {
             "canMultiSimulate": self.can_multi_simulate,
             "expiresInSeconds": self.expires_in_seconds,
@@ -108,8 +103,6 @@ class Authenticator:
         try:
             state = await self.endpoints.get_auth()
         except BrainVerificationRequired as exc:
-            # The session exists but needs a browser check. Keep the cookies: clearing them
-            # here would force a full sign-in after the user had already verified.
             return _needs_verification(exc)
         if state is None or state.user_id is None:
             log.info("brain.session.expired")
@@ -132,11 +125,9 @@ class Authenticator:
         try:
             state = await self.endpoints.authenticate(email, password, captcha=solution.encode())
         except BrainVerificationRequired as exc:
-            # Not a credential failure. The user must finish this in a browser.
             log.warning("brain.auth.verification_required", inquiry=exc.inquiry)
             return _needs_verification(exc)
         except BrainError as exc:
-            # 400/401/403/429 carry ``detail`` (or ``captcha``); show the platform's words.
             body = exc.body if isinstance(exc.body, dict) else {}
             detail = body.get("detail")
             if exc.status not in (400, 401, 403, 429) or not (detail or body.get("captcha")):
@@ -178,8 +169,6 @@ class Authenticator:
             return _needs_verification(exc)
         except BrainError as exc:
             if exc.detail == INQUIRY_INCOMPLETE_DETAIL:
-                # A full sign-in would mint a replacement inquiry and strand the one the
-                # person is part-way through in their browser.
                 log.info("brain.auth.verification_unfinished", inquiry=inquiry)
                 return _verification_pending(
                     inquiry,
@@ -189,8 +178,6 @@ class Authenticator:
                         "at the verification link, then sign in here again."
                     ),
                 )
-            # Without the detail, the fall-through to a full sign-in reads as an
-            # unexplained sign-in loop.
             log.warning(
                 "brain.auth.verification_lost",
                 status=exc.status,
@@ -199,8 +186,6 @@ class Authenticator:
                 body=exc.body,
             )
             if exc.status == 410:
-                # Persona expired it unfinished. Asking again cannot succeed, and keeping it held
-                # the screen on "Waiting for BRAIN" until the person signed out and in again.
                 self.endpoints.client.connection.move(
                     Link.VERIFYING_EXPIRED, "The identity check expired before it was finished."
                 )

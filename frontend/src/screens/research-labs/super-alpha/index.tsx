@@ -1,6 +1,3 @@
-/** Super Alpha Lab: SuperAlphas built from your own submitted Alphas, every pairing in one task.
- *  The built-in selections and combos sit beside the user's own, kept on this computer. */
-
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { useState } from 'react'
@@ -60,11 +57,9 @@ interface Own {
 interface Recipes {
   selections: Own[]
   combos: Own[]
-  /** Unticked, by `builtin:{name}` or `custom:{id}`; everything else runs. */
   off: string[]
 }
 
-/** The user's own selections and combos, and which of every one are left out. */
 const useRecipes = create<Recipes>()(
   persist((): Recipes => ({ selections: [], combos: [], off: [] }), {
     name: 'alpha-harness-super-lab',
@@ -109,7 +104,6 @@ function toggle(key: string) {
   }))
 }
 
-/** What a task crosses of one kind: the built-in ones and the user's own, as ticked. */
 function chosen(builtins: Schemas['Recipe'][], own: Own[], off: string[]) {
   return [
     ...builtins.filter((r) => !off.includes(`builtin:${r.name}`)),
@@ -119,8 +113,6 @@ function chosen(builtins: Schemas['Recipe'][], own: Own[], off: string[]) {
   ]
 }
 
-/** Why a list cannot run as ticked, or `null`: BRAIN needs both halves, and results are named
- *  for them, so a blank one or two of one name would read as one. */
 function problemOf(kind: Kind, list: { name: string; code: string }[]) {
   const word = SINGULAR[kind].toLowerCase()
   if (list.length === 0) return `Tick at least one ${word}.`
@@ -139,10 +131,8 @@ export function SuperAlphaLabScreen() {
   const [cores, setCores] = useState(3)
   const recipes = useRecipes()
   const kept = useKeptRecipes()
-  /** The selection just written from the panel's lead, focused so it is seen below the rest. */
   const [fresh, setFresh] = useState<string | null>(null)
 
-  // BRAIN's own list for the market; Subindustry first where it has one, as most Alphas use it.
   const neutralization = options.neutralizations.some((n) => n.value === picked)
     ? picked
     : (options.neutralizations.find((n) => n.value === 'SUBINDUSTRY')?.value ??
@@ -329,7 +319,6 @@ function RecipeList({
   kind: Kind
   builtins: Schemas['Recipe'][]
   recipes: Recipes
-  /** An own one just added from elsewhere on the screen, to focus. */
   fresh?: string | null
 }) {
   const own = recipes[kind]

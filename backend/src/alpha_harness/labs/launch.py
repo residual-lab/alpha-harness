@@ -25,6 +25,7 @@ from .params import (
     CORRELATION_BREAKER,
     FIELDS_SAMPLER,
     GA_SAMPLER,
+    LLM_REMIX_LAB,
     PASTE_ALPHAS,
     POWER_POOL_SAMPLER,
     SEARCH_SAMPLER,
@@ -44,25 +45,20 @@ if TYPE_CHECKING:
 
 OPERATORS_UNREAD = "Your BRAIN operators could not be read. Sign in again, then reload."
 NO_SIMULATIONS = "Assign the simulations for this task."
-#: Nothing is searched on a neutralization nobody chose, so an empty choice is refused.
 NO_NEUTRALIZATION = "Choose at least one Neutralization."
-#: Alphas a preview shows.
 SAMPLE_SIZE = 5
-#: What each lab's task names start with, and the objective its trials are scored on.
 _TASKS: dict[str, tuple[str, str]] = {
     SEARCH_SAMPLER: ("search", "train_sharpe"),
     TEMPLATE_SAMPLER: ("template", "train_sharpe"),
     GA_SAMPLER: ("evolution", "train_fitness"),
     POWER_POOL_SAMPLER: ("power-pool", "sharpe"),
+    LLM_REMIX_LAB: ("remix", "sharpe"),
     SETTINGS_SAMPLER: ("settings-sampler", "sharpe"),
     CORRELATION_BREAKER: ("correlation-breaker", "sharpe"),
     FIELDS_SAMPLER: ("fields-sampler", "sharpe"),
     SUPER_LAB: ("super-alpha", "sharpe"),
     PASTE_ALPHAS: ("paste-alphas", "sharpe"),
 }
-
-
-# --- wire shapes every lab's responses share ------------------------------------------
 
 
 class OperatorsRead(Out):
@@ -97,9 +93,6 @@ def operators_read(operators: list[dict[str, Any]]) -> OperatorsRead:
 def field_counts(fields: dict[str, str]) -> FieldCounts:
     matrix = sum(1 for t in fields.values() if t == "MATRIX")
     return FieldCounts(total=len(fields), matrix=matrix, vector=len(fields) - matrix)
-
-
-# --- what the account and the market allow --------------------------------------------
 
 
 async def account_operators(state: Any, *, refresh: bool) -> list[dict[str, Any]]:
@@ -167,21 +160,14 @@ async def synced_universes(
 class SearchRequest(BaseModel):
     region: str
     delay: int = Field(ge=0, le=1)
-    #: The chosen market's universe; searched first, other universes join if they overlap.
     universe: str | None = None
-    #: Keeps the other downloaded universes of the market out.
     only_universe: bool = False
     dataset_ids: list[str] = Field(default_factory=list, max_length=200)
     vector_operators: list[str] = Field(default_factory=list)
-    #: What the lab searches. Empty is refused: see :data:`NO_NEUTRALIZATION`.
     neutralizations: list[str] = Field(default_factory=list, max_length=20)
-    #: One is held for every simulation; several are searched, like the neutralizations.
     decays: list[int] = Field(default_factory=lambda: [0], max_length=MAX_DECAY + 1)
     cores: int = Field(default=search.MAX_CORES, ge=1, le=search.MAX_CORES)
-    #: Needed to add a task; a preview ignores it.
     simulations: int = Field(default=0, ge=0, le=search.MAX_SIMULATIONS)
-    #: The Data Explorer's filter the datasets were chosen under: only the fields it shows are
-    #: searched. Its ordering and paging are the lab's own.
     field_filter: FieldFilter | None = None
 
 
@@ -290,9 +276,6 @@ async def market_for(body: SearchRequest, state: Any, need: tuple[str, ...] = ()
         "problems": problems,
         "warnings": warnings,
     }
-
-
-# --- a preview, and the task itself ---------------------------------------------------
 
 
 def preview_samples(

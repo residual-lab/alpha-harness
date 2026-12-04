@@ -24,7 +24,7 @@ import time
 from collections import Counter, deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, tzinfo
-from datetime import time as clock  # `time` is already the module, imported above
+from datetime import time as clock
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
@@ -43,7 +43,6 @@ if TYPE_CHECKING:
 log = structlog.get_logger(__name__)
 
 WINDOW_SECONDS = 60.0
-#: The usage row that counts a key's requests to every model, for its own daily cap.
 ALL_MODELS = "*"
 
 
@@ -65,7 +64,6 @@ def seconds_until_reset(tz: tzinfo, moment: datetime | None = None) -> float:
     """
     now = (moment or utcnow()).astimezone(tz)
     midnight = datetime.combine(now.date() + timedelta(days=1), clock.min, tzinfo=tz)
-    # In UTC: two times sharing a zone subtract as wall clocks, which ignores the change.
     return max(0.0, (midnight.astimezone(UTC) - now.astimezone(UTC)).total_seconds())
 
 
@@ -112,7 +110,6 @@ class Headroom:
     requests_this_minute: int
     requests_per_minute: int
     blocked_by: str | None = None
-    #: Seconds until the block clears. Large for a daily limit, small for a per-minute one.
     retry_after: float = 0.0
 
     @property
@@ -144,15 +141,8 @@ class Ledger:
     def __init__(self, db: Database) -> None:
         self.db = db
         self._windows: dict[tuple[int, str], Window] = {}
-        #: Daily counts, read through from the database on first use and kept in step
-        #: with it afterwards, so the hot path does not hit SQLite per check.
         self._daily: dict[tuple[int, str, str], int] = {}
-        #: Requests sent and not yet settled, per (key, model). They count against the day
-        #: until :meth:`record` makes it permanent, or callers at once could overrun a cap.
         self._in_flight: Counter[tuple[int, str]] = Counter()
-        #: (key, model id, day) pairs the provider has refused for the rest of the day. Kept
-        #: apart from the counts, which stay the requests actually sent. shortcut: lost on
-        #: restart, so the first request after one finds out again with a single 429.
         self._spent: set[tuple[int, str, str]] = set()
 
     def forget(self, key_id: int) -> None:
@@ -211,7 +201,6 @@ class Ledger:
             requests_per_minute=model.rpm,
         )
 
-        # Daily first: it is the one that cannot be waited out in any useful sense.
         if today >= daily:
             state.blocked_by = "requests_per_day"
             state.retry_after = model_reset(model)
@@ -241,8 +230,6 @@ class Ledger:
         spent, now_at = max(0, tokens), utcnow()
 
         def bump(model_id: str) -> Any:
-            # One atomic statement: calls finishing together otherwise read-then-write the
-            # same count and lose increments, and the day's first two collide inserting its row.
             return (
                 insert(KeyUsage)
                 .values(
@@ -272,8 +259,6 @@ class Ledger:
         for model_id, requests in counted.items():
             self._daily[(key_id, model_id, day)] = requests
 
-        # Yesterday's counts are not just stale, they are wrong to serve — drop them. Only
-        # this key's for this model: another provider serving the same id keeps its own clock.
         for cached in [
             k
             for k in self._daily

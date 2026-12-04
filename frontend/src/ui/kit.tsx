@@ -1,9 +1,3 @@
-/**
- * The small primitives every screen composes. Linear rules: surfaces carry hierarchy
- * (canvas → surface-1 panel → surface-2 row), hairlines divide, lavender marks interaction
- * only, profit/loss mark data only, and every figure uses `num`.
- */
-
 import { Checkbox as BaseCheckbox } from '@base-ui/react/checkbox'
 import { mergeProps } from '@base-ui/react/merge-props'
 import { Radio } from '@base-ui/react/radio'
@@ -28,8 +22,6 @@ import type { CheckResult } from '@/api/types'
 import { cn } from '@/lib/cn'
 import { type CORE_ORDER, isNum } from '@/lib/format'
 
-// ── Tone helpers: data colour comes from the value, never from decoration ──────────────
-
 export type Tone = 'neutral' | 'muted' | 'profit' | 'loss' | 'warn'
 
 export const TEXT_TONE: Record<Tone, string> = {
@@ -40,26 +32,14 @@ export const TEXT_TONE: Record<Tone, string> = {
   warn: 'text-status-warning',
 }
 
-/** Sign of money made or lost: a return, a PnL, a change to a portfolio. */
 export const signTone = (v: number | null | undefined): Tone =>
   v == null || v === 0 ? 'neutral' : v > 0 ? 'profit' : 'loss'
 
-/**
- * A diagnostic ratio judged against the cutoff BRAIN submits at rather than against zero: red
- * when negative (an inverted signal), green once it `meets` the cutoff, and plain between, since
- * a positive figure is not yet a good one. With no cutoff to meet, only red is earned.
- */
 export const cutoffTone = (v: number | null | undefined, meets = false): Tone =>
   v == null || Number.isNaN(v) ? 'neutral' : v < 0 ? 'loss' : meets ? 'profit' : 'neutral'
 
-/** The limits BRAIN's checks set one Alpha's figures, by check name (`LOW_SHARPE`, …). */
 export type Limits = Partial<Record<string, number>>
 
-/**
- * A core figure's tone: Returns by sign; Sharpe, Fitness and Turnover against the limits the
- * Alpha's own checks name, so with none known only a negative is called out; Margin, which BRAIN
- * checks against nothing, only when negative; Drawdown not at all.
- */
 export function figureTone(
   key: (typeof CORE_ORDER)[number],
   v: number | null | undefined,
@@ -78,7 +58,6 @@ export function figureTone(
       const floor = at('LOW_FITNESS')
       return cutoffTone(v, floor !== undefined && v >= floor)
     }
-    // A band rather than a floor: outside it the Alpha fails the check outright.
     case 'turnover': {
       const [low, high] = [at('LOW_TURNOVER'), at('HIGH_TURNOVER')]
       if ((low !== undefined && v < low) || (high !== undefined && v > high)) return 'loss'
@@ -91,12 +70,6 @@ export function figureTone(
   }
 }
 
-/**
- * One BRAIN submission check, coloured by what it says on its own: passed, unsettled, or
- * refused. ``PENDING`` is not green — nothing has been established yet — but it is not red
- * either, because BRAIN has not refused anything. Whether the Alpha as a whole counts as
- * submittable while a check is pending is a different question; see the Tasks results pane.
- */
 export const checkTone = (result: CheckResult | null | undefined): Tone =>
   result === 'PASS'
     ? 'profit'
@@ -106,9 +79,6 @@ export const checkTone = (result: CheckResult | null | undefined): Tone =>
         ? 'loss'
         : 'muted'
 
-// ── Layout ──────────────────────────────────────────────────────────────────────────────
-
-/** A screen's root: the canvas shows through the gaps as the gutter. */
 export function Page({ children, className }: { children: ReactNode; className?: string }) {
   return <div className={cn('flex min-w-0 flex-col gap-4 p-3 lg:p-4', className)}>{children}</div>
 }
@@ -122,8 +92,6 @@ export function PageHeader({
   title: ReactNode
   description?: ReactNode
   actions?: ReactNode
-  /** Stays at the top while the page scrolls, for a form whose buttons are up here and whose
-   *  last inputs are at the bottom. */
   sticky?: boolean
 }) {
   return (
@@ -156,7 +124,6 @@ export function Panel({
   className,
   bodyClassName,
 }: {
-  /** For a link that lands on this panel: `<Link hash={id}>`. */
   id?: string
   title?: ReactNode
   description?: ReactNode
@@ -193,12 +160,8 @@ export function Panel({
   )
 }
 
-/** Link text: lavender on dark, brightening to ink under the pointer. */
 export const LINK = 'text-link underline underline-offset-2 transition-colors hover:text-ink'
 
-// ── Actions ─────────────────────────────────────────────────────────────────────────────
-
-/** DESIGN.md button-primary…button-danger. */
 const BUTTON =
   'inline-flex shrink-0 items-center justify-center gap-1.5 font-medium whitespace-nowrap transition-colors select-none disabled:pointer-events-none disabled:bg-(--btn-disabled-bg) disabled:text-(--btn-disabled-text) aria-disabled:pointer-events-none aria-disabled:bg-(--btn-disabled-bg) aria-disabled:text-(--btn-disabled-text) [&_svg]:shrink-0'
 const BUTTON_VARIANT = {
@@ -211,7 +174,6 @@ const BUTTON_VARIANT = {
     'border border-hairline bg-surface-2 text-pnl-negative-text hover:border-(--btn-danger-border-hover) hover:bg-pnl-negative-tint active:border-pnl-negative',
 }
 const BUTTON_SIZE = {
-  // The input's height, so a button beside a field lines up with it, border or none.
   md: 'h-8 rounded-sm px-3 text-body [&_svg]:size-4',
   sm: 'h-7 rounded-sm px-2 text-body-compact [&_svg]:size-3.5',
   icon: 'size-8 rounded-sm [&_svg]:size-4',
@@ -222,7 +184,6 @@ type ButtonProps = ComponentProps<'button'> & {
   variant?: keyof typeof BUTTON_VARIANT
   size?: keyof typeof BUTTON_SIZE
   loading?: boolean | undefined
-  /** Render as another element with the button's look, e.g. `render={<a href={url} />}` or `render={<Link to="…" />}`. */
   render?: useRender.RenderProp
 }
 
@@ -245,8 +206,6 @@ export function Button({
     ref,
     props: mergeProps<'button'>(
       {
-        // A rendered link cannot be `disabled`: aria-disabled plus pointer-events-none stops the
-        // mouse, and dropping it out of the tab order stops Enter from following it anyway.
         type: render ? undefined : type,
         disabled: render ? undefined : inert,
         'aria-disabled': render && inert ? true : undefined,
@@ -263,8 +222,6 @@ export function Button({
     ),
   })
 }
-
-// ── Inputs ──────────────────────────────────────────────────────────────────────────────
 
 const FIELD =
   'w-full min-w-0 rounded-sm border border-(--field-border) hover:border-(--field-border-hover) focus-visible:border-(--field-border-hover) bg-surface-1 px-3 text-body text-ink placeholder:text-ink-subtle transition-colors disabled:border-(--field-border-disabled) disabled:text-(--field-text-disabled) aria-invalid:border-(--field-border-invalid)'
@@ -288,7 +245,6 @@ export function Field({
 }: {
   label: ReactNode
   hint?: ReactNode
-  /** Replaces the hint, inside the label so the control's name carries it; give the control `aria-invalid`. */
   error?: ReactNode
   children: ReactNode
   className?: string
@@ -313,7 +269,6 @@ function FieldNote({ hint, error }: { hint?: ReactNode; error?: ReactNode }) {
   )
 }
 
-/** A Field for a group of controls (chips, a min–max pair): a legend names the group, since a label may wrap only one control. */
 export function Fieldset({
   legend,
   hint,
@@ -336,14 +291,6 @@ export function Fieldset({
   )
 }
 
-/**
- * A tick box that belongs to this app. The browser's own control paints itself from the OS
- * theme and ignores every token in `DESIGN.md`, so this is Base UI's headless root wearing
- * the same field tokens the inputs and selects wear.
- *
- * The label is tied on with `htmlFor` rather than wrapped around: Base UI renders a button,
- * and a `<label>` with no input inside it labels nothing.
- */
 export function Checkbox({
   label,
   checked,
@@ -353,10 +300,8 @@ export function Checkbox({
   className,
   ...props
 }: {
-  /** `null` for a box labelled by `aria-label` alone, as in a table row. */
   label: ReactNode
   checked: boolean
-  /** Some of what it stands for is ticked, not all: drawn as a dash. */
   indeterminate?: boolean | undefined
   onChange: (checked: boolean) => void
   disabled?: boolean | undefined
@@ -407,8 +352,6 @@ export function Checkbox({
   )
 }
 
-/** An on/off setting that takes effect at once, unlike a Checkbox, which is a choice in a form
- *  submitted later. On reads in the same lavender as a checked box. */
 export function Switch({
   checked,
   onChange,
@@ -441,7 +384,6 @@ export function Switch({
   )
 }
 
-/** Multi-choice as toggle chips (Base UI ToggleGroup: pressed state, arrow-key focus). A pressed chip lifts to surface-3. */
 export function Chips<V extends string>({
   items,
   value,
@@ -455,7 +397,6 @@ export function Chips<V extends string>({
   onChange: (value: V[]) => void
   label: string
   disabled?: boolean | undefined
-  /** `lg` lays a few important choices out as tiles that share the row between them. */
   size?: 'md' | 'lg'
 }) {
   return (
@@ -488,7 +429,6 @@ export function Chips<V extends string>({
   )
 }
 
-/** One choice among a few, as a segmented control (Base UI RadioGroup: radio semantics, arrow-key focus). */
 export function Segmented<V extends string | number>({
   items,
   value,
@@ -504,7 +444,6 @@ export function Segmented<V extends string | number>({
     <RadioGroup
       aria-label={label}
       value={String(value)}
-      // Base UI values are strings; map back so numeric choices stay numbers.
       onValueChange={(next) => {
         const item = items.find((i) => String(i.value) === String(next))
         if (item) onChange(item.value)
@@ -525,9 +464,6 @@ export function Segmented<V extends string | number>({
   )
 }
 
-// ── Data display ────────────────────────────────────────────────────────────────────────
-
-/** Status that is not clickable: a neutral outline, a subtle label and `num text-ink` figures, never a hue. */
 export const STATUS =
   'flex h-7 items-center gap-1.5 whitespace-nowrap rounded-xs border border-hairline-strong px-2 text-body-compact text-ink-subtle'
 
@@ -544,7 +480,6 @@ export function Metric({
   hint?: ReactNode
   tone?: Tone
   size?: 'sm' | 'md'
-  /** Outlined like the STATUS boxes in the top bar. */
   boxed?: boolean
 }) {
   return (
@@ -654,8 +589,6 @@ export function Progress({
   value: number | null
   className?: string
   label?: string
-  /** A tick across the track at this fraction, for a fill to be read against: the quota gauge's
-   *  share of the day gone. */
   mark?: { at: number; label: string } | undefined
 }) {
   const clamped = value == null ? null : Math.min(1, Math.max(0, value))
@@ -669,7 +602,6 @@ export function Progress({
       className={cn('h-1.5 overflow-hidden rounded-pill bg-surface-2', className)}
     >
       <div
-        // Determinate progress scales rather than resizes, so the fill animates on the compositor.
         className={cn(
           'h-full rounded-pill bg-primary',
           clamped == null ? 'w-1/3 animate-pulse' : 'origin-left transition-transform',
@@ -701,8 +633,6 @@ export function Kbd({ children }: { children: ReactNode }) {
   )
 }
 
-// ── Feedback ────────────────────────────────────────────────────────────────────────────
-
 export function Spinner({ className }: { className?: string }) {
   return (
     <LoaderCircleIcon
@@ -712,7 +642,6 @@ export function Spinner({ className }: { className?: string }) {
   )
 }
 
-/** A placeholder shape. Give one `label` per loading region so screen readers hear it too. */
 export function Skeleton({ className, label }: { className?: string; label?: string }) {
   return (
     <>
@@ -744,7 +673,6 @@ const NOTICE = {
   },
 }
 
-/** Never under-deliver silently: every refusal and shortfall is said in one of these. */
 export function Notice({
   tone = 'info',
   title,
@@ -778,7 +706,6 @@ export function Notice({
   )
 }
 
-/** A thrown query/mutation error, with BRAIN's verification link when it asks for one. */
 export function ErrorNotice({
   error,
   title = 'That did not work',
@@ -828,7 +755,6 @@ export function Empty({
   )
 }
 
-/** Advanced controls stay behind a one-click triangle (CLAUDE.md anti-goal 2). */
 export function Disclosure({
   summary,
   children,
@@ -857,8 +783,6 @@ export function Disclosure({
   )
 }
 
-// ── Navigation ──────────────────────────────────────────────────────────────────────────
-
 function TabAnchor({ className, ...props }: ComponentProps<'a'>) {
   return (
     <a
@@ -872,7 +796,6 @@ function TabAnchor({ className, ...props }: ComponentProps<'a'>) {
   )
 }
 
-/** A sub-tab that is a real link: `<TabLink to="/pool/$tab" params={{ tab: 'stored' }}>`. */
 export const TabLink = createLink(TabAnchor)
 
 export function TabBar({ children }: { children: ReactNode }) {

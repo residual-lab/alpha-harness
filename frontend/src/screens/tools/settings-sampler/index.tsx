@@ -1,13 +1,3 @@
-/**
- * Settings Sampler: one proven expression, re-run everywhere BRAIN will accept it.
- *
- * One source of truth: the set of chosen markets. The Region, Delay and Universe rows are
- * views of that set rather than filters beside it, so a chip is full, part-full or empty
- * according to what is actually chosen, and clicking it selects or clears its whole group.
- * That keeps the chips and the tree from ever disagreeing while still letting a single
- * market — EUR delay 1, say — be dropped on its own.
- */
-
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { PencilIcon } from 'lucide-react'
@@ -65,11 +55,8 @@ import {
   settingsSampler,
 } from './api'
 
-/** A multi-simulation carries at most ten children, all sharing region and delay. BRAIN fails
- *  a batch of region-agnostic ones, so those go one at a time. */
 const batchOf = (region: string) => (region === REGION_AGNOSTIC_REGION ? 1 : MULTI_SIMULATION_SIZE)
 
-/** A plain expression has no template variables; held once so the editor never relints for them. */
 const NO_PRESETS: Record<string, string> = {}
 const NO_VARIABLES = {}
 const NO_INFOS = new Map()
@@ -87,14 +74,8 @@ const MODES: { value: Mode; label: string }[] = [
   { value: 'expression', label: 'Expression' },
   { value: 'alpha', label: 'Alpha ID' },
 ]
-/** TOP200 before TOP1000: universe names are numbered, so compare them that way. */
 const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
 
-/**
- * Each family's neutralizations, three to a row. Risk: the fundamental factor models with
- * their combination last, then the other risk models. Other: no grouping and the geographic
- * groups, then the GICS hierarchy from sector down.
- */
 const NEUTRALIZATION_ORDER = [
   'FAST',
   'SLOW',
@@ -110,13 +91,8 @@ const NEUTRALIZATION_ORDER = [
   'SUBINDUSTRY',
 ]
 
-/** Universes without a stock count in their name: the volume floors, then ALL's size buckets. */
 const UNCOUNTED_UNIVERSES = ['MINVOL1M', 'MINVOL10M', 'LARGE', 'MEDIUM', 'SMALL']
 
-/**
- * Smallest universe first. A named index sits just after the TOP universe of its size
- * (TOPSP500 after TOP500, TOP2000U after TOP2000), and the uncounted ones close the list.
- */
 const bySize = (a: string, b: string) => {
   const key = (name: string): [number, number] => {
     const count = /^TOP\D*(\d+)/.exec(name)?.[1]
@@ -130,8 +106,6 @@ const bySize = (a: string, b: string) => {
 
 const allMarkets = (plan: SettingsPlan) => plan.regions.flatMap((r) => r.markets)
 
-/** Every market but All Regions, which costs four a simulation and so is only swept on
- *  purpose, every neutralization and every pair. */
 function defaults(plan: SettingsPlan) {
   return {
     chosen: new Set(
@@ -144,8 +118,6 @@ function defaults(plan: SettingsPlan) {
   }
 }
 
-/** The Alpha's own market, Neutralization and Investability alone, so a sweep of Decay is
- *  all that changes. */
 function ownSettings(plan: SettingsPlan) {
   const own = plan.settings
   return {
@@ -157,13 +129,11 @@ function ownSettings(plan: SettingsPlan) {
   }
 }
 
-/** Steps above the Alpha's own Decay: higher lowers Turnover, and too much attenuates the signal. */
 const DECAY_STEPS = [0, 2, 5, 10, 20]
 const decayLadder = (own: number) => [
   ...new Set(DECAY_STEPS.map((step) => Math.min(own + step, MAX_DECAY))),
 ]
 
-/** How much of a group is chosen. Drives both the look of a chip and what clicking it does. */
 interface Group {
   keys: string[]
   on: number
@@ -177,12 +147,10 @@ const groupOf = (
   return { keys, on: keys.filter((k) => chosen.has(k)).length }
 }
 
-/** One region once the choice is applied: what survives, and what it costs. */
 interface Branch {
   region: string
   group: Group
   neutralizations: number
-  /** The constraints swept here, `MP / MT`, or `None` when it runs unconstrained only. */
   investability: string
   rows: {
     delay: number
@@ -199,7 +167,6 @@ function resolve(
   neutralizations: string[],
   pairs: string[],
   marketNeutralOnly: boolean,
-  /** How many Decays each runs at: one held, or every one swept. */
   decays: number,
 ) {
   const neutral = new Set(neutralizations)
@@ -213,8 +180,6 @@ function resolve(
     const neutHere = region.neutralizations.filter((n) => neutral.has(n)).length
     const legalPairs = region.pairs.filter((p) => pairSet.has(pairKey(p)))
     const pairsHere = legalPairs.length
-    // The one combination the sweep drops when it is asked to: neither neutralized nor
-    // constrained. Counted per market, so the estimate matches what actually runs.
     const unhedged =
       marketNeutralOnly &&
       neutral.has('NONE') &&
@@ -275,19 +240,11 @@ function resolve(
   }
 }
 
-/** Region, then its three factors and what they come to, kept together at the far right.
- *  The units are named once in the header above the list. */
 const GRID =
   'grid min-w-184 grid-cols-[10rem_minmax(0,1fr)_5rem_8rem_7rem_7rem] items-center gap-x-3'
 
-/** Keeps the Region column in view when the list scrolls sideways. A surface, not a shadow:
- *  shadows belong to what floats over the page. */
 const STICKY = 'sticky left-0 z-10 bg-surface-1'
 
-/**
- * A chip standing for a group of markets: full, part-full, or empty. Clicking clears the
- * group when any of it is chosen and restores it when none is.
- */
 function GroupChip({
   label,
   group,
@@ -334,8 +291,6 @@ function GroupChip({
   )
 }
 
-/** One setting in a box of its own: its name and shortcuts on top, its choices below. */
-/** Choices sharing the full width evenly, `columns` to a line; scrolls rather than squeezes. */
 function Spread({
   columns,
   min = '4rem',
@@ -415,7 +370,6 @@ function Tree({
             <div className="mt-1.5 flex flex-col gap-1 border-t border-hairline-subtle pt-1.5">
               {branch.rows.map((row) => (
                 <div key={row.delay} className="flex flex-wrap items-center gap-1.5">
-                  {/* This region's markets at this delay only, so EUR D1 can go on its own. */}
                   <GroupChip
                     size="sm"
                     label={`D${row.delay}`}
@@ -444,8 +398,6 @@ function Tree({
 export function SettingsSamplerScreen() {
   const search = useSearch({ from: '/tools/settings-sampler' })
   const navigate = useNavigate()
-  // The URL owns which Alpha is open, so arriving without one shows an empty screen rather
-  // than the last one analysed.
   const alphaId = search.alpha ?? ''
   const [mode, setMode] = useState<Mode>(alphaId ? 'alpha' : 'expression')
   const [draft, setDraft] = useState(alphaId)
@@ -456,7 +408,6 @@ export function SettingsSamplerScreen() {
     staleTime: 5 * 60_000,
   })
   const reference = useMemo(() => operators.data?.reference ?? [], [operators.data])
-  // Counted as it is typed, so Power Pool's limits and the dataset count are never a guess.
   const sizing = useDebounced(expression.trim(), 300)
   const sized = useQuery({
     queryKey: ['template-lab', 'stats', 'USA', 1, sizing],
@@ -476,17 +427,14 @@ export function SettingsSamplerScreen() {
   const [visualization, setVisualization] = useState<'ON' | 'OFF'>('OFF')
   const [testYears, setTestYears] = useState(String(TEST_PERIOD_YEARS))
   const [testMonths, setTestMonths] = useState('0')
-  /** The expression last analysed; the draft above only counts once Analyse is pressed. */
   const [typed, setTyped] = useState<Source | null>(null)
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
   const [neutralizations, setNeutralizations] = useState<string[]>([])
   const [pairs, setPairs] = useState<string[]>([])
-  /** `null` until chosen here: until then Settings' default for new tasks applies. */
   const [chosenCores, setCores] = useState<number | null>(null)
   const wantedCores = useCores(chosenCores)
   const [marketNeutralOnly, setMarketNeutralOnly] = useState(true)
   const [truncationAgent, setTruncationAgent] = useState(false)
-  /** `null` while Simulation Settings' one Decay is held; otherwise the Decays swept. */
   const [decays, setDecays] = useState<number[] | null>(null)
   const sweeps = decays?.length ?? 1
   const sweepDecay = search.sweep === 'decay'
@@ -513,9 +461,6 @@ export function SettingsSamplerScreen() {
   const plan = query.data
   const cores = Math.min(wantedCores, plan?.maxCores ?? wantedCores)
 
-  // An Alpha's expression and settings are copied into the Expression tab to adjust. Until the
-  // expression itself is edited and analysed, the sweep still runs the Alpha: the task stays
-  // named for it, and the address keeps it, so a reload opens it again.
   useEffect(() => {
     if (!plan?.alphaId || !plan.expression) return
     const own = plan.settings
@@ -538,7 +483,6 @@ export function SettingsSamplerScreen() {
     setDecays(null)
   }
 
-  // Sent here to sweep Decay: only the Alpha's own settings, so the sweep is a few simulations.
   useEffect(() => {
     if (!plan) return
     const decayOnly = sweepDecay && Boolean(plan.alphaId)
@@ -575,7 +519,6 @@ export function SettingsSamplerScreen() {
         : 0,
     [plan, all, marketNeutralOnly, sweeps],
   )
-  // What the agent sets across the markets chosen, from the plan's own figure for each.
   const agentValues = all.filter((m) => chosen.has(marketKey(m))).map((m) => m.agentTruncation)
   const lowest = Math.min(...agentValues)
   const highest = Math.max(...agentValues)
@@ -597,7 +540,6 @@ export function SettingsSamplerScreen() {
     () => resolve(plan, chosen, neutralizations, pairs, marketNeutralOnly, sweeps),
     [plan, chosen, neutralizations, pairs, marketNeutralOnly, sweeps],
   )
-  // What the skip is worth right now, so the choice is made against a number.
   const unhedged = useMemo(
     () =>
       resolve(plan, chosen, neutralizations, pairs, false, sweeps).simulations -
@@ -605,7 +547,6 @@ export function SettingsSamplerScreen() {
     [plan, chosen, neutralizations, pairs, sweeps],
   )
 
-  /** The Region, Delay and Universe rows, each a view of the chosen markets. */
   const axes = useMemo(() => {
     const by = <K extends string | number>(pick: (m: (typeof all)[number]) => K) => {
       const buckets = new Map<K, typeof all>()
@@ -614,7 +555,6 @@ export function SettingsSamplerScreen() {
       return [...buckets.entries()]
     }
     return {
-      // Most universes first, so the broadest markets lead; ties alphabetical.
       regions: by((m) => m.region)
         .map(([value, list]) => ({
           value,
@@ -638,9 +578,6 @@ export function SettingsSamplerScreen() {
         .filter((p, i, list) => list.findIndex((q) => pairKey(q) === pairKey(p)) === i),
     [plan],
   )
-  // Every neutralization the sweep's markets offer between them, under BRAIN's own labels
-  // where the source market knows them. A sweep spans regions, so one that only exists
-  // elsewhere keeps its bare name rather than being dropped.
   const labelled = useScopeOptions({
     instrumentType: 'EQUITY',
     region: String(plan?.settings.region ?? DEFAULT_SCOPE.region),
@@ -650,8 +587,6 @@ export function SettingsSamplerScreen() {
   const allNeutralizations = useMemo(() => {
     const names = [...new Set((plan?.regions ?? []).flatMap((r) => r.neutralizations))]
     const labels = new Map(labelled.map((c) => [c.value, c.label]))
-    // Laid out three to a row, each row one family, coarse to fine. One BRAIN adds later
-    // follows in BRAIN's own order.
     const rank = (v: string) => {
       const at = NEUTRALIZATION_ORDER.indexOf(v)
       if (at !== -1) return at
@@ -670,7 +605,6 @@ export function SettingsSamplerScreen() {
   ].sort((a, b) => a - b)
   const toggleMarkets = () => change(all.map(marketKey), !anyMarketOn)
 
-  // The header's own query, so both read one cache. What is already queued will spend first.
   const bar = useQuery({ queryKey: ['bar'], queryFn: () => today.bar() })
   const quota = bar.data?.simulations
   const left = quota ? Math.max(0, quota.remaining - quota.queued) : null
@@ -698,7 +632,6 @@ export function SettingsSamplerScreen() {
     event.preventDefault()
     if (mode === 'expression') {
       const text = expression.trim()
-      // Analysed unchanged, it is still the Alpha; changed, it is an expression of its own.
       if (typed && 'alphaId' in typed && text === plan?.expression) return
       setTyped({ expression: text })
       if (alphaId)
@@ -717,10 +650,8 @@ export function SettingsSamplerScreen() {
     })
   }
 
-  // The sweep runs what was last analysed, so an edit since then must be analysed first.
   const analysed = typed && ('expression' in typed ? typed.expression : plan?.expression)
   const edited = mode === 'expression' && analysed != null && analysed !== expression.trim()
-  // Said on the Truncation box itself.
   const badTruncation = !truncationAgent && truncationOf(truncation) === null
 
   return (
@@ -817,7 +748,6 @@ export function SettingsSamplerScreen() {
                         {field}
                       </span>
                     ))}
-                    {/* Read and required in every market, though BRAIN counts none as data. */}
                     {plan.groupingFields.map((field) => (
                       <span
                         key={field}
@@ -912,7 +842,6 @@ export function SettingsSamplerScreen() {
                 boxed
                 label="Batches"
                 value={fmt.int(batches)}
-                // Batches are fixed by the work; cores decide how many run at once.
                 hint={
                   batches
                     ? `${cores} at a time \u2248 ${fmt.int(Math.ceil(batches / cores))} rounds`
@@ -970,8 +899,6 @@ export function SettingsSamplerScreen() {
               )}
               <Tile
                 label="Region"
-                // Region, Delay and Universe are views of one set of markets, so the heading
-                // picks or clears every one of them.
                 any={anyMarketOn}
                 onToggle={toggleMarkets}
                 actions={
@@ -1116,7 +1043,6 @@ export function SettingsSamplerScreen() {
                   ))}
                 </Spread>
               </Tile>
-              {/* A rule about Neutralization and Investability together. */}
               <Tile
                 label="Market-Neutral"
                 actions={

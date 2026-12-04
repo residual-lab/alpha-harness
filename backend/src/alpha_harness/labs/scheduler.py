@@ -23,6 +23,7 @@ from .params import (
     CORRELATION_BREAKER,
     FIELDS_SAMPLER,
     GA_SAMPLER,
+    LLM_REMIX_LAB,
     PASTE_ALPHAS,
     POWER_POOL_SAMPLER,
     SEARCH_SAMPLER,
@@ -45,17 +46,12 @@ if TYPE_CHECKING:  # pragma: no cover
 
 log = structlog.get_logger(__name__)
 
-#: Marks a trial answered from an Alpha already simulated: it spent no quota.
 FREE = "Matched an Alpha already simulated; no quota spent."
 
-#: Parks a written simulation outside every count until it is sent.
 PENDING_SEND = "Waiting for cores."
 
-#: Parks the Full re-run a Quick Alpha that passed is owed, until there is room to send it.
 PENDING_FULL = "Waiting to run in Full mode."
 
-#: Stored for a trial's field slot in place of its distribution, which :func:`field_slots`
-#: rebuilds from the task's own space. Each copy was every field of a universe: 127 KB a trial.
 FROM_SPACE = "space"
 
 
@@ -89,8 +85,8 @@ def repark(trial: Trial, sampler: str) -> None:
     """
     if (trial.params or {}).get("fullOf") is not None:
         message = PENDING_FULL
-    elif sampler == POWER_POOL_SAMPLER:
-        from . import power_pool  # imported here: labs.power_pool builds on this module
+    elif sampler in (POWER_POOL_SAMPLER, LLM_REMIX_LAB):
+        from . import power_pool
 
         message = power_pool.PROPOSED
     else:
@@ -130,8 +126,6 @@ async def send_parked(optimizer: Optimizer, row: Study, batch: Sequence[Trial]) 
     return len(batch)
 
 
-#: Held by anything that reads free cores and then hands some out, so two of them
-#: cannot hand out the same free cores. Never held while taking a study's lock.
 scheduling = asyncio.Lock()
 
 
@@ -235,8 +229,6 @@ async def start_waiting(optimizer: Optimizer) -> int:
     """Start queued tasks while their cores fit in the engine's slots. Returns how many."""
     async with scheduling:
         async with optimizer.db.session() as session:
-            # Only what scheduling reads: whole, a Search Lab task's parameters are megabytes,
-            # decoded every few seconds.
             rows = (
                 await session.execute(
                     select(
@@ -255,9 +247,6 @@ async def start_waiting(optimizer: Optimizer) -> int:
             ).all()
         running = [r for r in rows if r.status == StudyStatus.RUNNING]
         if optimizer.engine.lend_idle_cores and running:
-            # Lending: a task that has sent everything holds no cores, only the batches still
-            # out, which the engine never takes back. Otherwise a task waiting for its cores
-            # stands idle beside them until the last of those batches returns.
             sending = await _still_sending(optimizer, running)
             running = [r for r in running if r.id in sending]
         used = sum(r.cores for r in running)
@@ -268,9 +257,6 @@ async def start_waiting(optimizer: Optimizer) -> int:
         by_id = {r.id: r for r in waiting}
         started = to_start([(r.id, r.cores) for r in waiting], used, optimizer.engine.slots)
         for task_id in list(started):
-            # Compare-and-set from QUEUED, so a pause or stop since the read above wins. That
-            # press holds the task's lock, which cannot be taken here: `resize_task` takes it
-            # before `scheduling`.
             async with optimizer.db.session() as session:
                 moved = await session.scalar(
                     update(Study)
@@ -279,7 +265,6 @@ async def start_waiting(optimizer: Optimizer) -> int:
                     .returning(Study.id)
                 )
                 if moved is not None:
-                    # Only the first start: resuming a paused task continues the same run.
                     await session.execute(
                         update(Study)
                         .where(Study.id == task_id, Study.started_at.is_(None))
@@ -342,8 +327,6 @@ def ask_points(
             and schema
             and (problems := validate_settings(schema, request.to_wire()["settings"]))
         ):
-            # A task's space is fixed when it is added, but BRAIN withdraws settings. Sent,
-            # the point is only rejected; pruned, it costs nothing and the search asks again.
             log.warning("tasks.point_unavailable", problem=problems[0])
             withdrawn = withdrawn or problems[0]
             study.tell(trial, state=OptunaState.PRUNED)
@@ -379,8 +362,6 @@ async def advance(optimizer: Optimizer, row: Study) -> int:
         return 0
     study_id = row.id
     async with optimizer.db.session() as session:
-        # Counted in SQL, never by loading the trials: a task may run to 100,000 of them, and
-        # building every row each tick held the event loop for seconds.
         open_count, committed, last = (
             await session.execute(
                 select(
@@ -405,13 +386,9 @@ async def advance(optimizer: Optimizer, row: Study) -> int:
     stopping = task_params(row).stopping
     waiting = bool(open_count)
     last_number = -1 if last is None else int(last)
-    # Borrowed cores only run what is queued, so a task queues for them too; the engine then
-    # hands them to whichever tasks have work beyond their own cores.
     room = row.batch_size + optimizer.lendable_cores * MULTI_SIMULATION_SIZE
     space = room - int(in_flight or 0)
     if not stopping and space > 0:
-        # Ahead of the task's own budget: a passing Quick Alpha is only submittable once it is
-        # run in Full, and a task that had spent its simulations would otherwise strand it.
         async with optimizer.db.session() as session:
             owed = (
                 await session.scalars(
@@ -433,8 +410,6 @@ async def advance(optimizer: Optimizer, row: Study) -> int:
         return 0
     want = to_ask(room, int(in_flight or 0), row.max_trials - committed)
     if row.sampler in (GA_SAMPLER, SEARCH_SAMPLER, TEMPLATE_SAMPLER) and want > 0:
-        # Put back by a pause (`repark`), or left by a crash between writing a round's
-        # trials and sending them (`_queue`).
         async with optimizer.db.session() as session:
             leftovers = (
                 await session.scalars(
@@ -453,21 +428,24 @@ async def advance(optimizer: Optimizer, row: Study) -> int:
     if row.sampler == GA_SAMPLER:
         return await _breed(optimizer, row, last_number, want, waiting)
     if row.sampler == POWER_POOL_SAMPLER:
-        from . import power_pool  # imported here: labs.power_pool builds on this module
+        from . import power_pool
 
         return await power_pool.refill(optimizer, row, want, waiting)
+    if row.sampler == LLM_REMIX_LAB:
+        from . import remix
+
+        return await remix.refill(optimizer, row, want, waiting)
     if row.sampler == FIELDS_SAMPLER:
-        from ..tools import fields_sampler  # same cycle as settings_sampler below
+        from ..tools import fields_sampler
 
         return await fields_sampler.refill(optimizer, row, want, waiting)
-    # These write every simulation up front, so all are drained the same way.
     if row.sampler in (
         SETTINGS_SAMPLER,
         CORRELATION_BREAKER,
         SUPER_LAB,
         PASTE_ALPHAS,
     ):
-        from ..tools import settings_sampler  # same cycle: it builds on this module
+        from ..tools import settings_sampler
 
         return await settings_sampler.refill(optimizer, row, want, waiting)
     if want <= 0:
@@ -508,7 +486,6 @@ async def advance(optimizer: Optimizer, row: Study) -> int:
         ask_points, study, lab, run, want, seen, cover, schema, refused
     )
     if not picked:
-        # Nothing new left to ask: the task is done once what is out has come back.
         if not waiting:
             await finish(
                 optimizer,
@@ -571,8 +548,6 @@ def _search_memory(
             seen[key] = False
             refused |= refusals.from_message(message, loads(settings or "null"))
         elif state in (TrialState.QUEUED, TrialState.RUNNING):
-            # Still out on BRAIN: drawing it again would put a second trial on one simulation.
-            # Read afresh each refill, so a point cancelled meanwhile may be drawn again.
             seen.setdefault(key, True)
     return tried, seen, refused
 
@@ -616,9 +591,6 @@ async def _queue(
             if asked is not None:
                 live[number] = asked
         session.add_all(batch)
-        # Written before anything is queued: queued work outlives a crash and spends quota,
-        # so it must never exist without the trial that scores it. Resending a parked trial
-        # is free, because the engine shares a row with an identical queued request.
         await session.commit()
         await send_parked(optimizer, row, batch)
 
@@ -631,8 +603,6 @@ async def _breed(
 ) -> int:
     """Evolution Lab's refill: children of the best Alphas so far, until the search stalls."""
     async with optimizer.db.session() as session:
-        # Only what the stall check reads: spent children's scores, in the order asked. Sorted
-        # here: ordered in SQL, the read left the index for every child's row, 120 ms against 10.
         spent_rows = sorted(
             (
                 await session.execute(
@@ -654,7 +624,6 @@ async def _breed(
         return 0
     picked = await ga.breed(optimizer, row, want)
     if picked and (known := await known_refusals(optimizer, row.id)):
-        # A child keeps its parent's settings, so it would repeat its parent's refusal.
         picked = [
             (params, request)
             for params, request in picked
@@ -717,7 +686,6 @@ async def stop_task(optimizer: Optimizer, row: Study, *, force: bool = False) ->
                 params = task_params(stored)
                 params.stopping = True
                 stored.sampler_params = params.dump()
-                # With simulations still out it runs on only to score them.
                 if out:
                     stored.status = StudyStatus.RUNNING
                 else:
@@ -754,7 +722,6 @@ async def resize_task(
             stored = await session.get(Study, row.id)
             if stored is None:
                 raise StudyNotFoundError(row.id)
-            # By the change in cores, so a task created with a spare batch keeps it.
             stored.batch_size += (cores - task_params(stored).cores) * MULTI_SIMULATION_SIZE
             if simulations is not None:
                 stored.max_trials = simulations
@@ -767,7 +734,6 @@ async def resize_task(
     return None
 
 
-#: Why a Template Lab task added while templates were built from blocks was closed.
 BLOCK_TEMPLATE = (
     "Added with an older Template Lab that no longer runs. Add the template again to carry on."
 )
@@ -849,8 +815,6 @@ async def known_refusals(optimizer: Optimizer, study_id: int) -> set[refusals.Re
         return refusals.learned(rows)
 
 
-#: How many refusals each task's parked trials were last checked against: they are read again
-#: only once the task has learned another, not on every tick.
 _checked_against: dict[int, int] = {}
 
 
@@ -897,8 +861,6 @@ async def _scored(session: Any, study_id: int) -> int:
     )
 
 
-#: Simulations BRAIN fails, with nothing scored, before a task stops spending: one expression
-#: it refuses everywhere would otherwise fail its whole sweep, one batch after another.
 DOOMED_AFTER = 10
 
 
@@ -948,7 +910,6 @@ async def _nothing_scored(session: Any, study_id: int) -> str | None:
     ).all()
     if not reasons:
         return None
-    # BRAIN's own words first: one refused batch says more than the many held back after it.
     message, _ = max(reasons, key=lambda r: (str(r[0] or "").startswith(refusals.REFUSED), r[1]))
     total = sum(n for _, n in reasons)
     return f"None of its {total} simulations scored. {message or 'No reason was given.'}"
@@ -995,7 +956,6 @@ async def prune_unsent(optimizer: Optimizer, study_id: int, *, everything: bool 
         )
         for trial in open_trials:
             if not trial.simulation_record_id or trial.simulation_record_id in never_sent:
-                # Its live Optuna trial stays open, to be told when the resend comes back.
                 repark(trial, sampler)
             elif everything:
                 trial.state = TrialState.PRUNED
@@ -1017,8 +977,6 @@ async def pause(optimizer: Optimizer, study_id: int) -> int | None:
     Returns how many queued simulations came off the queue, or ``None`` when the task is not
     running or waiting, or is already stopping.
     """
-    # Read under the lock: checked outside it, a task that finished its last trial in the
-    # meantime was written back to PAUSED, and a finished task holds no cores.
     async with optimizer.lock(study_id):
         row = await optimizer.get(study_id)
         if (
@@ -1122,7 +1080,6 @@ if __name__ == "__main__":
                 async def quota(task: str, cores: int) -> None:
                     quotas.append((task, cores))
 
-                # "sweep" runs on the one core a task without ``cores`` holds; three are free.
                 engine.slots, engine.lend_idle_cores, engine.set_quota = 4, False, quota
                 await task("late", StudyStatus.QUEUED, cores=2, queuedAt="2026-01-02")
                 await task("early", StudyStatus.QUEUED, cores=2, queuedAt="2026-01-01")
@@ -1172,7 +1129,6 @@ if __name__ == "__main__":
                         Trial.state != TrialState.PRUNED, _not_free(), not_(full_run())
                     )
                 ).where(Trial.study_id == tally)
-                # Planned as sent, bound values and all: a bound JSON path misses the index.
                 compiled = committed.compile(dialect=sqlite.dialect())
                 bound = tuple(compiled.params[name] for name in compiled.positiontup or ())
                 async with db.session() as session:
@@ -1183,17 +1139,14 @@ if __name__ == "__main__":
                     scores = await session.execute(
                         select(Trial.number, Trial.score).where(Trial.study_id == tally)
                     )
-                    # Older SQLite, as a system Python may bring, counts right but reads rows.
                     old_sqlite = sqlite3.sqlite_version_info < (3, 48)
                     found["a tick's count reads the index alone"] = old_sqlite or any(
                         "COVERING INDEX ix_trial_score" in str(row[3]) for row in plan
                     )
-                    # The refused trial and number 1: neither a Full run, a free one nor pruned.
                     found["and counts what the JSON says"] = counted == 2 and dict(
                         scores.tuples().all()
                     ) == {0: None, 1: 1.5, 2: 2, 3: None, 4: None}
 
-                # ``task`` writes a held-back refusal with no simulation row: never counted.
                 sinking = await task("sinking")
                 event = "Operator ts_backfill does not support event inputs."
                 async with db.session() as session:

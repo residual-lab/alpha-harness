@@ -18,11 +18,8 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-#: Waits before sending again after a 503: an overloaded model usually clears in seconds.
 OVERLOADED_WAITS = (2.0, 5.0)
 
-#: How much of a provider's error is kept. All of it that matters: whether a Google 429 is
-#: the per-minute or the per-day limit is said only in its ``details``, near the end.
 DETAIL_CHARS = 2_000
 
 
@@ -44,8 +41,6 @@ class OpenAICompatible:
         http: httpx2.AsyncClient,
         headers: dict[str, str] | None = None,
     ) -> None:
-        # No SDK retries: a 429 means this key is spent for now, which rotation answers by
-        # moving to the next key, and sending it again only burns the day's requests.
         self._sdk = AsyncOpenAI(
             api_key=api_key,
             base_url=base_url,
@@ -123,7 +118,6 @@ class OpenAICompatible:
             page = await self._sdk.models.list(extra_query=query or None)
         except APIStatusError as exc:
             raise ProviderError(exc.status_code, _detail(exc.response)) from exc
-        # Google's ids come back as ``models/gemini-…``; its chat endpoint takes either.
         return sorted({model.id.removeprefix("models/") for model in page.data})
 
 
@@ -133,7 +127,6 @@ def _detail(response: httpx2.Response) -> str:
         body = response.json()
     except ValueError:
         return response.text[:DETAIL_CHARS]
-    # Google's compatible endpoint answers with a list holding the one error.
     if isinstance(body, list) and body and isinstance(body[0], dict):
         body = body[0]
     error = body.get("error") if isinstance(body, dict) else None

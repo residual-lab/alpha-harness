@@ -11,11 +11,8 @@ from .platform import PLATFORM_SIGN_IN
 
 DAILY_LIMIT_DETAIL = "DAILY_SIMULATION_LIMIT_EXCEEDED"
 
-#: BRAIN's 403 ``detail`` for an inquiry that is unfinished rather than dead: complete it,
-#: never replace it.
 INQUIRY_INCOMPLETE_DETAIL = "INQUIRY_INCOMPLETE"
 
-#: Where an inquiry is completed and closed.
 PERSONA_PATH = "/authentication/persona"
 
 
@@ -24,8 +21,6 @@ def persona_url(base_url: str, inquiry: str) -> str:
     return urljoin(base_url, f"{PERSONA_PATH}?inquiry={quote(inquiry)}")
 
 
-#: Sign-in ``detail`` codes and the platform's own wording (``appendix/error-codes.md``).
-#: Anything unrecognised is shown as ``DISABLED``, as the platform's client does.
 AUTH_DETAIL_MESSAGES = {
     "NO_CREDENTIALS": "Please enter your email address and password.",
     "INVALID_CREDENTIALS": (
@@ -82,11 +77,7 @@ def sign_in_message(detail: str | None) -> str:
 class BrainError(RuntimeError):
     """Base for every BRAIN API failure."""
 
-    #: Whether retrying the identical request could plausibly succeed.
     retryable: bool = False
-    #: Whether the platform may have acted on the request even though no usable answer
-    #: came back. For ``POST /simulations`` this is what separates "safe to resend" from
-    #: "resending may spend the quota twice": BRAIN has no idempotency key.
     maybe_delivered: bool = False
 
     def __init__(
@@ -101,7 +92,6 @@ class BrainError(RuntimeError):
         self.message = message
         self.status = status
         self.body = body
-        #: The machine-readable ``detail`` code, when the body carried one.
         self.detail = detail
 
 

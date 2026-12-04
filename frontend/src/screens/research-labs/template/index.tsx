@@ -1,9 +1,3 @@
-/**
- * Template Lab: type a Fast Expression with a `$name` wherever the search chooses, define each
- * variable as fields or values, pick the settings to search, then add the search to Tasks. The
- * lab tries what the template allows and keeps what gives the best Sharpe.
- */
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { CopyPlusIcon, EllipsisIcon, RotateCcwIcon, SaveIcon } from 'lucide-react'
@@ -66,7 +60,6 @@ interface Naming {
   description: string | null
 }
 
-/** What opening a template writes into the draft: a saved one, a built-in one, or nothing. */
 interface Openable {
   id: number | null
   name: string
@@ -76,14 +69,8 @@ interface Openable {
 
 const BLANK: Openable = { id: null, name: '', text: '', variables: {} }
 
-/** Operators are synced from BRAIN once a session, so checks match the account. */
 let syncedThisSession = false
 
-/**
- * The market as one of its universes, for the catalog's own queries: a market's universes hold
- * the same fields, bar a few, so the one with the most stands for all. `null` when it is not
- * downloaded, `undefined` until that is known.
- */
 export function useMarketScope(region: string, delay: number): Scope | null | undefined {
   const scopes = useQuery({ queryKey: ['catalog', 'scopes'], queryFn: catalog.scopes })
   return useMemo(() => {
@@ -135,7 +122,6 @@ export function TemplateLabScreen() {
   })
   const presets = useMemo(() => options.data?.presets ?? {}, [options.data])
 
-  // Every variable the template writes, and what each stands for: given here, or its default.
   const names = useMemo(() => namesIn(draft.text), [draft.text])
   const defs = useMemo(
     () =>
@@ -148,7 +134,6 @@ export function TemplateLabScreen() {
     () => new Set(names.filter((n) => draft.variables[n])),
     [names, draft.variables],
   )
-  // Every card's template, sized in one request: built-ins by default, saved ones as saved.
   const list = templates.data?.templates
   const cards = useMemo(() => {
     const found: { key: string; sizing: Sizing }[] = []
@@ -187,12 +172,10 @@ export function TemplateLabScreen() {
     [cards, sized.data],
   )
 
-  // Back from the Data Explorer with one variable's datasets and filter.
   useEffect(() => {
     const pick = useDatasetPick.getState().take('/labs/template')
     const { picking, variables } = useTemplateLab.getState()
     if (!pick || !picking) {
-      // A pick cancelled in the Explorer leaves nothing to take.
       if (picking) useTemplateLab.setState({ picking: null })
       return
     }
@@ -217,14 +200,12 @@ export function TemplateLabScreen() {
   const moreFilters = (name: string, variable: FieldsVariable) => {
     if (!scope) return
     set({ picking: name, variables: { ...draft.variables, [name]: variable }, dirty: true })
-    // The Explorer opens on this variable's own filter, so it shows the fields it will use.
     startDatasetPick(scope, variable.dataset_ids, '/labs/template', variable.filter ?? null)
     setDataScope(scope)
     void navigate({ to: '/data' })
   }
 
   const cores = useCores(draft.cores)
-  // Said on the Truncation box itself; the preview runs on the default meanwhile.
   const truncation = truncationOf(draft.truncation)
   const body: TemplateLabRequest = {
     region: draft.region,
@@ -242,18 +223,15 @@ export function TemplateLabScreen() {
     cores,
     template_name: '',
   }
-  // Each plan carries the text it was made for, so its problems are never drawn on newer text.
   const previewed = (sent: TemplateLabRequest, signal: AbortSignal) =>
     templateLab.preview(sent, signal).then((plan) => ({ ...plan, text: sent.template }))
   const { preview, current: planned } = useLabPreview('template-lab', body, previewed, {
-    // Only once every default can be read, so a name never shows as undefined in passing.
     enabled: options.isSuccess && known !== undefined && (scope === null || datasets.isFetched),
     wait: 400,
   })
   const plan = preview.data
   const infos = useMemo(() => new Map(plan?.variables.map((v) => [v.name, v])), [plan])
   const reference = useMemo(() => options.data?.reference ?? [], [options.data])
-  // The problems that name something in the text, drawn there by the editor.
   const placed = useMemo(
     () =>
       plan?.text === draft.text
@@ -273,7 +251,6 @@ export function TemplateLabScreen() {
     plan.problems.length === 0 &&
     truncation !== null &&
     simulationsValid(draft.simulations, maxSimulations)
-  // Beside the buttons, since Truncation and Simulations sit at the bottom of the page.
   const blocked =
     plan?.problems[0] ??
     (truncation === null
@@ -331,7 +308,6 @@ export function TemplateLabScreen() {
   })
   const rename = useMutation({
     meta: { inline: true },
-    // Renaming keeps what was saved; unsaved changes stay unsaved.
     mutationFn: (value: Naming) =>
       templateLab.update(saved ?? 0, {
         ...value,

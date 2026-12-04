@@ -1,5 +1,3 @@
-/** Providers as cards: pick one, add its API key in a popup, then set up a model for it. */
-
 import { useMutation } from '@tanstack/react-query'
 import { ExternalLinkIcon, PlusIcon } from 'lucide-react'
 import { useState } from 'react'
@@ -11,7 +9,6 @@ import { Dialog } from '@/ui/overlay'
 import { ModelSetupForm } from './models'
 import { useInvalidateKeys, useKeys, useModels, useProviders } from './shared'
 
-/** Enough to work with for a day, small enough that forgetting it is not expensive. */
 const DEFAULT_CAP = '250'
 
 export function Providers() {
@@ -84,8 +81,6 @@ export function Providers() {
   return (
     <>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">{free.map(card)}</div>
-      {/* Its own heading, below the free ones, because the default has to keep reading as
-          "no card required" even once these exist. */}
       {paid.length > 0 && (
         <section className="flex flex-col gap-3 border-hairline border-t pt-5">
           <div className="flex flex-col gap-1">
@@ -102,10 +97,6 @@ export function Providers() {
   )
 }
 
-/**
- * Opens for one provider. The key is cleared as soon as it is sent; only its last characters
- * come back. Adding it leads straight on to setting up a model, which the Key is useless without.
- */
 function AddKeyDialog({
   provider,
   onClose,
@@ -119,13 +110,11 @@ function AddKeyDialog({
   const [label, setLabel] = useState('')
   const [cap, setCap] = useState(DEFAULT_CAP)
   const [added, setAdded] = useState<LLMKey | null>(null)
-  // Remounts the model form after each save, so the next model starts from a blank form.
   const [saves, setSaves] = useState(0)
   const setUp = (models.data?.models ?? []).filter((m) => m.provider === provider?.id)
 
   const paid = provider?.paid ?? false
   const capped = Number.parseInt(cap, 10)
-  // A paid key is refused by the backend without one, so the button should not offer to try.
   const capReady = !paid || (Number.isFinite(capped) && capped >= 1)
 
   const add = useMutation({

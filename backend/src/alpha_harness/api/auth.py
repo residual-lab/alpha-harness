@@ -1,17 +1,19 @@
 """Sign-in, session state, and cached platform metadata."""
 
+import os
 from typing import Any
 
 import structlog
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from pydantic import BaseModel, Field
 
+from .. import updates
 from ..brain.auth import SessionInfo
 from ..brain.settings_schema import resolve_options, validate_settings
 from ..realtime import TOPIC_SESSION
 from ..schemas import Out
 from ..tasks import spawn
-from .deps import State
+from .deps import State, refuse
 
 log = structlog.get_logger(__name__)
 
@@ -31,12 +33,10 @@ class Session(Out):
     full_name: str | None
     permissions: list[str]
     verification_url: str | None
-    #: The Persona inquiry a paused sign-in is waiting on, which `/verify` closes.
     inquiry: str | None
     detail: str | None
     can_multi_simulate: bool
     expires_in_seconds: int | None
-    #: The identity check expired unfinished; ``/new-check`` starts another.
     verification_expired: bool = False
 
 
@@ -46,11 +46,9 @@ class SettingsField(Out):
     type: str | None
     required: bool
     read_only: bool
-    #: ``{value, label}`` as BRAIN lists them; null while a parent field is unset.
     choices: list[dict[str, Any]] | None
     depends_on: list[str]
     blocked: bool
-    #: Durations such as ``testPeriod`` come as ISO-8601 strings (``P6Y0M0D``).
     min: int | float | str | None
     max: int | float | str | None
 
@@ -64,12 +62,7 @@ class SettingsOptions(Out):
 async def _answer(state: State, info: SessionInfo) -> Session:
     """Settle what a completed sign-in changes, then tell every open tab."""
     if info.authenticated:
-        # Batch size follows MULTI_SIMULATION. Startup applies it when it restores a
-        # session; a fresh sign-in has to as well.
         state.engine.configure_from_permissions(info.permissions)
-        # Available regions and universes depend on the account, so refresh the schema now
-        # that permissions are known. Never block sign-in on it, but never fail silently
-        # either: a stale schema offers universes BRAIN has withdrawn.
         try:
             await state.metadata.refresh_metadata()
         except Exception:
@@ -127,6 +120,41 @@ async def logout(state: State) -> Session:
     return await _answer(state, state.auth.session)
 
 
+class BrainCookie(Out):
+    name: str
+    value: str
+    domain: str
+    path: str
+
+
+class BrainWindow(Out):
+    cookies: list[BrainCookie]
+
+
+BRAIN_DOMAIN = "worldquantbrain.com"
+
+
+@router.post("/brain-window")
+async def brain_window(state: State, response: Response) -> BrainWindow:
+    """The session's cookies, for the desktop app to open BRAIN signed in, in a window of its
+    own. The window shares the session: signing out there signs the app out too.
+    """
+    if not os.environ.get(updates.SHELL_VARIABLE):
+        raise refuse(404, "no_window", "Only the desktop app opens BRAIN in a window of its own.")
+    if not state.auth.session.authenticated:
+        raise refuse(409, "signed_out", "Sign in to BRAIN here first.")
+    response.headers["Cache-Control"] = "no-store"
+    cookies = [
+        BrainCookie(name=c["name"], value=c["value"], domain=c["domain"], path=c["path"] or "/")
+        for c in state.endpoints.client.export_cookies()
+        if c.get("value")
+        and str(c.get("domain") or "").lstrip(".").split(".")[-2:] == BRAIN_DOMAIN.split(".")
+    ]
+    if not cookies:
+        raise refuse(409, "signed_out", "Sign in to BRAIN here first.")
+    return BrainWindow(cookies=cookies)
+
+
 class ResolveOptionsRequest(BaseModel):
     """Settings chosen so far. Partial is fine — that is the point."""
 
@@ -149,8 +177,6 @@ async def settings_options(payload: ResolveOptionsRequest, state: State) -> Sett
     return SettingsOptions.model_validate(
         {
             "fields": resolve_options(schema, payload.settings),
-            # Only values actually chosen are judged — a field the user has not reached yet
-            # is not an error while the form is being filled in.
             "problems": validate_settings(schema, payload.settings),
             "missing": validate_settings(schema, payload.settings, require_all=True),
         }

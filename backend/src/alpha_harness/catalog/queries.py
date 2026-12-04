@@ -20,7 +20,6 @@ from .search import ready as search_ready
 if TYPE_CHECKING:
     from ..db.duck import Catalog
 
-#: Sortable columns. Anything not in here is rejected rather than interpolated.
 SORTABLE = {
     "field_id",
     "dataset_id",
@@ -34,21 +33,14 @@ SORTABLE = {
     "field_type",
 }
 
-#: Ordering by how well a row answers the search, which is not a column on the table.
 RELEVANCE = "relevance"
 
-#: ``data_field`` narrowed to the rows the query matches, each carrying its BM25 score.
-#: Scoring inside a subquery and filtering on the alias evaluates BM25 once; repeating
-#: ``match_bm25(...) IS NOT NULL`` in the WHERE would evaluate it again for every row.
 SCORED_SOURCE = (
     f"data_field JOIN (SELECT field_id, score FROM "  # noqa: S608 - module constants
     f"(SELECT field_id, {MATCH} AS score FROM {TABLE})"
     " WHERE score IS NOT NULL) USING (field_id)"
 )
 
-#: How ``search`` is read. ``smart`` ranks whole words against the id and the description;
-#: ``text`` is the literal substring match, which is still the only way to find a fragment
-#: like ``_eps_`` in the middle of an id.
 SMART = "smart"
 
 
@@ -60,7 +52,6 @@ def scope_label(instrument_type: str, region: str, delay: int, universe: str) ->
 class Tuple4(BaseModel):
     """A catalog scope."""
 
-    #: Reused predicate; ``params`` supplies its four placeholders in order.
     WHERE: ClassVar[str] = "instrument_type = ? AND region = ? AND delay = ? AND universe = ?"
 
     instrument_type: str = INSTRUMENT_TYPE
@@ -77,7 +68,6 @@ class Tuple4(BaseModel):
         return scope_label(self.instrument_type, self.region, self.delay, self.universe)
 
 
-#: A field whose id or description holds the ``containing`` pattern, given twice.
 NAMED_OR_DESCRIBED = r"(lower(field_id) LIKE ? ESCAPE '\' OR lower(description) LIKE ? ESCAPE '\')"
 
 
@@ -97,7 +87,6 @@ class FieldFilter(BaseModel):
 
     search: str | None = None
     dataset_ids: list[str] = Field(default_factory=list)
-    #: Only these fields: the ones ticked one by one, e.g. the promising few of a dataset.
     field_ids: list[str] = Field(default_factory=list)
     category_ids: list[str] = Field(default_factory=list)
     field_types: list[str] = Field(default_factory=list)
@@ -112,21 +101,15 @@ class FieldFilter(BaseModel):
     pyramid_multiplier_max: float | None = None
     date_coverage_min: float | None = None
     date_coverage_max: float | None = None
-    #: When BRAIN first offered the field here, both ends inclusive.
     date_created_from: date | None = None
     date_created_to: date | None = None
 
-    #: Only fields that also exist in region ``ALL`` — the ones an idea could be run
-    #: region-agnostically on. Meaningless when the scope already is ``ALL``.
     region_agnostic: bool = False
 
-    #: Only fields found in no other synced region, region ``ALL`` included.
     region_exclusive: bool = False
 
-    #: Only BRAIN's Fast D1 fields, the ones named ``…_fast_d1``.
     fast_d1: bool = False
 
-    #: ``smart`` (ranked words) or ``text`` (literal substring).
     search_mode: str = SMART
 
     sort_by: str = "alpha_count"
@@ -142,17 +125,13 @@ class FieldFilter(BaseModel):
 
     def order_clause(self, *, scored: bool = False) -> str:
         if self.sort_by == RELEVANCE:
-            # Falls back to the default column when there is no score to order by, so a
-            # stale relevance sort cannot empty the ordering.
             return (
                 "ORDER BY score DESC, field_id ASC"
                 if scored
-                # Most fields tie on a count of zero, and pages of ties overlap without the id.
                 else "ORDER BY alpha_count DESC NULLS LAST, field_id ASC"
             )
         column = self.sort_by if self.sort_by in SORTABLE else "alpha_count"
         direction = "DESC" if self.sort_desc else "ASC"
-        # NULLS LAST keeps unpopulated metrics from crowding the top of a descending sort.
         return f"ORDER BY {column} {direction} NULLS LAST, field_id ASC"
 
     def where(self, scope: Tuple4, *, search: bool = True) -> tuple[str, list[Any]]:
@@ -202,8 +181,6 @@ class FieldFilter(BaseModel):
                 clauses.append(f"{column} {op} ?")
                 params.append(value)
 
-        # By field id, across delays: whether a field exists elsewhere is a question about
-        # the field, not about the delay it is read at. Never across instrument types.
         if self.region_agnostic and scope.region != REGION_AGNOSTIC_REGION:
             clauses.append(
                 "field_id IN (SELECT field_id FROM data_field "
@@ -224,7 +201,6 @@ class FieldFilter(BaseModel):
         return " AND ".join(clauses), params
 
 
-#: A Fast D1 field, by its name: ``_`` is a wildcard to LIKE, so it is escaped.
 FAST_D1_CLAUSE = "field_id LIKE '%" + FAST_D1_SUFFIX.replace("_", "\\_") + "' ESCAPE '\\'"
 
 
@@ -233,8 +209,6 @@ class CatalogQueries:
 
     def __init__(self, catalog: Catalog) -> None:
         self.catalog = catalog
-
-    # -- overview --------------------------------------------------------
 
     async def counts(self, scope: Tuple4) -> dict[str, int]:
         """Headline numbers for the Data Explorer's counts strip."""
@@ -268,8 +242,6 @@ class CatalogQueries:
             ORDER BY region, delay, universe
             """
         )
-
-    # -- fields ----------------------------------------------------------
 
     async def _all_words_match(
         self, scope: Tuple4, filters: FieldFilter, terms: str | None
@@ -512,8 +484,6 @@ class CatalogQueries:
             [region, delay, *field_ids],
         )
 
-    # -- datasets & facets -----------------------------------------------
-
     async def datasets(self, scope: Tuple4) -> list[dict[str, Any]]:
         return await self.catalog.query(
             f"""
@@ -534,8 +504,6 @@ class CatalogQueries:
         how many VECTOR fields the rest of the filter would match.
         """
         active = filters or FieldFilter()
-        # The same matcher and the same all-of-the-words decision as the table, or a count
-        # beside a chip contradicts the rows underneath it.
         terms = active.terms()
         ranked = bool(terms) and await search_ready(self.catalog)
         conjunctive = await self._all_words_match(scope, active, terms) if ranked else True
@@ -559,11 +527,8 @@ class CatalogQueries:
                 [*head, *params],
             )
 
-        # Independent reads, each on its own cursor: run together rather than one by one.
         categories, subcategories, datasets, types, availability, months = await asyncio.gather(
             group("category_id", ("category_ids", "dataset_ids"), ("category_name", "name")),
-            # Each level names its parent, so the filters can be picked top-down:
-            # Category → Subcategory → Dataset.
             group(
                 "subcategory_id",
                 ("dataset_ids",),
@@ -618,9 +583,6 @@ class CatalogQueries:
         what pressing it would make it. Region Agnostic and Region Exclusive cannot both hold
         (a field in region ALL is in another region), so pressing one lets go of the other.
         """
-        # All counted in one pass over the scope, each with its own clause as ``where`` writes
-        # it: the same counts as one query per toggle, measured. Fast D1 combines with either
-        # region toggle, so each count keeps whichever of the other kind is pressed.
         base = active.model_copy(
             update={"region_agnostic": False, "region_exclusive": False, "fast_d1": False}
         )
@@ -681,7 +643,6 @@ class CatalogQueries:
             """,  # noqa: S608
             scope.params,
         )
-        # BRAIN dates a field by month (always the 1st), so the months are the choices.
         months = await self.catalog.query(
             f"""
             SELECT date_created AS month, count(*) AS fields FROM data_field

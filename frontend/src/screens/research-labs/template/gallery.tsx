@@ -1,9 +1,3 @@
-/**
- * The Templates panel: built-in templates, shown as their expressions rather than names, and the
- * user's saved ones — each with its operators and fields, and the kinds of Alpha it makes. A
- * built-in one opens a popup with the template and every variation of it.
- */
-
 import { Dialog as BDialog } from '@base-ui/react/dialog'
 import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, FilePlusIcon, XIcon } from 'lucide-react'
 import { type ReactNode, useRef, useState } from 'react'
@@ -14,15 +8,10 @@ import { BACKDROP } from '@/ui/overlay'
 import type { TemplateStats, TemplateSummary, VariableDef } from './api'
 import { namesIn } from './variables'
 
-/** A built-in template: an idea, and complete templates built on it. */
 export interface Family {
-  /** A name to find it by, for the ideas other screens point to. */
   title?: string
-  /** The idea as the gallery shows it: its lookback written d, its signals `...`. */
   shown: string
-  /** What opening the idea writes into the editor; each `...` is a signal to fill. */
   text: string
-  /** Complete templates built on it, as typed. */
   variations: string[]
 }
 
@@ -35,7 +24,6 @@ export const GALLERY: Family[] = [
       'rank(if_else(abs(ts_arg_min(low, $lookback) - ts_arg_max(high, $lookback)) > $lookback / 2, $field, -$field))',
     ],
   },
-  // Named after where their fields come from, so each variable starts with its own datasets.
   {
     title: 'Two fields, two datasets',
     shown: 'rank($fundamental / $pv1)',
@@ -50,26 +38,18 @@ export const GALLERY: Family[] = [
   },
 ]
 
-/** Where each card's stats sit in one batch: built-ins by family and variation, then saved. */
 export const galleryKey = (family: number, variation: number | null) =>
   `gallery:${family}:${variation ?? 'idea'}`
 export const savedKey = (id: number) => `saved:${id}`
 
-/** A card's template as it opens: what each variable starts as, and what that makes it. */
 export interface Card {
   variables: Record<string, VariableDef>
   stats: TemplateStats | undefined
 }
 
-/** A count, or its range where the variables' values differ: `8`, `7–9`. */
 const span = ([fewest = 0, most = 0]: number[]) =>
   fewest === most ? fmt.int(most) : `${fmt.int(fewest)}–${fmt.int(most)}`
 
-/**
- * One Power Pool budget: what a template uses out of what Power Pool allows, a pip for each.
- * Pips its Alphas always use are solid, ones only some use are faint, and all turn amber once
- * any Alpha is over.
- */
 function Budget({ label, used, limit }: { label: string; used: number[]; limit: number }) {
   const [fewest = 0, most = 0] = used
   const over = most > limit
@@ -109,7 +89,6 @@ function Budget({ label, used, limit }: { label: string; used: number[]; limit: 
   )
 }
 
-/** Operators and fields against Power Pool's limits, and the kinds of Alpha a template makes. */
 export function Facts({
   stats,
   className,
@@ -161,7 +140,6 @@ export function Facts({
   )
 }
 
-/** An expression set as code: whole, wrapped where it must, each line its own. */
 function Expression({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <code className={cn('num text-body-compact break-all whitespace-pre-wrap text-ink', className)}>
@@ -189,17 +167,14 @@ export function TemplatesPanel({
   savedState: { pending: boolean; error: unknown }
   selected: number | null
   dirty: boolean
-  /** By {@link galleryKey} and {@link savedKey}. */
   cards: Map<string, Card>
   onOpenText: (text: string) => void
   onOpenSaved: (template: TemplateSummary) => void
   onNew: () => void
-  /** A template is open in the editor: the gallery starts folded, out of its way. */
   writing: boolean
 }) {
   const [family, setFamily] = useState<number | null>(null)
   const [open, setOpen] = useState(!writing)
-  // Opening one folds the gallery, so the editor it opened into is what follows.
   const folding =
     <A extends unknown[]>(then: (...args: A) => void) =>
     (...args: A) => {
@@ -314,10 +289,6 @@ export function TemplatesPanel({
   )
 }
 
-/**
- * A built-in template and every variation of it, laid out like Settings: the list down the left,
- * the one chosen on the right, where it opens into the editor.
- */
 function FamilyDialog({
   family,
   index,
@@ -428,7 +399,6 @@ function FamilyDialog({
   )
 }
 
-/** What each `$name` in a template starts as when it opens. */
 function Variables({ text, variables }: { text: string; variables: Record<string, VariableDef> }) {
   const names = namesIn(text)
   if (names.length === 0) return null
@@ -460,7 +430,6 @@ function Variables({ text, variables }: { text: string; variables: Record<string
   )
 }
 
-/** `a, b and 4 more`: enough to recognise a choice without listing a whole category. */
 function listed(ids: string[]): string {
   const shown = ids.slice(0, 3).join(', ')
   return ids.length > 3 ? `${shown} and ${fmt.int(ids.length - 3)} more` : shown

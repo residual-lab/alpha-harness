@@ -1,9 +1,3 @@
-/**
- * Portfolio: submitted Alphas combined at equal weight, the way BRAIN combines its own pool.
- * Genius scores Combined Alpha Performance and Combined Power Pool Alpha Performance; filter
- * by the Power Pool Alpha classification for the second.
- */
-
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CopyIcon, RefreshCwIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -13,6 +7,7 @@ import { errorMessage } from '@/api/http'
 import { REGION_AGNOSTIC_CLASS } from '@/api/platform'
 import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/cn'
+import { fingerprint } from '@/lib/fingerprint'
 import { CORE_ORDER, DASH, fmt } from '@/lib/format'
 import { useLive } from '@/lib/live'
 import { useDebounced } from '@/lib/use-debounced'
@@ -44,7 +39,6 @@ import { PortfolioResults } from './results'
 import { compile, SelectionError } from './selection'
 import { EXAMPLE, SelectionInfo } from './selection-info'
 
-/** One block of filter chips. Within a block any match keeps an Alpha; blocks combine with AND. */
 interface Facet {
   key: string
   title: string
@@ -60,16 +54,13 @@ const FACETS: Facet[] = [
   },
   { key: 'region', title: 'Region', values: (m) => (m.region ? [m.region] : []) },
   { key: 'delay', title: 'Delay', values: (m) => (m.delay === null ? [] : [`D${m.delay}`]) },
-  // Category is a row of the Pyramid grid, so it needs no filter of its own.
   { key: 'pyramid', title: 'Pyramids', values: (m) => m.pyramids },
 ]
 
 const facetOf = (key: string) => FACETS.find((f) => f.key === key) as Facet
 
-/** Where the table's choice of columns and its cost are kept. */
 const VIEW = 'portfolio'
 
-/** The latest Portfolio sync, running or just finished. */
 function useLastSync() {
   const live = useLive((s) => s.tasks)
   const polled = useQuery({
@@ -81,8 +72,6 @@ function useLastSync() {
   return ((live ?? polled.data)?.tasks ?? []).filter((t) => t.kind === 'portfolio-sync').at(-1)
 }
 
-/** Refreshes the page as a Portfolio sync lands PnL, and when it ends: no other job changes it,
- *  and every recompute reads every submitted Alpha's series. */
 function useRefreshOnSync() {
   const queryClient = useQueryClient()
   const sync = useLastSync()
@@ -100,7 +89,6 @@ function useSyncTask() {
   return last?.state === 'running' ? last : undefined
 }
 
-/** IDs shown before the rest are counted: a large account has hundreds. */
 const SHOWN_IDS = 12
 
 function SyncProgress() {
@@ -154,7 +142,6 @@ export function PortfolioScreen() {
   const [picked, setPicked] = useState<Record<string, string[]>>({})
   const [selection, setSelection] = useState('')
   const quietSelection = useDebounced(selection, 300)
-  /** Ticked or unticked by hand, over what the filters pick. A filter change clears it. */
   const [overrides, setOverrides] = useState<ReadonlyMap<string, boolean>>(new Map())
   const detail = useDetailSheet()
   const costNow = useCostBps(VIEW)
@@ -190,7 +177,6 @@ export function PortfolioScreen() {
     />
   )
   const isIncluded = (m: PortfolioMember) => overrides.get(m.alphaId) ?? matches(m)
-  // Ticked Alphas first, each group in its original order.
   const rows = [...all.filter(isIncluded), ...all.filter((m) => !isIncluded(m))]
   const included = all.filter(isIncluded).map((m) => m.alphaId)
   const ids = [...included].sort()
@@ -211,17 +197,14 @@ export function PortfolioScreen() {
   })
 
   const computed = useQuery({
-    queryKey: ['portfolio', 'compute', ids, cost],
+    queryKey: ['portfolio', 'compute', fingerprint(ids), cost],
     queryFn: () => portfolio.compute(ids, cost),
     enabled: ids.length > 0,
     placeholderData: keepPreviousData,
-    // Each selection is its own answer, a correlation grid and years of PnL: old ones go sooner.
     gcTime: 30_000,
   })
-  // A disabled query keeps its last answer, which would outlive deselecting every Alpha.
   const result = ids.length ? computed.data : undefined
   const unlabelled = all.filter((m) => !m.labelled).length
-  // Shown while newer figures are on their way, so an old answer never reads as the new one.
   const membersStale = members.isPlaceholderData || netNow !== charged
   const combinedStale = computed.isPlaceholderData || costNow !== cost
   const syncing = useSyncTask() !== undefined
@@ -266,9 +249,6 @@ export function PortfolioScreen() {
               <span className="num text-ink">{included.length}</span> of{' '}
               <span className="num">{all.length}</span> SUBMITTED selected
             </span>
-            {/* Back to every Alpha: filters, Selection Expression and hand ticks all cleared, so
-                no chip stays pressed over a selection it no longer makes. Ticking all or none
-                by hand is the table's own header box. */}
             {(Object.values(picked).some((v) => v.length > 0) ||
               selection.trim() !== '' ||
               overrides.size > 0) && (
@@ -396,8 +376,6 @@ function FacetBlock({
 }) {
   const counts = new Map<string, number>()
   for (const m of members) for (const v of facet.values(m)) counts.set(v, (counts.get(v) ?? 0) + 1)
-  // Region Agnostic counts what was submitted: one parent, however many of its children
-  // passed. Choosing it still selects every child, the Alphas that carry the class.
   const children = counts.get(REGION_AGNOSTIC_CLASS)
   const parents = new Set(members.flatMap((m) => (m.raParent ? [m.raParent] : []))).size
   if (children !== undefined) counts.set(REGION_AGNOSTIC_CLASS, parents)
@@ -440,16 +418,10 @@ function FacetBlock({
 
 interface FamilyShape {
   parent: string
-  /** Where the row sits in a run of its family's rows, as the table shows them. */
   first: boolean
   last: boolean
 }
 
-/**
- * A region-agnostic family's rows, joined: BRAIN submits a parent's passing children together,
- * so they share a parent and a submission time and sit next to each other. A sort that
- * splits them gives each piece its own block.
- */
 function familyShapes(rows: AlphaTableRow[]): Map<string, FamilyShape> {
   const shapes = new Map<string, FamilyShape>()
   rows.forEach((m, i) => {
@@ -463,11 +435,6 @@ function familyShapes(rows: AlphaTableRow[]): Map<string, FamilyShape> {
   return shapes
 }
 
-/**
- * A family's rows drawn as one block: a tinted box opening on its first row and closing on
- * its last. The edges are an overlay rather than the row's own border, which would narrow the
- * row and shift its columns out of line with every other row's.
- */
 function familyRow(shape: FamilyShape | undefined): string | undefined {
   if (!shape) return undefined
   return cn(
@@ -480,7 +447,6 @@ function familyRow(shape: FamilyShape | undefined): string | undefined {
   )
 }
 
-/** What the Portfolio's Alphas have: every column but a task's own. */
 const OFFER = [
   'alphaId',
   'name',
@@ -535,7 +501,6 @@ function MembersTable({
   rows: PortfolioMember[]
   selected: ReadonlySet<string>
   onSelect: (ids: string[], on: boolean) => void
-  /** Show the row's Alpha in the side pane. */
   onOpen: (alphaId: string, ids?: string[]) => void
   openId: string | null
   loading: boolean

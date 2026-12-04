@@ -62,41 +62,26 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-#: Added to a batched simulation's outcome when BRAIN named no child, so it was matched by order.
 POSITIONAL_NOTE = "Matched to this request by submission order."
-#: Times one request is sent again after BRAIN failed its whole batch on its own side.
 FAILED_BATCH_RESENDS = 1
 
-#: How often the engine looks for work.
 TICK_SECONDS = 2.0
 
-#: Rounds between sleep-block checks (~30 s): pending work changes slowly.
 AWAKE_TICKS = 15
 
-#: A wait of TICK_SECONDS that took this long means the computer slept through it.
 SLEEP_GAP = 60.0
 
-#: The task work carries when nothing owns it — a one-off run from the UI rather than a
-#: lab task. It has no study by design, so it is the one task exempt from the orphan sweep.
 MANUAL_TASK = "manual"
 
-#: Hashes per duplicate lookup in :meth:`BatchEngine.enqueue`.
 ENQUEUE_CHUNK = 500
 
-#: Recent completions the time-left estimate is measured over.
 RATE_WINDOW = timedelta(minutes=15)
 
-#: How often queued work with no task left is swept up.
 ORPHAN_SWEEP_SECONDS = 60.0
 
-#: Cancellations in flight at once when a task is forced to stop.
 ABANDON_AT_ONCE = 8
 
-#: BRAIN's refusal when the account already runs all the simulations it may at once, usually
-#: ones started on the website or in a notebook at the same moment.
 CONCURRENT_LIMIT = "CONCURRENT_SIMULATION_LIMIT_EXCEEDED"
-#: Sending waits this long after one, doubling while BRAIN keeps refusing. No probe can tell
-#: when those slots free up, so the next real send is the test.
 BUSY_WAIT_SECONDS, BUSY_WAIT_MAX = 30.0, 300.0
 
 
@@ -121,48 +106,25 @@ class BatchEngine:
         self.endpoints = endpoints
         self.tracker = tracker
         self.slots = SIMULATION_SLOTS
-        #: Asked while BRAIN refuses the session; True once simulations may be sent again.
         self._on_unauthorized = on_unauthorized
-        #: Set when BRAIN answers 401. Sending on stops until the session is usable: every
-        #: send would fail the same way, and work must never be rejected for it.
         self._session_lost = False
         self._task: asyncio.Task[None] | None = None
-        #: Lend cores no task holds to tasks with more work than their own (Settings).
         self.lend_idle_cores = False
-        #: Ask the OS not to sleep while work is pending (Settings).
         self.keep_awake = True
-        #: Regions whose simulations run in BRAIN's Quick mode unless one names a mode
-        #: (Settings), and whether the account may run it at all.
         self.quick_regions: frozenset[str] = frozenset()
         self.quick_allowed = False
-        #: Set when the daily cap is hit. Nothing is submitted until it clears, because
-        #: retrying before the US-Eastern reset cannot succeed.
         self._daily_limit_hit = False
-        #: Wall-clock time of BRAIN's quota reset; the flag clears once it passes. Not
-        #: monotonic: that clock stops while the computer sleeps, and BRAIN's day does not.
         self._limit_resets_at: float | None = None
-        #: Until when sending waits because BRAIN is busy with simulations started elsewhere,
-        #: as wall-clock seconds, and how many refusals in a row set it.
         self._busy_until = 0.0
         self._busy_refusals = 0
         self._enqueue_lock = asyncio.Lock()
-        #: Reads finished batches back beside the scheduling round; at most one at a time.
         self._expansion: asyncio.Task[None] | None = None
-        #: Child platform id -> (body, outcome) of a finished child not yet written to its
-        #: row, because its batch still has children running.
         self._child_results: dict[str, tuple[dict[str, Any], Outcome]] = {}
-        #: Batch size, reduced to 1 for accounts without MULTI_SIMULATION.
         self.max_batch = MULTI_SIMULATION_SIZE
-        #: Set once BRAIN refuses a batch with 403; lasts for the process.
         self._batch_refused = False
-        #: Blocks OS sleep while work is pending; checked every AWAKE_TICKS rounds.
         self._awake = StayAwake()
-        #: Wall-clock start and end of the last sleep the engine noticed, for the Matrix.
         self._last_pause: tuple[datetime, datetime] | None = None
-        #: When queued work with no task was last swept up. Zero so the first tick sweeps.
         self._last_orphan_sweep = 0.0
-
-    # -- lifecycle -------------------------------------------------------
 
     async def start(self) -> None:
         if self._task is not None:
@@ -207,14 +169,11 @@ class BatchEngine:
             settings.simulation_mode is not None
             or not self.quick_allowed
             or settings.region not in self.quick_regions
-            # Quick mode has no visualizations: one asked for keeps the simulation in Full.
             or settings.visualization
         ):
             return request
         quick = settings.model_copy(update={"simulation_mode": QUICK_MODE})
         return request.model_copy(update={"settings": quick})
-
-    # -- queueing --------------------------------------------------------
 
     async def enqueue(
         self,
@@ -234,22 +193,14 @@ class BatchEngine:
         outcomes: list[dict[str, Any]] = []
         moded = [self._moded(request) for request in requests]
 
-        # The duplicate lookup and the insert must not interleave with another enqueue:
-        # two callers would each find no active row and both queue, spending quota twice.
         async with self._enqueue_lock, self.db.session() as session:
             hashes = [request_hash(request) for request in moded]
-            # A request made Quick is answered as well by a Full Alpha of the same point, which
-            # is worth more: it can be submitted. Never the other way round.
             fulls = [
                 request_hash(asked) if sent is not asked else None
                 for sent, asked in zip(moded, requests, strict=True)
             ]
             known: dict[str, str] = {}
-            #: Hash -> an active row's id, or the row this call is adding for it.
             in_flight: dict[str, int | SimulationRecord] = {}
-            # Looked up in bulk — a harvest enqueues thousands, and two reads per request
-            # would scale queueing with round-trips — and chunked to stay under SQLite's
-            # variable cap.
             looked_up = set(hashes) | {full for full in fulls if full}
             for chunk in itertools.batched(looked_up, ENQUEUE_CHUNK, strict=False):
                 for entry in await session.scalars(
@@ -266,7 +217,6 @@ class BatchEngine:
                 ).tuples():
                     in_flight.setdefault(digest, record_id)
 
-            # (index, hash, status, alpha id, the row: new, or an existing row's id)
             plan: list[tuple[int, str, SimStatus, str | None, int | SimulationRecord]] = []
             for index, (request, digest, full) in enumerate(zip(moded, hashes, fulls, strict=True)):
                 if full in known or digest in known:
@@ -282,8 +232,6 @@ class BatchEngine:
                     session.add(record)
                     plan.append((index, digest, SimStatus.SKIPPED, alpha_id, record))
                 elif digest in in_flight:
-                    # Same payload still queued or running (possibly from earlier in this
-                    # call): share that row, so its result reaches both callers for one run.
                     plan.append((index, digest, SimStatus.SKIPPED, None, in_flight[digest]))
                 else:
                     record = new_record(request, task=task, status=SimStatus.QUEUED)
@@ -358,7 +306,6 @@ class BatchEngine:
                 update(SimulationRecord)
                 .where(
                     SimulationRecord.status == SimStatus.QUEUED,
-                    # The documented task for work nobody owns; it has no study by design.
                     SimulationRecord.task != MANUAL_TASK,
                     SimulationRecord.task.not_in(select(Study.task)),
                 )
@@ -408,9 +355,6 @@ class BatchEngine:
                 ).all()
             )
         rows = [r for r in rows if r not in shared]
-        # Together rather than one after another: this runs while the task's lock is held,
-        # and a task with fifty simulations out would otherwise hold it for the sum of fifty
-        # round trips. Bounded, because BRAIN meters this endpoint like any other.
         gate = asyncio.Semaphore(ABANDON_AT_ONCE)
 
         async def stop(record_id: int) -> None:
@@ -420,14 +364,11 @@ class BatchEngine:
         outcomes = await asyncio.gather(*(stop(r) for r in rows), return_exceptions=True)
         for record_id, outcome in zip(rows, outcomes, strict=True):
             if isinstance(outcome, BaseException):
-                # One refusal must not strand the rest; the poll records what really happened.
                 log.warning("engine.cancel_failed", record_id=record_id, error=str(outcome))
         if rows:
             log.info("engine.task_abandoned", task=task, count=len(rows))
             await self.tracker.notify()
         return len(rows)
-
-    # -- quotas ----------------------------------------------------------
 
     async def set_quota(self, name: str, max_slots: int, *, enabled: bool = True) -> None:
         async with self.db.session() as session:
@@ -475,7 +416,6 @@ class BatchEngine:
             "inFlight": in_flight,
             "quotas": await self.quotas(),
             "dailyLimitHit": self._daily_limit_hit,
-            # The connection's state says it all now; the flag stays for what reads it.
             "sessionLost": self._session_lost
             or link.state in (Link.VERIFYING, Link.VERIFYING_EXPIRED, Link.SIGNED_OUT),
             "connection": link.to_dict(),
@@ -492,11 +432,8 @@ class BatchEngine:
                 if self._last_pause
                 else None
             ),
-            # Straight-line rate over the last 15 minutes; ignores quota and batch timing.
             "minutesLeft": round(waiting / per_minute) if waiting and per_minute else None,
         }
-
-    # -- the loop --------------------------------------------------------
 
     async def _run(self) -> None:
         background()
@@ -509,8 +446,6 @@ class BatchEngine:
                 rounds += 1
             except Exception:
                 log.exception("engine.tick_failed")
-            # Only the wait is timed: a slow round is not a sleep, a two-second nap that took
-            # a minute is.
             before = time.time()
             await asyncio.sleep(TICK_SECONDS)
             if time.time() - before > SLEEP_GAP:
@@ -534,7 +469,6 @@ class BatchEngine:
     async def _fill_slots(self) -> int:
         reset = self._limit_resets_at
         if self._daily_limit_hit and reset is not None and time.time() >= reset:
-            # BRAIN's day has turned: the quota is back.
             self._daily_limit_hit = False
             self._limit_resets_at = None
         if self._daily_limit_hit or not self._may_send():
@@ -545,10 +479,6 @@ class BatchEngine:
             self._session_lost = False
             log.info("engine.session_back")
 
-        # Before anything is chosen to send. A task can be orphaned mid-session, and what it
-        # left behind is exactly the work that would be sent hardest — nothing caps it. Not
-        # every tick, though: it is a write transaction, and orphaning is rare enough that a
-        # minute of a stray task sending is the cost of not writing every two seconds.
         now = time.monotonic()
         if now - self._last_orphan_sweep >= ORPHAN_SWEEP_SECONDS:
             self._last_orphan_sweep = now
@@ -560,9 +490,6 @@ class BatchEngine:
             if free <= 0:
                 return 0
 
-            # Only the head of each task's queue: no round can send more than
-            # ``free * max_batch`` rows for one task, and loading the whole backlog every
-            # tick would make scheduling cost grow with the queue.
             window = free * self.max_batch
             position = (
                 select(
@@ -597,8 +524,6 @@ class BatchEngine:
 
         quotas = await self.quotas()
         demand = demand_by_task(items, self.max_batch)
-        # BRAIN runs three SuperAlphas at once, whatever is idle: a fourth would draw a 429,
-        # which holds every task's sends back until it clears.
         ceilings = {
             i.task: SUPER_ALPHA_SLOTS for i in items if i.key.sim_type == SimulationType.SUPER
         }
@@ -617,8 +542,6 @@ class BatchEngine:
             items,
             free_slots=free,
             max_batch=self.max_batch,
-            # Every task with work gets a cap: ``pack`` treats one it is not told about as
-            # unlimited, and a task granted nothing is exactly one at its quota.
             task_capacity={task: allocation.get(task, 0) for task in demand},
         )
 
@@ -632,8 +555,6 @@ class BatchEngine:
         if submitted:
             await self.tracker.notify()
         return submitted
-
-    # -- submission ------------------------------------------------------
 
     async def _submit(self, batch: Batch) -> bool:
         """Send one batch, keeping the id-before-request discipline.
@@ -681,9 +602,6 @@ class BatchEngine:
             self._sent()
             return True
         except SubmissionFailed as exc:
-            # The tracker wraps platform errors, so the daily cap arrives as a cause
-            # rather than as itself. Missing it here would march the whole queue into
-            # a limit that cannot be satisfied until tomorrow.
             if isinstance(exc.cause, BrainDailyLimitReached):
                 await self._on_daily_limit()
             elif isinstance(exc.cause, BrainAuthError):
@@ -696,7 +614,6 @@ class BatchEngine:
                     learned = refusals.from_fields(exc.cause.fields, _settings_of(item.payload))
                     await self.hold_back(item.task, learned)
             return False
-        # The dispatch loop must outlive any single submission; the failure is logged.
         except Exception as exc:  # noqa: BLE001
             log.warning("engine.single_failed", record_id=item.record_id, error=str(exc))
             return False
@@ -705,8 +622,6 @@ class BatchEngine:
         first = batch.items[0].payload
         settings = first.get("settings") or {}
 
-        # 1. Parent row, committed before anything leaves the process. Children are
-        # claimed only if still queued: one dropped since the queue was read stays dropped.
         async with self.db.session() as session:
             parent = SimulationRecord(
                 request_hash="",
@@ -743,8 +658,6 @@ class BatchEngine:
             parent.payload = {"children": [i.payload for i in items]}
             parent.expression = f"{len(items)} simulations"
             if len(items) < 2:
-                # A multi-simulation needs two children. Give any survivor back to the
-                # queue, where the next round packs it afresh; the parent was never sent.
                 await transition(
                     session,
                     record_ids,
@@ -755,20 +668,17 @@ class BatchEngine:
                 await session.delete(parent)
                 return False
 
-        # 2. Send it.
         requests = [SimulationRequest.model_validate(i.payload) for i in items]
         self.tracker.sending.add(parent_id)
         try:
             response = await self.endpoints.create_simulation(requests)
         except BrainDailyLimitReached:
-            # Back to the queue: the work is still wanted, and runs after the reset.
             await self._fail_batch(
                 parent_id, record_ids, "Daily simulation limit reached.", requeue=True
             )
             await self._on_daily_limit()
             return False
         except BrainAuthError as exc:
-            # A session problem says nothing about the alphas: back to the queue.
             await self._fail_batch(parent_id, record_ids, exc.message, requeue=True)
             self._on_session_lost()
             return False
@@ -776,16 +686,12 @@ class BatchEngine:
             await self._reject_batch(parent_id, items, exc)
             return False
         except BrainForbidden as exc:
-            # 403 on POST /simulations: "Can't run multi-simulations" (04-error-handling.md).
-            # The work is fine; send it one at a time from now on.
             self.max_batch = 1
             self._batch_refused = True
             await self._fail_batch(parent_id, record_ids, exc.message, requeue=True)
             return False
         except BrainError as exc:
             if exc.maybe_delivered:
-                # The batch may be running on BRAIN with its id lost in transit. Its children
-                # are matched to their alphas individually, or queued again once none come.
                 await self._fail_batch(
                     parent_id,
                     record_ids,
@@ -800,8 +706,6 @@ class BatchEngine:
                 await self._fail_batch(parent_id, record_ids, exc.message, requeue=exc.retryable)
             return False
         else:
-            # 3. Record the parent id immediately — it is the only way to cancel the batch —
-            # and before leaving ``sending``, so a stale-send sweep cannot orphan it meanwhile.
             platform_id = extract_simulation_id(response.location)
             if platform_id is None:
                 await self._fail_batch(
@@ -857,7 +761,6 @@ class BatchEngine:
         """
         record_ids = [i.record_id for i in items]
         entries = exc.body if isinstance(exc.body, list) else None
-        # All entries empty names no culprit: resending it would be refused the same way.
         if entries is None or len(entries) != len(record_ids) or not any(entries):
             reason = describe_fields(exc.fields, exc.message)
             await self._fail_batch(
@@ -868,8 +771,6 @@ class BatchEngine:
             }
         else:
             fine = [rid for rid, entry in zip(record_ids, entries, strict=True) if not entry]
-            # Requeue first: that deletes the never-run parent, so the rejections below only
-            # close their own rows instead of leaving a REJECTED batch that ran nothing.
             await self._fail_batch(parent_id, fine, exc.message, requeue=True)
             learned: set[refusals.Refusal] = set()
             for item, entry in zip(items, entries, strict=True):
@@ -937,7 +838,6 @@ class BatchEngine:
         async with self.db.session() as session:
             parent = await session.get(SimulationRecord, parent_id)
             if parent is not None and parent.status == SimStatus.CANCELLED:
-                # Cancelled while the POST was out: this work must never be queued again.
                 requeue, status, message = False, SimStatus.CANCELLED, parent.message or message
             child_status = SimStatus.QUEUED if requeue else status
             values: dict[str, Any] = {"status": child_status, "parent_record_id": None}
@@ -946,8 +846,6 @@ class BatchEngine:
                 values["finished_at"] = utcnow()
             await transition(session, record_ids, from_=[SimStatus.PENDING], **values)
             if requeue:
-                # Its work is waiting again and the batch never ran: a REJECTED parent
-                # would only report a failure that did not happen to any alpha.
                 await session.execute(
                     delete(SimulationRecord).where(
                         SimulationRecord.id == parent_id,
@@ -962,7 +860,6 @@ class BatchEngine:
                     status=status,
                     message=message,
                     finished_at=utcnow(),
-                    # Nothing ran, so there is nothing to expand.
                     children_expanded=True,
                 )
         log.warning("engine.batch_failed", parent=parent_id, requeued=requeue, message=message)
@@ -1009,11 +906,8 @@ class BatchEngine:
             reset = latest.observed_at + timedelta(seconds=latest.reset_seconds)
             if reset > now:
                 return (reset - now).total_seconds()
-        # In UTC: subtracting two New York times ignores a DST change between them.
         midnight = platform_midnight() + timedelta(days=1)
         return (midnight.astimezone(UTC) - now).total_seconds()
-
-    # -- child expansion -------------------------------------------------
 
     async def _expand_finished_batches(self) -> None:
         """Resolve the children of every batch that has dispatched them.
@@ -1044,9 +938,6 @@ class BatchEngine:
             ).all()
         parents = [p for p in candidates if p.status != SimStatus.RUNNING or p.child_ids]
 
-        # Every parent each round: a child read is due only when its Retry-After has run
-        # out, so a pass over batches still simulating costs almost nothing, and taking one
-        # parent per round would leave finished alphas waiting behind running batches.
         for parent in parents:
             await self._expand(parent)
 
@@ -1062,8 +953,6 @@ class BatchEngine:
             )
 
         if not child_ids:
-            # The platform reported no children. Say so on the rows rather than
-            # leaving them stuck as RUNNING forever.
             ended_badly = parent.status not in (SimStatus.COMPLETE, SimStatus.WARNING)
             await self._finish_children(
                 records,
@@ -1081,13 +970,12 @@ class BatchEngine:
             await self._mark_expanded(parent.id)
             return
 
-        # A child counts as attributed once a finished row carries its id.
         attributed = {
             r.platform_id for r in records if r.platform_id and SimStatus(r.status).terminal
         }
         open_rows = [r for r in records if not SimStatus(r.status).terminal]
         if await self._read_children([c for c in child_ids if c not in attributed]):
-            return  # The session is gone; every read would fail the same way.
+            return
 
         bodies = [
             (c, self._child_results[c][0])
@@ -1096,8 +984,6 @@ class BatchEngine:
         ]
         outcomes = {c: self._child_results[c][1] for c in child_ids if c in self._child_results}
         settled = all(c in attributed or c in outcomes for c in child_ids)
-        # Submission order is trusted only once every child is in: a partial set lined up
-        # by position would hand one request's alpha to another.
         resolved = match_children(
             {r.id: r.payload or {} for r in open_rows}, bodies, positional=settled
         )
@@ -1110,8 +996,6 @@ class BatchEngine:
             return
 
         if not attributed and all(outcomes[c].status == SimStatus.FAILED for c in child_ids):
-            # BRAIN failed every child on its own side ("experiencing some difficulties"),
-            # so who was matched to whom cannot matter: each request is sent once more.
             again = [r.id for r in open_rows if r.orphan_requeues < FAILED_BATCH_RESENDS]
             async with self.db.session() as session:
                 await transition(
@@ -1131,8 +1015,6 @@ class BatchEngine:
             open_rows = [r for r in open_rows if r.id not in again]
         await self._finish_children(open_rows, resolved, outcomes)
         async with self.db.session() as session:
-            # Its children are all in, so it no longer holds a slot on BRAIN either. A
-            # cancel that already ended it wins this compare-and-set.
             await transition(
                 session,
                 parent.id,
@@ -1172,8 +1054,6 @@ class BatchEngine:
                     self._on_session_lost()
                     return True
                 case "pending" | "retry":
-                    # Still simulating, or the read was refused for now: either way the alpha is
-                    # coming, and closing the row now would throw it away.
                     continue
                 case "fanout":
                     self._child_results[child_id] = (
@@ -1219,9 +1099,6 @@ class BatchEngine:
                 ):
                     landed.append(alpha_id)
 
-        # The tracker polls only the parent, which carries no alpha of its own. Without
-        # this hand-off no batched alpha would reach the vault, so nothing batched could
-        # ever be judged submittable.
         for alpha_id in landed:
             self.tracker.alpha_landed(alpha_id)
 
@@ -1232,8 +1109,6 @@ class BatchEngine:
                 .where(SimulationRecord.id == parent_id)
                 .values(children_expanded=True)
             )
-
-    # -- helpers ---------------------------------------------------------
 
     async def _busy(self) -> bool:
         """Work that still needs this machine awake: running, or queued and sendable."""

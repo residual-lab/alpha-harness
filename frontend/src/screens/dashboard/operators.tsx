@@ -1,5 +1,3 @@
-/** Every operator a regular Alpha can use, and how many of the quarter's submitted Alphas use it. */
-
 import type { ReactNode } from 'react'
 import type { components } from '@/api/generated'
 import { http } from '@/api/http'
@@ -12,8 +10,6 @@ import { type Column, DataTable } from '@/ui/table'
 export type OperatorUsage = components['schemas']['OperatorUsage']
 type OperatorUse = components['schemas']['OperatorUse']
 
-/** One read of the quarter's submissions from BRAIN, shared by every screen that shows it. It
- * moves only when something is submitted, so it is not worth asking for often. */
 export const operatorUsage = {
   queryKey: ['quarter', 'operators'],
   queryFn: () => http.get<OperatorUsage>('/api/quarter/operators'),

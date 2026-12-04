@@ -1,5 +1,3 @@
-/** Name, category, colour, tags and description, saved to the Alpha on BRAIN. Saving never submits. */
-
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useBlocker } from '@tanstack/react-router'
 import { CheckIcon, CopyIcon, SparklesIcon } from 'lucide-react'
@@ -29,11 +27,10 @@ const CATEGORIES = [
 const readable = (value: string) =>
   value === 'NONE' ? 'None' : value.charAt(0) + value.slice(1).toLowerCase().replaceAll('_', ' ')
 
-/** BRAIN's five colours, as it names them. */
 const COLORS: { value: string; swatch: string }[] = [
-  { value: 'RED', swatch: 'bg-(--red-400)' },
-  { value: 'YELLOW', swatch: 'bg-(--amber-300)' },
-  { value: 'GREEN', swatch: 'bg-(--sea-400)' },
+  { value: 'RED', swatch: 'bg-(--rose-400)' },
+  { value: 'YELLOW', swatch: 'bg-(--olive-400)' },
+  { value: 'GREEN', swatch: 'bg-(--jade-400)' },
   { value: 'BLUE', swatch: 'bg-(--teal-400)' },
   { value: 'PURPLE', swatch: 'bg-(--orchid-400)' },
 ]
@@ -80,8 +77,6 @@ function AlphaId({ alphaId }: { alphaId: string }) {
   )
 }
 
-/** Why Write with AI cannot run: null when it can, undefined while that is still being read.
- *  It needs a model one of the Keys can run. */
 function useWriterBlocked(): string | null | undefined {
   const { runnable, all, ready } = useRunnableModels()
   const preferences = usePreferences()
@@ -113,8 +108,6 @@ export function PropertiesPanel({ alpha }: { alpha: AlphaInfo }) {
   const save = useMutation({
     meta: { inline: true },
     mutationFn: async () => {
-      // BRAIN drops an empty description from the request rather than clearing it, so refuse
-      // the save instead of reporting one that never happened.
       if (saved.description.trim() && !draft.description.trim()) {
         throw new Error(
           'BRAIN keeps a description once it is set and cannot clear it. Write a new one ' +
@@ -151,7 +144,6 @@ export function PropertiesPanel({ alpha }: { alpha: AlphaInfo }) {
       })
     },
   })
-  // A description written by hand, or by a model on a paid request, is not dropped unasked.
   const leaving = useBlocker({
     shouldBlockFn: () => dirty && !save.isPending,
     enableBeforeUnload: () => dirty,
@@ -283,7 +275,6 @@ export function PropertiesPanel({ alpha }: { alpha: AlphaInfo }) {
                 Use the template
               </Button>
             </div>
-            {/* A disabled button shows no tooltip, so the reason is said here. */}
             {blocked && (
               <p className="w-full text-body-compact text-pretty text-ink-subtle">{blocked}</p>
             )}
@@ -293,7 +284,6 @@ export function PropertiesPanel({ alpha }: { alpha: AlphaInfo }) {
           rows={3}
           aria-label="Description"
           aria-invalid={problems.length > 0 || undefined}
-          // Held while the model writes, or what was typed meanwhile would be replaced.
           readOnly={write.isPending}
           value={draft.description}
           onChange={(e) => set('description', e.target.value)}

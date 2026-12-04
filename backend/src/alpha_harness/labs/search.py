@@ -35,12 +35,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 log = structlog.get_logger(__name__)
 
-#: Data cleaning around every field: days a missing value is carried from the last one. Not an
-#: operator in BRAIN's count, and not a degree.
 BACKFILL = 21
-#: Where a month is the wrong carry. Reported a quarter apart, these would go missing for weeks
-#: between reports; BRAIN's own examples carry fundamentals 60 to 252 days. Option fields move
-#: with the live surface, and BRAIN advises "a short ts_backfill of 5 days" for them.
 BACKFILL_BY_CATEGORY = {
     "fundamental": 63,
     "analyst": 63,
@@ -49,23 +44,16 @@ BACKFILL_BY_CATEGORY = {
     "insiders": 63,
     "option": 5,
 }
-#: The economic windows from the research notes: a week, a month, a quarter, half a year, a year.
 LOOKBACKS = (5, 21, 63, 126, 252)
-#: Grouping fields for group operators; they do not count as data fields.
 GROUPS = ("market", "sector", "industry", "subindustry")
 DECAYS = (0, 3, 5, 7, 10)
 TRUNCATION = DEFAULT_TRUNCATION
 NEUTRALIZATIONS = ("MARKET", "SECTOR", "INDUSTRY", "SUBINDUSTRY")
-#: Most concurrent slots one lab task may hold: all of the engine's, so a single sweep
-#: can use the whole account when nothing else is running.
 MAX_CORES = SIMULATION_SLOTS
-#: A task's simulations. A big task carries on through the next days' allowances.
 MAX_SIMULATIONS = 100_000
 FAMILIES = ("cs", "ts", "group", "cs_ts", "ts_ts", "group_ts")
 POOL_LIMIT = 20_000
 
-#: Cleaning operators, and operators whose inputs do not fit a one-field shape.
-#: The second input a two-input shape writes, by slot: a lookback, or a grouping.
 SECOND_INPUT = {"ts": "d", "group": "group"}
 EXCLUDED = frozenset(
     {
@@ -90,9 +78,6 @@ EXCLUDED = frozenset(
 )
 
 
-# --- operators --------------------------------------------------------------
-
-
 @dataclass(frozen=True, slots=True)
 class Catalogue:
     """The account's operators that fit each slot of a shape."""
@@ -101,7 +86,6 @@ class Catalogue:
     ts: tuple[str, ...]
     group: tuple[str, ...]
     vector: tuple[str, ...]
-    #: Options to write after an operator's inputs, by operator: ``{"ts_moment": "k=0"}``.
     keywords: dict[str, str]
 
 
@@ -132,8 +116,6 @@ def catalogue(operators: list[dict[str, Any]]) -> Catalogue:
         if kind is None or name in EXCLUDED:
             continue
         inputs = 2 if kind in ("ts", "group") else 1
-        # The shape writes a lookback or a grouping second: an operator wanting another
-        # series there would be handed a number.
         second = SECOND_INPUT.get(kind)
         if (
             info.required == inputs
@@ -158,9 +140,6 @@ def families(cat: Catalogue) -> tuple[str, ...]:
         "group_ts": ("group", "ts"),
     }
     return tuple(f for f in FAMILIES if all(has[n] for n in needs[f]))
-
-
-# --- expressions ------------------------------------------------------------
 
 
 def base(
@@ -280,7 +259,6 @@ def suggest(
         if len(neutralizations) == 1
         else trial.suggest_categorical("neutralization", neutralizations)
     )
-    # A task added before decays were searched has none here and holds its one ``decay``.
     if decays := list(space.get("decays") or ()):
         params["decay"] = (
             decays[0] if len(decays) == 1 else trial.suggest_categorical("decay", decays)
@@ -308,7 +286,6 @@ def request_for(params: dict[str, Any], run: SearchParams) -> SimulationRequest:
             decay=params.get("decay", run.decay),
             truncation=TRUNCATION,
         ),
-        # A task added before backfills followed the category carries every field 21 days.
         regular=render(
             params,
             (run.space.get("backfill") or {}).get(params["field"], BACKFILL),
@@ -337,20 +314,12 @@ def settings_identity(settings: dict[str, Any] | None) -> str:
     return json.dumps(normal, sort_keys=True, default=str)
 
 
-# --- the field pool ---------------------------------------------------------
-
-
 @dataclass(frozen=True, slots=True)
 class Pool:
-    #: Field id to MATRIX or VECTOR, across every searched universe, most complete first.
     fields: dict[str, str]
-    #: Universes holding at least one field, the chosen market's first.
     universes: tuple[str, ...]
-    #: Per universe, the fields it does not have; universes missing none are left out.
     absent: dict[str, list[str]]
-    #: Vector fields left out because no vector operator is allowed.
     vector_skipped: int
-    #: Fields carried other than :data:`BACKFILL` days, for their category.
     backfill: dict[str, int] = field(default_factory=dict[str, int])
 
 
@@ -387,7 +356,6 @@ async def field_pool(
             "offset": 0,
         }
     )
-    # Every universe at once, and no count: only the rows are read.
     pages = await asyncio.gather(
         *(
             queries.fields(
@@ -423,9 +391,6 @@ async def field_pool(
         skipped,
         {f: days for f, days in carry.items() if f in fields},
     )
-
-
-# --- drawing a point --------------------------------------------------------
 
 
 def draw(
@@ -474,7 +439,6 @@ if __name__ == "__main__":
         )
 
     checks = {
-        # BRAIN: Required attribute "percentage" must have a value.
         "a vector operator is given the options BRAIN will not default": reduced("vec_percentage")
         == "rank(ts_backfill(vec_percentage(f, percentage=0.5), 21))"
         and reduced("vec_avg") == "rank(ts_backfill(vec_avg(f), 21))",

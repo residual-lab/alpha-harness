@@ -33,11 +33,8 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-#: How long after a lost send its alpha is waited for before the request is sent again.
 WINDOW = timedelta(minutes=30)
-#: Tolerance between our clock and BRAIN's ``dateCreated``.
 CLOCK_SLACK = timedelta(minutes=2)
-#: Lost sends queued again before one more is given up on.
 MAX_ORPHAN_REQUEUES = 2
 
 _EXPRESSION_KEYS = ("regular", "combo", "selection")
@@ -75,8 +72,6 @@ def matches(payload: dict[str, Any], alpha: dict[str, Any]) -> bool:
     Expressions are compared with whitespace collapsed, since the stored code gains a
     trailing newline.
     """
-    # Translated, not compared as-is: a region-agnostic request comes back as an RA parent,
-    # so the literal comparison refused to adopt every orphaned RA simulation there was.
     if produced_type(payload.get("type", "REGULAR")) != alpha.get("type", "REGULAR"):
         return False
     for key in _EXPRESSION_KEYS:
@@ -147,7 +142,6 @@ async def _listed(endpoints: BrainEndpoints, cluster: _Cluster) -> list[dict[str
         if offset <= ALPHA_LIST_MAX_OFFSET:
             continue
         last = _created(results[-1])
-        # A second holding more than the whole window cannot advance; stop rather than loop.
         if last is None or last - timedelta(seconds=1) <= start:
             break
         start, offset = last - timedelta(seconds=1), 0
@@ -203,7 +197,7 @@ async def reconcile_orphans(
         try:
             listed = await _listed(endpoints, cluster)
         except BrainAuthError:
-            return {"adopted": 0, "requeued": 0}  # The session watch deals with it.
+            return {"adopted": 0, "requeued": 0}
         except BrainError as exc:
             log.warning("reconcile.list_failed", error=str(exc))
             continue
@@ -222,7 +216,6 @@ async def reconcile_orphans(
             if hit is not None:
                 adopted.append((row, hit["id"]))
             elif anchor + WINDOW < now:
-                # A send that keeps losing its answer would otherwise loop here forever.
                 lost_before = row.orphan_requeues >= MAX_ORPHAN_REQUEUES
                 (abandon if lost_before else requeue).append(row.id)
 
@@ -235,7 +228,6 @@ async def reconcile_orphans(
                 from_=[SimStatus.ORPHANED],
                 status=SimStatus.COMPLETE,
                 alpha_id=alpha_id,
-                # It was sent, so it spent quota on the day it went out.
                 submitted_at=row.sent_at or utcnow(),
                 progress=1.0,
                 message=f"Recovered after BRAIN's answer was lost: matched alpha {alpha_id}.",
@@ -263,8 +255,6 @@ async def reconcile_orphans(
             message=f"BRAIN's answer to this simulation was lost {MAX_ORPHAN_REQUEUES + 1} "
             "times and no alpha appeared, so it is not sent again.",
         )
-        # A batch parent carries no alpha of its own; its children are resolved one by
-        # one above. Close it so it does not sit unfinished in every list.
         await transition(
             session,
             [b.id for b in batches],

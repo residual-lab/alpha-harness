@@ -36,7 +36,6 @@ class PromptList(Out):
 class LLMKeyUsage(Out):
     key_id: int
     model: str
-    #: The model's own day, YYYY-MM-DD in its reset time zone.
     day: str
     requests: int
     tokens: int
@@ -47,32 +46,24 @@ class LLMKey(Out):
     id: int
     label: str
     provider: str
-    #: Why the Key can no longer be used (its provider is gone), or null. It is kept for the
-    #: user to delete.
     retired: str | None
     hint: str
     enabled: bool
-    #: The user's own daily ceiling, or null to use the model's.
     daily_limit: int | None
     last_ok_at: str | None
     last_error: str | None
     created_at: str | None
     usage: list[LLMKeyUsage]
-    #: Requests this key may still send each set-up model today, by model id: the model's
-    #: own limit or the key's cap, whichever runs out first. A cap counts every model.
     remaining_today: dict[str, int]
 
 
 class LLMBudget(Out):
     model: str
-    #: How requests name this model: its provider and id together.
     ref: str
     provider: str
-    #: Requests today across every enabled key, each held to its model limit or its cap.
     allowed_today: int
     remaining_today: int
     reset_timezone: str
-    #: Until midnight in ``reset_timezone``, when this model's allowance comes back.
     reset_in_seconds: int
 
 
@@ -80,14 +71,12 @@ class LLMKeyStatus(Out):
     keys: list[LLMKey]
     enabled: int
     budget: list[LLMBudget]
-    #: The soonest any set-up model's day turns over, or null with none set up.
     reset_in_seconds: int | None
 
 
 class KeyWorks(Out):
     key_id: int
     ok: Literal[True]
-    #: How many models the key can reach.
     models: int
 
 
@@ -101,9 +90,6 @@ def _check(result: dict[str, Any]) -> KeyWorks | KeyFailed:
     if result["ok"]:
         return KeyWorks.model_validate(result)
     return KeyFailed.model_validate(result)
-
-
-# --- setup ----------------------------------------------------------------
 
 
 @router.get("/models")
@@ -147,9 +133,7 @@ async def remove_model(provider: str, model: str, state: State) -> None:
 
 
 class OfferedModels(Out):
-    #: Model ids the provider lists for this account, sorted. Empty when it would not say.
     models: list[str]
-    #: Why the list is empty, when it is. The id can still be typed.
     error: str | None
 
 
@@ -157,9 +141,6 @@ class OfferedModels(Out):
 async def offered_models(provider: str, state: State) -> OfferedModels:
     """What a provider's Key can reach, asked live. Costs no generation request."""
     return OfferedModels.model_validate(await state.llm.offered(provider))
-
-
-# --- prompts --------------------------------------------------------------
 
 
 @router.get("/prompts")
@@ -237,7 +218,6 @@ class KeyToggle(BaseModel):
     daily_limit: int | None = Field(
         default=None, ge=1, description="Move this key's daily cap. Left alone when omitted."
     )
-    #: Explicit rather than a zero sentinel, because omitted already means "leave it".
     clear_daily_limit: bool = Field(
         default=False, description="Remove this key's daily cap, going back to the model's."
     )

@@ -1,8 +1,3 @@
-/**
- * Region, Delay and Universe from BRAIN's own settings schema. Keeps the universe legal:
- * when the region changes to one without the current universe, the first legal one is chosen.
- */
-
 import { useEffect } from 'react'
 import type { Scope } from '@/api/types'
 import { type Choice, useScopeOptions } from '@/lib/scope'
@@ -27,14 +22,10 @@ export function ScopePicker({
   scope: Scope
   onChange: (change: Partial<Scope>) => void
   disabled?: boolean
-  /** Which of Region, Delay and Universe to offer; a screen that searches universes leaves it out. */
   parts?: readonly ScopePart[]
 }) {
   const options = useScopeOptions(scope)
 
-  // The delay first: the universes are resolved *against* it, so an impossible delay leaves
-  // the universe list empty and nothing below it can correct itself. All regions runs at
-  // delay 1 only, so arriving there from a delay-0 market would otherwise stick.
   useEffect(() => {
     const first = options.delays[0]
     if (first && !options.delays.some((d) => d.value === String(scope.delay)))

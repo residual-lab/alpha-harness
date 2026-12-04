@@ -1,9 +1,3 @@
-/**
- * Live telemetry over one WebSocket: the backend pushes on a single multiplexed channel (see
- * its `realtime.py`) and replays each topic's last message on connect. Reconnects with
- * backoff, because a local backend restarts often.
- */
-
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 
@@ -13,11 +7,7 @@ type Handler = (payload: unknown) => void
 
 const RECONNECT_MIN = 500
 const RECONNECT_MAX = 10_000
-/** Silence that means the socket is gone. The backend pings every 25s when nothing else is
- * happening, so this only fires when the connection died without closing — a sleep, a
- * suspended VM, a dropped tunnel — which leaves the socket reading OPEN forever. */
 const SILENCE_MS = 60_000
-/** Longer than the backend's 25s ping: an open socket this quiet is presumed dead. */
 const PING_MS = 30_000
 
 class Telemetry {
@@ -62,10 +52,6 @@ class Telemetry {
     socket.onerror = () => socket.close()
   }
 
-  /**
-   * Back from a sleep, another window or a dropped network: reconnect now rather than after
-   * the backoff, or the silence timer for a socket that died while the machine slept.
-   */
   wake(): void {
     this.delay = RECONNECT_MIN
     if (!this.socket) this.connect()
@@ -73,7 +59,6 @@ class Telemetry {
       this.socket.close()
   }
 
-  /** Restart the silence timer. Closing a dead socket is what starts the reconnect. */
   private heard(): void {
     this.lastHeard = Date.now()
     if (this.silence) clearTimeout(this.silence)
@@ -97,7 +82,6 @@ class Telemetry {
 
   onStatus(handler: (connected: boolean) => void): () => void {
     this.statusHandlers.add(handler)
-    // Report the current state at once: the socket opens long before components mount.
     handler(this.connected)
     return () => this.statusHandlers.delete(handler)
   }
@@ -110,12 +94,6 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') telemetry.wake()
 })
 
-/**
- * Refetch queries under `queryKey` whenever `topic` reports a change. The socket is a signal,
- * not state, so a drifting payload shape can never desync the UI; bursts collapse to one
- * refetch per `minGapMs`, with a trailing call so the final state still lands. `exact` refetches
- * that one query and nothing nested under it.
- */
 export function useRefetchOn(
   topic: Topic,
   queryKey: readonly unknown[],
@@ -125,7 +103,6 @@ export function useRefetchOn(
   const queryClient = useQueryClient()
   const last = useRef(0)
   const pending = useRef<ReturnType<typeof setTimeout> | null>(null)
-  // Read when a message lands, so one subscription serves every render.
   const latest = useRef({ queryKey, minGapMs, exact })
   useEffect(() => {
     latest.current = { queryKey, minGapMs, exact }

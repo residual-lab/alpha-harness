@@ -11,9 +11,7 @@ import { useCountdown, useKeys, useModels, useProviderLabel } from './shared'
 interface KeyModelRow {
   key: LLMKey
   model: LLMModel
-  /** What this Key may send this model today: the model's limit, or the Key's cap if lower. */
   allowed: number
-  /** What is left of that, as the backend counts it: a Key's cap counts every model it serves. */
   remaining: number
   tokens: number
 }
@@ -21,7 +19,6 @@ interface KeyModelRow {
 export function Budget() {
   const keys = useKeys(60_000)
   const models = useModels()
-  // Same key and query as the header clock, so this costs nothing extra.
   const bar = useQuery({
     queryKey: ['bar'],
     queryFn: () => today.bar(),
@@ -191,7 +188,6 @@ export function Budget() {
   )
 }
 
-/** One model's countdown to its provider's new day, ticking between refetches. */
 function ResetIn({
   seconds,
   fetchedAt,

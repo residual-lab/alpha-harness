@@ -45,6 +45,7 @@ from ..labs.objectives import FAILURE, OBJECTIVES, StudyNotFoundError
 from ..labs.params import (
     CORRELATION_BREAKER,
     FIELDS_SAMPLER,
+    LLM_REMIX_LAB,
     SETTINGS_SAMPLER,
     SUPER_LAB,
     TASK_SAMPLERS,
@@ -62,25 +63,18 @@ log = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/api/lab-tasks", tags=["lab-tasks"])
 
-#: Labs that vary settings around one fixed expression, so ``template_source`` is that
-#: expression rather than a skeleton to search.
-ONE_EXPRESSION = frozenset({SETTINGS_SAMPLER, CORRELATION_BREAKER, FIELDS_SAMPLER})
+ONE_EXPRESSION = frozenset({SETTINGS_SAMPLER, CORRELATION_BREAKER, FIELDS_SAMPLER, LLM_REMIX_LAB})
 
-#: Where a task can be run from: never started, paused, or failed. A failed task may have
-#: sent simulations that finished after it stopped; running it again scores them.
 RUNNABLE = (StudyStatus.IDLE, StudyStatus.PAUSED, StudyStatus.FAILED)
 FINISHED = (StudyStatus.COMPLETE, StudyStatus.FAILED)
 
 
 class TaskChange(BaseModel):
-    #: Up to the engine's slots, or BRAIN's SuperAlpha limit for a Super Lab task (checked in
-    #: the route, which knows the task).
     cores: int | None = Field(default=None, ge=1, le=SIMULATION_SLOTS)
     simulations: int | None = Field(default=None, ge=1, le=search.MAX_SIMULATIONS)
 
 
 class TaskName(BaseModel):
-    #: Blank clears it, back to the lab and template.
     name: str | None = Field(default=None, max_length=128)
 
 
@@ -89,7 +83,6 @@ class Failure(Out):
     count: int
 
 
-#: Reasons a task's detail lists for simulations that returned no Alpha, most frequent first.
 MAX_REASONS = 3
 
 
@@ -99,70 +92,49 @@ def _reason(message: str | None) -> str:
 
 class LabTask(Out):
     id: int
-    #: The name the user gave it, if any.
     name: str | None
     lab: str
     lab_name: str
-    #: Template Lab only: the template's name and its skeleton.
     template_name: str | None
     template: str | None
-    #: IDLE: not started. QUEUED: run, waiting for its cores to fit in the free slots.
     status: StudyStatus
     stopping: bool
     message: str | None
     region: str | None
     delay: int | None
-    #: Settings Sampler only: what the sweep holds fixed, and where it came from.
     alpha_id: str | None = None
     markets: int | None = None
     truncation: float | None = None
-    #: Settings Sampler: truncation set per market by the Truncation Agent.
     truncation_agent: bool = False
     nan_handling: str | None = None
     test_period: str | None = None
-    #: The expression every simulation in the task ran, for the tasks that have one: the
-    #: Settings Sampler and the Correlation Breaker vary settings around a fixed expression.
-    #: Null for a lab that searches expressions, where there is no single answer.
     expression: str | None = None
-    #: Evolution Lab only: its market's universe, seeds, population and mutation rate.
     universe: str | None
     seeds: int
     population: int | None
     mutation_rate: float | None
-    #: Search Lab and Template Lab only.
     decay: int | None
-    #: Settings Sampler: every simulation draws BRAIN's visualizations.
     visualization: bool = False
-    #: The Decays a Settings Sampler sweeps or a Search Lab task searches, in place of
-    #: ``decay``; empty when it holds one.
     decays: list[int] = Field(default_factory=list[int])
     cores: int
     dataset_ids: list[str]
     fields: int
     target: int
     simulated: int
-    #: Of ``simulated``, how many came back from the dedup cache without spending quota.
     cached: int
-    #: Quick Alphas that passed and were simulated again in Full: quota spent on top of
-    #: ``target``, which BRAIN needs before it will take them.
     full_runs: int = 0
     queued: int
     running: int
     failed: int
-    #: Why simulations returned no Alpha, as BRAIN said it.
     failures: list[Failure]
-    #: The best value of what the task searches for: Sharpe, or Train Fitness for Evolution Lab.
     best: float | None
     objective_label: str
     created_at: str | None
-    #: When Run was pressed. A task then waits for its cores, which can be a long time and is
-    #: not running time -- the two are shown apart rather than added together.
     queued_at: str | None = None
-    #: When it first began running, which is where elapsed time is measured from.
     started_at: str | None
     finished_at: str | None
-    #: LLM Power Pool Lab only: answered calls by the model that answered them.
     llm_models: dict[str, int] = Field(default_factory=dict[str, int])
+    remix_axes: dict[str, dict[str, int]] = Field(default_factory=dict[str, dict[str, int]])
 
 
 class LabTasks(Out):
@@ -176,7 +148,6 @@ class TaskRemoved(Out):
 
 class RankedAlpha(Out):
     trial_id: int
-    #: Its place in the sweep, as queued.
     number: int
     alpha_id: str | None
     expression: str | None
@@ -188,42 +159,20 @@ class RankedAlpha(Out):
     returns: float | None
     drawdown: float | None
     margin: float | None
-    #: From the vault, which holds every simulated Alpha; a trial's own stats may lack them.
     long_count: int | None = None
     short_count: int | None = None
-    #: The Sharpe once 5 bps is charged against each day's own turnover. Null until the daily
-    #: PnL *and* turnover are stored.
     after_cost_sharpe: float | None = None
-    #: The held-out test years, from the vault: where an Alpha that only fits its train years
-    #: shows it. Shown, never searched on, so they stay out of sample. Null without a test period.
     test_sharpe: float | None = None
     test_fitness: float | None = None
-    #: The train years', from the vault: with ``sharpe`` and ``test_sharpe``, what tells a
-    #: straight line (an implausible Sharpe in any period) from a signal.
     train_sharpe: float | None = None
-    #: The highest correlation with any consultant Alpha in production, which BRAIN wants
-    #: below 0.7. Null until BRAIN has been asked: it limits these checks per hour.
     prod_correlation: float | None = None
     failed_checks: list[str]
-    #: Of ``failed_checks``, those that gate submission. A check BRAIN fails for a reason
-    #: that is nothing to do with the Alpha is left out, so an empty list means submittable.
     refused_by: list[str]
-    #: Already on the platform. It is still a result of this task, so it is listed, but it
-    #: is no longer a candidate: its Power Pool correlation is measured against a pool it is
-    #: itself in, and self-correlation is excluded, so the figure shown is its *next* closest.
     submitted: bool = False
-    #: Nothing BRAIN has reported refuses it: no FAIL and no ERROR.
     submittable: bool
-    #: Submittable only because a check has not answered yet: not a promise to submit on.
     pending: bool = False
-    #: Simulated in Quick mode: the figures stand, but BRAIN submits it only once it is
-    #: simulated again in Full. The task does that for every one that passes, and the Full
-    #: Alpha replaces it here once it is back.
     quick: bool = False
-    #: A check that decides submission came back ERROR: BRAIN could not judge it, which is
-    #: told apart from an Alpha a check refused.
     errored: bool = False
-    #: The limit each of BRAIN's figure checks names for this Alpha, by check name.
     limits: dict[str, float] = Field(default_factory=dict)
 
 
@@ -247,18 +196,11 @@ class PowerPoolRow(Out):
     universe: str | None
     delay: int | None
     sharpe: float | None
-    #: Its highest correlation with a pool member; null when none shared enough days.
     correlation: float | None
-    #: Pool members it was compared against.
     against: int
-    #: The member it correlates most with, and that member's Sharpe.
     closest: str | None
     closest_sharpe: float | None
-    #: The Sharpe it would need to clear *every* collision at or above the ceiling, which is
-    #: not always the closest one's. Null below the ceiling, where there is nothing to beat.
     needed: float | None
-    #: ``clear`` below the ceiling, ``beats`` above it but past the Sharpe rule, ``blocked``
-    #: above it without the Sharpe, ``unmeasured`` when no pair shared enough days.
     verdict: Literal["clear", "beats", "blocked", "unmeasured"]
 
 
@@ -266,12 +208,8 @@ class PowerPoolScope(Out):
     """One region: the pool its Alphas are measured against."""
 
     region: str
-    #: The submitted Power Pool Alphas of this region, whatever their delay or universe.
     pool: list[str]
-    #: Of those, with no stored series and none asked for yet, so they could not be measured.
-    #: A sync downloads them.
     pool_without_pnl: list[str]
-    #: Of those, that BRAIN answered with no PnL for: a sync asks again after a day.
     pool_no_pnl_on_brain: list[str]
 
 
@@ -280,16 +218,10 @@ class PowerPoolCorrelation(Out):
 
     ceiling: float
     sharpe_edge: float
-    #: Submitted Power Pool Alphas held locally, across every market.
     pool_size: int
-    #: The task's Alphas BRAIN treats as Power Pool eligible, and the rest, which this
-    #: measurement has nothing to say about.
     power_pool_alphas: int
     other_alphas: int
-    #: Of the Power Pool ones, those with no stored series yet.
     without_pnl: list[str]
-    #: One entry per measured Alpha, flat: the table that shows these is a list of Alphas,
-    #: not a list of regions, and the region is on the row already.
     rows: list[PowerPoolRow]
     scopes: list[PowerPoolScope]
 
@@ -317,11 +249,7 @@ async def _one(state: Any, task_id: int) -> Study:
     return row
 
 
-#: Progress of complete tasks, which nothing changes once complete: by task, with the status,
-#: target and update time it was counted at, so a task extended or edited is counted again.
 _SETTLED_PROGRESS: dict[int, tuple[tuple[Any, ...], dict[str, Any]]] = {}
-#: A task in one of these, with nothing out on BRAIN, has trials that cannot change until
-#: the task itself does: counted once, until then.
 SETTLED = (StudyStatus.COMPLETE, StudyStatus.PAUSED, StudyStatus.FAILED, StudyStatus.IDLE)
 
 
@@ -352,7 +280,6 @@ async def _progress(state: Any, rows: list[Study]) -> dict[int, dict[str, Any]]:
         )
         for study_id, trial_state, n in states.all():
             out[study_id]["states"][str(trial_state)] = int(n)
-        # Three counts in one pass over the trials rather than one pass each.
         counted = await session.execute(
             select(
                 Trial.study_id,
@@ -362,8 +289,6 @@ async def _progress(state: Any, rows: list[Study]) -> dict[int, dict[str, Any]]:
                     or_(Trial.message.is_(None), Trial.message != scheduler.FREE),
                     scheduler.full_run(),
                 ),
-                # An Alpha that returned no value is scored at the failure value, so it is not
-                # a best; nor is a seed, which was scored before the task began.
                 func.max(value).filter(
                     Trial.state == TrialState.COMPLETE,
                     value > FAILURE,
@@ -410,12 +335,9 @@ def _fields(space: Any) -> int:
 
 def _setup(row: Study) -> dict[str, Any]:
     """What a task's entry reads from its parameters and source."""
-    # Read raw on purpose: this only displays, and one malformed old row must not take the
-    # whole Tasks list down with a validation error.
     params = row.sampler_params or {}
     space = params.get("space")
     searched = space.get("decays") if isinstance(space, dict) else None
-    # Several decays, swept (Settings Sampler) or searched (Search Lab), stand in for one.
     decays = params.get("decays") or (searched if searched and len(searched) > 1 else [])
     return {
         "template": row.template_source if row.sampler == TEMPLATE_SAMPLER else None,
@@ -440,12 +362,11 @@ def _setup(row: Study) -> dict[str, Any]:
         "datasetIds": params.get("datasetIds") or [],
         "fields": _fields(params.get("space")),
         "llmModels": (params.get("llm") or {}).get("byModel") or {},
+        "remixAxes": (params.get("llm") or {}).get("axes") or {},
         "queuedAt": params.get("queuedAt"),
     }
 
 
-#: Each task's :func:`_setup`, with the update time it was read at: a task is read whole again
-#: only once its row has changed.
 _SETUPS: dict[int, tuple[Any, dict[str, Any]]] = {}
 
 
@@ -476,7 +397,6 @@ def _task(row: Study, progress: dict[str, Any], setup: dict[str, Any] | None = N
             "status": row.status,
             "message": row.message,
             "target": row.max_trials,
-            # What spent quota, as the scheduler counts toward the target.
             "simulated": told - progress["free"] - progress["fullRuns"],
             "cached": progress["free"],
             "fullRuns": progress["fullRuns"],
@@ -518,7 +438,6 @@ async def list_tasks(state: State) -> LabTasks:
 async def queue_tasks(state: Any, ids: list[int]) -> None:
     """Hand tasks to the scheduler. Each starts as soon as its cores fit."""
     queued_at = utcnow().isoformat()
-    # The same lock ``remove`` holds, so a task cannot be queued while it is being deleted.
     async with contextlib.AsyncExitStack() as stack:
         for task_id in sorted(ids):
             await stack.enter_async_context(state.optimizer.lock(task_id))
@@ -526,7 +445,6 @@ async def queue_tasks(state: Any, ids: list[int]) -> None:
             for task_id in ids:
                 row = await session.get(Study, task_id)
                 if row is not None and row.status in RUNNABLE:
-                    # Why it stopped by itself no longer holds once it is asked to run again.
                     if row.status in (StudyStatus.FAILED, StudyStatus.PAUSED):
                         row.message = None
                         row.finished_at = None
@@ -547,8 +465,6 @@ async def run_all(state: State) -> LabTasks:
     return await list_tasks(state)
 
 
-# Registered before the ``/{task_id}`` routes: that path matches any single segment, so a
-# literal one declared after it is never reached and answers 405 instead.
 @router.post("/power-pool-workflow", status_code=202)
 async def power_pool_workflow(body: AlphaIds, state: State) -> WorkflowStarted:
     """Narrow these Alphas in three steps, each on what the one before kept: unsubmitted, then
@@ -567,7 +483,6 @@ async def power_pool_workflow(body: AlphaIds, state: State) -> WorkflowStarted:
         stored = await state.alphas.by_ids(alpha_ids)
         unsubmitted = [a for a in alpha_ids if a in stored and not is_submitted(stored[a])]
         survivors = [a for a in unsubmitted if clean(checks_of(stored[a].get("checks")))]
-        # Only an Alpha BRAIN judges as Power Pool is measured, so only its PnL is fetched.
         judged = [a for a in survivors if power_pool.is_power_pool(stored[a])]
         pool = await _pool_members(state)
         wanted = {power_pool.scope_of(stored[a]) for a in judged}
@@ -599,15 +514,11 @@ async def power_pool_workflow(body: AlphaIds, state: State) -> WorkflowStarted:
     return WorkflowStarted(task_id=started)
 
 
-#: The least to wait once BRAIN still refuses a correlation check after the client's own
-#: retries: its limit is per hour, so asking again a minute later only spends another refusal.
 PROD_WAIT = 300.0
-#: How often a check waiting on a closed connection looks again.
 PAUSED_WAIT = 10.0
 
 
 def _prod_key(alpha_id: str) -> str:
-    # The key the Alpha page keeps BRAIN's answer under, so either one fills the other.
     return f"correlation:prod:{alpha_id}"
 
 
@@ -656,8 +567,6 @@ async def check_prod_correlation(body: AlphaIds, state: State) -> WorkflowStarte
             while True:
                 link = state.client.connection
                 if not link.open:
-                    # Offline or signed out: wait for the connection rather than fail every Alpha
-                    # left, as 303 did in one consultant's log.
                     await state.tasks.update(task, detail=f"{progress} · waiting for BRAIN")
                     await asyncio.sleep(PAUSED_WAIT)
                     continue
@@ -673,10 +582,9 @@ async def check_prod_correlation(body: AlphaIds, state: State) -> WorkflowStarte
                     )
                     await asyncio.sleep(wait)
                     continue
-                # One Alpha BRAIN cannot check must not abandon the rest.
                 except BrainError as exc:
                     if not state.client.connection.open:
-                        continue  # The connection closed under it: this Alpha is asked again.
+                        continue
                     log.warning("prod_correlation.failed", alpha_id=alpha_id, error=exc.message)
                     failed += 1
                     break
@@ -720,20 +628,16 @@ class SubmissionPick(Out):
     region: str | None
     sharpe: float | None
     after_cost_sharpe: float | None
-    #: Its highest Power Pool Correlation with the pool and every earlier pick.
     correlation: float | None
     closest: str | None
     verdict: str
-    #: Candidates its submission would block.
     blocks: int
 
 
 class Blocked(Out):
     alpha_id: str
-    #: The pick whose submission blocks it.
     by: str
     sharpe: float | None
-    #: It would still pass if submitted before ``by``, whose Sharpe clears 1.10x its own.
     passes_first: bool
 
 
@@ -744,7 +648,6 @@ class SubmissionOrder(Out):
     candidates: int
     picks: list[SubmissionPick]
     blocked: list[Blocked]
-    #: Could not be measured against an earlier pick: no stored daily PnL.
     unmeasured: list[str]
 
 
@@ -811,7 +714,7 @@ async def run(task_id: int, state: State) -> LabTask:
 @router.post("/{task_id}/pause")
 async def pause(task_id: int, state: State) -> LabTask:
     """Queue nothing more for now. Simulations already sent finish; the rest wait for Run."""
-    await _one(state, task_id)  # 404 for an unknown task
+    await _one(state, task_id)
     if await scheduler.pause(state.optimizer, task_id) is None:
         raise refuse(409, "not_running", "Only a running or waiting task can pause.")
     return await _payload(state, task_id)
@@ -864,7 +767,7 @@ async def change(task_id: int, body: TaskChange, state: State) -> LabTask:
 @router.put("/{task_id}/name")
 async def rename(task_id: int, body: TaskName, state: State) -> LabTask:
     """Name a task, whatever its state. Nothing it runs changes."""
-    await _one(state, task_id)  # 404 for an unknown task
+    await _one(state, task_id)
     async with state.db.session() as session:
         await session.execute(
             update(Study).where(Study.id == task_id).values(label=(body.name or "").strip() or None)
@@ -875,12 +778,8 @@ async def rename(task_id: int, body: TaskName, state: State) -> LabTask:
 @router.delete("/{task_id}")
 async def remove(task_id: int, state: State) -> TaskRemoved:
     """Remove a task that is not running. The Alphas it found stay in Alphas."""
-    # Held across the check and the delete: a ``run`` landing between them queued work for a
-    # task whose rows were then deleted under it, leaving simulations nothing would score.
     async with state.optimizer.lock(task_id):
         row = await _one(state, task_id)
-        # Asks the simulation rows, not the trials: a task that failed mid-round never scores
-        # its last trials, so they read RUNNING forever after their simulations finished.
         async with state.db.session() as session:
             out = await session.scalar(
                 select(func.count())
@@ -905,12 +804,10 @@ async def remove(task_id: int, state: State) -> TaskRemoved:
 async def top(
     task_id: int,
     state: State,
-    # A sweep's whole result set is worth scrolling, so the ceiling is a day's
-    # simulations rather than a page; the caller asks for what it means to show.
     limit: Annotated[int, Query(ge=1, le=5000)] = 20,
 ) -> Response:
     """The task's best Alphas on what it searches for. Seeds are not among them."""
-    await _one(state, task_id)  # 404 for an unknown task
+    await _one(state, task_id)
     async with state.db.session() as session:
         best = list(
             (
@@ -928,16 +825,9 @@ async def top(
         )
     stored = await state.alphas.by_ids([t.alpha_id for t in best if t.alpha_id])
     current = {a: checks_of(r.get("checks")) for a, r in stored.items() if r.get("checks")}
-    # A region-agnostic parent is judged on its children, as BRAIN judges it.
     current |= await state.alphas.family_checks(stored)
     prod = await _prod_correlations(state, list(stored), current)
-    # No download is started from here. Reading a page is not asking for one, and these are
-    # three BRAIN requests per Alpha: enough of them earns a 429, which holds up every read of
-    # an Alpha, captures included. Calculate After-Cost Sharpe is the way to ask, and it says
-    # how many it will fetch before it does.
     rows = [r | _from_vault(r["alphaId"], stored, prod) for r in ranked(best, current)]
-    # The rows already have the model's fields, as this module's self-check holds them to: made
-    # into models only to be dumped, 5,000 took 80-120 ms on the event loop, against 9-16 ms.
     return Response(msgspec.json.encode(rows), media_type="application/json")
 
 
@@ -958,7 +848,6 @@ def _from_vault(
     }
 
 
-#: Verdicts that let an Alpha into the Power Pool on correlation.
 SATISFIED = frozenset({"clear", "beats"})
 
 
@@ -974,8 +863,6 @@ async def _power_pool(state: State, alpha_ids: list[str]) -> PowerPoolCorrelatio
     """Correlate these Alphas against the submitted Power Pool, region by region."""
     pool_meta = await _pool_members(state)
     stored = await state.alphas.by_ids(list(dict.fromkeys(alpha_ids)))
-    # BRAIN attaches POWER_POOL_CORRELATION only to Alphas it would judge this way, so the
-    # rest of the sweep is nothing to do with the Power Pool and is counted, not measured.
     candidates = {a: r for a, r in stored.items() if power_pool.is_power_pool(r)}
     by_region: dict[str, list[str]] = {}
     for alpha_id, r in pool_meta.items():
@@ -990,9 +877,6 @@ async def _power_pool(state: State, alpha_ids: list[str]) -> PowerPoolCorrelatio
     has_pnl = set(grid[0])
     without_pnl: list[str] = []
     wanted: dict[str, list[str]] = {}
-    # A region with nothing submitted in it needs no series and no arithmetic: there is
-    # nothing for its Alphas to be correlated against, so each one is the first of its region
-    # and clear on this rule. Leaving them out read as a refusal, which is the opposite.
     unopposed: dict[str, list[str]] = {}
     for alpha_id in dict.fromkeys(alpha_ids):
         row = candidates.get(alpha_id)
@@ -1002,16 +886,11 @@ async def _power_pool(state: State, alpha_ids: list[str]) -> PowerPoolCorrelatio
         if region not in by_region:
             unopposed.setdefault(region, []).append(alpha_id)
             continue
-        # The region is listed even when none of its Alphas can be measured yet, so its
-        # scope still names the pool members a Portfolio sync has not downloaded.
         measurable = wanted.setdefault(region, [])
         if alpha_id in has_pnl:
             measurable.append(alpha_id)
         else:
             without_pnl.append(alpha_id)
-
-    # Nothing is downloaded here: an Alpha with no series is reported in ``without_pnl`` and
-    # left out, and the Power Pool Workflow fetches it when the reader wants it.
 
     scopes: list[PowerPoolScope] = []
     measured: list[PowerPoolRow] = [
@@ -1026,8 +905,6 @@ async def _power_pool(state: State, alpha_ids: list[str]) -> PowerPoolCorrelatio
     on_brain = await state.alphas.pnl_absent([m for m in pool_meta if m not in has_pnl])
     for region in sorted(wanted, key=lambda r: (-len(wanted[r]), r)):
         members = by_region[region]
-        # Every member, synced or not: a member without PnL is a collision nobody measured,
-        # and an unsynced pool must read as unmeasured, not as an empty one.
         found = await asyncio.to_thread(
             partial(power_pool.correlate, grid, meta, wanted[region], members, last_days=last_days)
         )
@@ -1060,12 +937,8 @@ class TaskAlpha(RankedAlpha):
     task_name: str
 
 
-#: Ids per ``IN`` list, under SQLite's cap on bound variables.
 TRIAL_CHUNK = 900
 
-#: (Trial id, its Alpha) -> refused when it was simulated. A finished trial's own checks never
-#: change, and judging every one again on each refresh decoded tens of thousands of check
-#: lists. The Alpha is in the key because SQLite can give a deleted trial's id to a new one.
 _REFUSED: dict[tuple[int, str | None], bool] = {}
 
 
@@ -1087,16 +960,11 @@ async def _not_refused(session: Any, ids: list[tuple[int, str | None]]) -> list[
 
     def judge() -> None:
         for trial_id, alpha_id, checks, region in raw:
-            # A region-agnostic trial ran with one child's checks standing in; the family is
-            # judged on all its children once read, so it is never dropped here.
-            # FAIL only: an ERROR is BRAIN failing to run the check, which a re-check can turn
-            # into a PASS, so that Alpha is judged on the vault's current checks instead.
             refused = region != REGION_AGNOSTIC_REGION and (
                 "FAIL" in gating_results(loads(checks) if checks else [])
             )
             _REFUSED[trial_id, alpha_id] = refused
 
-    # Off the event loop: the first refresh after a start judges every finished trial.
     await asyncio.to_thread(judge)
     return [i for i, alpha_id in ids if not _REFUSED.get((i, alpha_id), False)]
 
@@ -1111,8 +979,6 @@ async def submittable_alphas(state: State) -> list[TaskAlpha]:
     """
     tasks = {row.id: row for row in await _rows(state)}
     async with state.db.session() as session:
-        # In row order, so each chunk below reads neighbouring rows. Sorted here: ordered in SQL,
-        # the read left the index for every finished trial's row, 400 ms against 80.
         ids = sorted(
             (
                 await session.execute(
@@ -1126,8 +992,6 @@ async def submittable_alphas(state: State) -> list[TaskAlpha]:
             ).tuples(),
             key=lambda found: found[0],
         )
-        # A check that FAILed at simulation time stays failed: BRAIN's later checks only settle
-        # what was PENDING or ERROR. Only the rest are read whole, about one in ten measured.
         kept = await _not_refused(session, ids)
         trials: list[Trial] = []
         for chunk in itertools.batched(kept, TRIAL_CHUNK, strict=False):
@@ -1135,7 +999,6 @@ async def submittable_alphas(state: State) -> list[TaskAlpha]:
     trials.sort(key=lambda t: (t.study_id, t.number))
     stored = await state.alphas.by_ids(list({str(t.alpha_id) for t in trials}))
     current = {a: checks_of(r.get("checks")) for a, r in stored.items() if r.get("checks")}
-    # A region-agnostic parent is judged on its children, as BRAIN judges it.
     current |= await state.alphas.family_checks(stored)
     prod = await _prod_correlations(state, list(stored), current)
     by_trial = {t.id: t.study_id for t in trials}

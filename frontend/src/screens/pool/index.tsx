@@ -1,8 +1,3 @@
-/**
- * Alphas (spec §4.5): everything stored locally, and what is submittable. Submission stays
- * on BRAIN: this screen links there and never submits.
- */
-
 import { Link, useParams } from '@tanstack/react-router'
 import { POOL_TABS } from '@/shell/nav'
 import { Empty, LINK, Page, PageHeader, Panel, TabBar, TabLink } from '@/ui/kit'

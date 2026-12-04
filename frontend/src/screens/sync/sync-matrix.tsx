@@ -1,9 +1,3 @@
-/**
- * The Sync matrix: every market BRAIN offers as a Region × Universe matrix, each
- * cell split into Delay 0 | Delay 1, filling live as a sync works through it. Click a half
- * to open that market in the Data Explorer.
- */
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RefreshCwIcon, XIcon } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
@@ -21,7 +15,6 @@ import { Confirm } from '@/ui/overlay'
 
 type TileState = SyncMarket['state']
 
-/** Each Delay half, by state. Fetching sweeps an ink shimmer across; synced settles solid. */
 const HALF: Record<TileState, string> = {
   waiting: 'bg-surface-3',
   fetching:
@@ -47,25 +40,17 @@ const NO_DELAY =
 
 const keyOf = (region: string, delay: number, universe: string) => `${region}|${delay}|${universe}`
 
-/** Seconds between two ISO timestamps, or `null` while either is missing. */
 function seconds(from: string | null | undefined, to: string | null | undefined): number | null {
   if (!from || !to) return null
   const span = (Date.parse(to) - Date.parse(from)) / 1000
   return Number.isFinite(span) && span >= 0 ? span : null
 }
 
-/** Counts up in its own component, so a running sync does not re-render the whole panel. */
 function Elapsed({ since }: { since: string }) {
   const now = useNow(1000)
   return <span className="num text-ink">{fmt.duration((now - Date.parse(since)) / 1000)}</span>
 }
 
-/**
- * The live run, but only when it is the kind the asking panel owns.
- *
- * Both downloads report through the same run row, so a panel has to recognise its own: an
- * all-regions sync carries nothing but region ALL markets, and an ordinary one carries none.
- */
 function ownRun(run: SyncRun | null | undefined, regionAgnostic: boolean) {
   const markets = run?.markets ?? []
   const mine =
@@ -98,12 +83,9 @@ export function SyncHero({
     queryFn: catalog.size,
   })
 
-  // Progress arrives on the socket; a finished run refreshes everything the catalog feeds.
   const run = useLive((s) => s.sync)
   const { full, running } = ownRun(run, false)
   const settled = run && run.status !== 'RUNNING' ? `${run.id}:${run.status}` : null
-  // A run that had already ended when this screen opened is in the catalog the queries just
-  // loaded; only a run settling under the open screen is news.
   const seen = useRef(settled)
   useEffect(() => {
     if (settled && seen.current !== settled) {
@@ -112,7 +94,6 @@ export function SyncHero({
     }
   }, [settled, queryClient])
 
-  // The run being cancelled, held by id: it can finish on its own while the dialog is open.
   const [cancelId, setCancelId] = useState<number | null>(null)
   const cancel = useMutation({
     mutationFn: catalog.cancel,
@@ -132,22 +113,17 @@ export function SyncHero({
       if (!column.includes(m.universe)) column.push(m.universe)
       universes.set(m.region, column)
     }
-    // Widest markets first, so the tallest columns lead and the grid fills from the left.
     const ordinary = [...universes.keys()]
       .filter((r) => r !== REGION_AGNOSTIC_REGION)
       .sort(
         (a, b) =>
           (universes.get(b)?.length ?? 0) - (universes.get(a)?.length ?? 0) || a.localeCompare(b),
       )
-    // All regions is a different kind of market, not a wider one, so it is drawn in its own
-    // panel rather than as a tenth column here.
     const ordinaryMarkets = list.filter((m) => m.region !== REGION_AGNOSTIC_REGION)
     const exists = new Set(list.map((m) => keyOf(m.region, m.delay, m.universe)))
     return { total: ordinaryMarkets.length, regions: ordinary, delays, universes, exists }
   }, [markets.data])
 
-  // While a sync runs its own per-market states are the truth; otherwise what the catalog holds,
-  // plus any market the last sync could not finish.
   const states = useMemo(() => {
     const map = new Map<string, { state: TileState; fields: number | null }>()
     for (const r of scopes.data ?? [])
@@ -166,8 +142,6 @@ export function SyncHero({
     return map
   }, [scopes.data, full, running])
 
-  // Only the markets this grid draws: the all-regions one is counted in its own panel, and one
-  // BRAIN has retired stays in the catalog until a full sync prunes it ("52 of 47 synced").
   const held = (scopes.data ?? []).filter(
     (r) =>
       r.region !== REGION_AGNOSTIC_REGION &&
@@ -176,7 +150,6 @@ export function SyncHero({
   const syncedMarkets = held.length
   const syncedFields = held.reduce((sum, r) => sum + r.fields, 0)
   const finished = seconds(full?.startedAt, full?.finishedAt)
-  // From the catalog rather than the run, so it survives a restart with the other figures.
   const regionsSynced = new Set(held.map((r) => r.region)).size
 
   return (
@@ -317,8 +290,6 @@ export function SyncHero({
                           scope.region === region &&
                           scope.delay === delay &&
                           scope.universe === universe
-                        // Not aria-pressed: this opens the market in the Data Explorer rather
-                        // than toggling anything, so the ring's meaning goes in the label.
                         const label = `${region} · Delay ${delay} · ${universe}: ${LABEL[tile.state]}${tile.fields != null ? ` · ${fmt.int(tile.fields)} fields` : ''}${selected ? ' · shown in the Data Explorer' : ''}`
                         return (
                           <button
@@ -391,14 +362,6 @@ export function SyncHero({
   )
 }
 
-/**
- * The region-agnostic market, on its own.
- *
- * One expression, run in USA, Europe, Asia and Global at once. BRAIN will not hand its fields
- * over the way it hands over every other market's — fifty at a time, dataset by dataset — so
- * it is a separate download, in a panel that says what it costs before you start it. Three
- * universes, one row: `ALL` has no Delay 0 and never will.
- */
 export function RegionAgnosticHero({
   scope,
   onPick,
@@ -451,8 +414,6 @@ export function RegionAgnosticHero({
     [full],
   )
 
-  // BRAIN lists region ALL only for an account that may simulate region-agnostically, so an
-  // empty market list is the permission answer: nothing to offer, nothing to show.
   if (universes.length === 0) return null
 
   const syncedFields = [...held.values()].reduce((sum, n) => sum + n, 0)
@@ -553,7 +514,6 @@ export function RegionAgnosticHero({
   )
 }
 
-/** Start a catalog download. Calls BRAIN, spends no simulations. */
 function useDownload(regionAgnostic: boolean) {
   const queryClient = useQueryClient()
   return useMutation({
@@ -567,7 +527,6 @@ function useDownload(regionAgnostic: boolean) {
   })
 }
 
-/** The one sync button: every market's data fields, then dataset details. Asks first, since it runs against BRAIN for minutes. */
 export function SyncButton({
   children,
   variant = 'secondary',
@@ -577,7 +536,6 @@ export function SyncButton({
   children: ReactNode
   variant?: 'primary' | 'secondary'
   size?: 'sm' | 'md'
-  /** Include region ALL, which BRAIN serves fifty fields at a time. */
   regionAgnostic?: boolean
 }) {
   const [open, setOpen] = useState(false)

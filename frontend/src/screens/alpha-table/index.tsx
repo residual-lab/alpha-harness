@@ -1,10 +1,3 @@
-/**
- * The one Alpha table. Every screen that lists Alphas uses it, so each gets the same columns,
- * the same column picker, sorting, angles and After-Cost Mode. Each screen keeps its own choice
- * of columns, under its own `view` name. Where a screen has no use of its own for ticked rows,
- * ticking them tags those Alphas on BRAIN.
- */
-
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Columns3Icon, TagIcon } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
@@ -32,14 +25,11 @@ type NetFigures = components['schemas']['NetFigures']
 
 interface View {
   shown: string[]
-  /** Correlations shown as the angle ``arccos(rho)`` between the two PnL series. */
   angles: boolean
-  /** After-Cost Mode: figures worked out again on PnL net of ``bps``. */
   afterCost: boolean
   bps: number
 }
 
-/** Portfolio's choice from before every table shared one store. */
 function legacyPortfolio(): Partial<View> | undefined {
   try {
     const saved = localStorage.getItem('alpha-harness-portfolio-columns')
@@ -63,21 +53,16 @@ const setView = (id: string, patch: Partial<View>) =>
   useViews.setState((s) => ({ views: { ...s.views, [id]: { ...s.views[id], ...patch } } }))
 
 const DEFAULT_BPS = 5
-/** Alphas tagged in one request, as the backend takes them. */
 const MAX_TAGGED = 500
 
-/** The cost a table charges, in bps. */
 export const useCostBps = (view: string) => useViews((s) => s.views[view]?.bps ?? DEFAULT_BPS)
 
-/** The cost a table's figures are net of, or ``undefined`` while After-Cost Mode is off. */
 export function useNetBps(view: string): number | undefined {
   const on = useViews((s) => s.views[view]?.afterCost ?? false)
   const bps = useCostBps(view)
   return on && bps > 0 ? bps : undefined
 }
 
-/** The cost input, wherever a screen offers it. Out-of-range or empty text snaps back to the
- *  cost actually used once the field is left, so it never shows a number that is not. */
 export function CostInput({ view, disabled }: { view: string; disabled?: boolean }) {
   const bps = useCostBps(view)
   const [text, setText] = useState(String(bps))
@@ -105,7 +90,6 @@ export function CostInput({ view, disabled }: { view: string; disabled?: boolean
   )
 }
 
-/** The figures the backend works out net of cost from a stored daily PnL. */
 const LOCAL_NET: (keyof NetFigures & keyof AlphaTableRow)[] = [
   'sharpe',
   'fitness',
@@ -117,7 +101,6 @@ const LOCAL_NET: (keyof NetFigures & keyof AlphaTableRow)[] = [
   'kRatio',
 ]
 
-/** Net figures for the Alphas whose daily PnL is stored; the rest get none, never a request. */
 function useLocalNet(view: string, rows: AlphaTableRow[], on: boolean) {
   const bps = useDebounced(useNetBps(view), 400)
   const ids = useMemo(
@@ -135,7 +118,6 @@ function useLocalNet(view: string, rows: AlphaTableRow[], on: boolean) {
       }),
     enabled: charged !== undefined && ids.length > 0,
     placeholderData: keepPreviousData,
-    // Every Alpha a running task adds is a new key, and an old one is seldom asked again.
     gcTime: 30_000,
   })
   const merged = useMemo(() => {
@@ -151,7 +133,6 @@ function useLocalNet(view: string, rows: AlphaTableRow[], on: boolean) {
   return { rows: merged, pending: query.isFetching }
 }
 
-/** Rows in a column's order, blank last whichever way: an Alpha with no figure is not the lowest. */
 export function sortAlphas<T extends AlphaTableRow>(
   rows: T[],
   sort: Sort | null,
@@ -170,6 +151,11 @@ export function sortAlphas<T extends AlphaTableRow>(
     return sort.desc ? -order : order
   })
 }
+
+export const PASSING_ROW = 'bg-pnl-positive-tint'
+
+export const passingRow = (r: AlphaTableRow) =>
+  (r.submittable || r.pending) && !r.submitted ? PASSING_ROW : undefined
 
 export function AlphaTable({
   view,
@@ -193,22 +179,15 @@ export function AlphaTable({
   page,
   openAlpha,
 }: {
-  /** Where this screen's choice of columns is kept. */
   view: string
   label: string
   rows: AlphaTableRow[]
-  /** The columns this screen's Alphas have, by key. */
   offer: string[]
-  /** The ones shown until the reader chooses. */
   defaults: string[]
-  /** A screen's own take on a column, replacing the shared one with the same key. */
   overrides?: Option[]
-  /** Where net figures come from: the screen's own query, or the stored daily PnL. */
   afterCost?: 'screen' | 'local'
-  /** Controlled when `onSort` is given; otherwise the table sorts on its own, from unsorted. */
   sort?: Sort | null
   onSort?: (sort: Sort) => void
-  /** The backend sorts: only columns it knows sort, and the rows arrive in order. */
   serverSort?: boolean
   selected?: ReadonlySet<string>
   onSelect?: (keys: string[], on: boolean) => void
@@ -217,15 +196,12 @@ export function AlphaTable({
     event: React.MouseEvent | React.KeyboardEvent,
     shown: AlphaTableRow[],
   ) => void
-  /** Given the rows in the order shown, so a mark can depend on its neighbours. */
   rowClass?: (shown: AlphaTableRow[]) => (row: AlphaTableRow) => string | undefined
   loading?: boolean
   error?: unknown
   empty?: ReactNode
   maxHeight?: string
-  /** The page shown, when paged: see the table's own. */
   page?: number
-  /** The Alpha open in the detail sheet, marked in the table. */
   openAlpha?: string | null | undefined
 }) {
   const saved = useViews((s) => s.views[view])
@@ -244,9 +220,7 @@ export function AlphaTable({
     [netRows, current, overrides, serverSort, angles],
   )
   const flip = useFlipSign()
-  // BRAIN's own Sharpe, not After-Cost Mode's: a flip negates the signal, never its costs.
   const sharpeOf = useMemo(() => new Map(rows.map((r) => [r.key, r.sharpe])), [rows])
-  // By Alpha rather than by row, so ticks hold across pages; a trial with no Alpha yet has none.
   const [tagging, setTagging] = useState<ReadonlySet<string>>(() => new Set())
   const screenTicks = selected && onSelect ? { selected, onSelect } : null
   const ticks = screenTicks ?? {
@@ -287,7 +261,6 @@ export function AlphaTable({
       align: 'right',
       cell: (r) =>
         r.alphaId && (
-          // Inside a clickable row: a click in its menu must not also open the row.
           <span
             role="group"
             aria-label="Alpha actions"
@@ -307,8 +280,6 @@ export function AlphaTable({
   return (
     <AnglesContext.Provider value={angles}>
       <div className="flex min-w-0 flex-col gap-2">
-        {/* Each way the table is read other than as BRAIN sends it, said on the table itself
-          rather than only in the column picker that turned it on. */}
         {(netBps !== undefined || angles) && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-body-compact text-ink-muted">
             {netBps !== undefined && (
@@ -349,7 +320,7 @@ export function AlphaTable({
           onSort={onSort ?? setOwnSort}
           {...ticks}
           {...(onRowClick ? { onRowClick } : {})}
-          {...(rowClass ? { rowClass: rowClass(sorted) } : {})}
+          rowClass={rowClass ? rowClass(sorted) : passingRow}
           loading={(loading ?? false) || netPending}
           error={error}
           {...(empty !== undefined ? { empty } : {})}
@@ -362,7 +333,6 @@ export function AlphaTable({
   )
 }
 
-/** Adds tags to every ticked Alpha on BRAIN, beside the tags each already has. */
 function TagTicked({ ids, onDone }: { ids: string[]; onDone: (left: string[]) => void }) {
   const queryClient = useQueryClient()
   const [text, setText] = useState('')
@@ -385,7 +355,6 @@ function TagTicked({ ids, onDone }: { ids: string[]; onDone: (left: string[]) =>
           description: [...new Set(Object.values(failed))].join(' '),
         })
       }
-      // Those that failed stay ticked, to try again.
       onDone(missed)
     },
   })
@@ -429,7 +398,6 @@ function TagTicked({ ids, onDone }: { ids: string[]; onDone: (left: string[]) =>
   )
 }
 
-/** Opens the column picker, with After-Cost Mode and angles beneath it. */
 function ColumnsButton({
   view,
   options,

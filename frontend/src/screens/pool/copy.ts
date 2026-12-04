@@ -1,16 +1,11 @@
-/** Stored Alphas as key-value Markdown for an LLM to review (see `lib/llm-copy`). */
-
 import { fmt } from '@/lib/format'
 import { coreMetrics, kvMarkdown } from '@/lib/llm-copy'
 import { type AlphaPageRequest, type AlphaRow, pool } from './api'
 
 const PAGE = 500
 
-/** Pages asked for at once after the first: measured on 96,000 Alphas, under half the time of
- *  one after another, and the same rows in the same order. */
 const AT_ONCE = 4
 
-/** Every Alpha the table's filters match, not only the page on screen. */
 async function everyAlpha(body: AlphaPageRequest): Promise<AlphaRow[]> {
   const first = await pool.query({ ...body, limit: PAGE, offset: 0 })
   const count = Math.ceil(first.total / PAGE)

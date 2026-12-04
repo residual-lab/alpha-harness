@@ -53,10 +53,7 @@ from ..vault.yields import checks_of, is_power_pool, verdict
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-#: What the original expression is bound to. Appending the binding makes it safe whatever the
-#: reader already called their own variables.
 ALPHA = "alpha"
-#: The catalog's type for a grouping field, which is what the Data screen's Group filter keeps.
 GROUP_TYPE = "GROUP"
 
 
@@ -64,9 +61,7 @@ GROUP_TYPE = "GROUP"
 class Compressed:
     """One Alpha's expression, reduced to statements plus the name holding its value."""
 
-    #: The reader's own statements, canonically rendered, in order.
     prelude: tuple[str, ...]
-    #: The line binding :data:`ALPHA`, or empty when the program already ends by assigning it.
     binding: str
 
     def program(self, tail: str, extra: Sequence[str] = ()) -> str:
@@ -109,7 +104,6 @@ def compress(expression: str) -> Compressed:
 
     last = statements[-1]
     if last.kind == "assign":
-        # The program's value is whatever it last assigned; keep every statement as written.
         prelude = tuple(render(s) for s in statements)
         binding = "" if last.value == ALPHA else f"{ALPHA} = {last.value}"
         return Compressed(prelude=prelude, binding=binding)
@@ -124,27 +118,16 @@ class Recipe:
 
     id: str
     name: str
-    #: Why it breaks correlation, in the reader's terms.
     why: str
-    #: Statements the recipe needs before its own line, already using :data:`ALPHA`.
     setup: tuple[str, ...]
-    #: The expression the simulation runs.
     tail: str
     operators: tuple[str, ...]
-    #: Data and grouping fields it reads, checked against the market before it is offered.
     fields: tuple[str, ...] = ()
-    #: What it costs, said before it is run rather than discovered afterwards.
     caution: str = ""
-    #: The regions it means something in; empty is every region.
     regions: frozenset[str] = frozenset()
-    #: Why this market has nothing to build it from, for a recipe listed so its absence is seen.
     missing: str = ""
 
 
-#: Ordered as the research ranks them: residualize, orthogonalize, trade the innovation, gate,
-#: then regroup; :func:`group_recipes` adds this market's own groupings after these. Reshapes
-#: (``signed_power``, a Cauchy ``quantile``, a volume multiplier) are deliberately absent: they
-#: move the weights, not the directional bets a PnL correlation is made of.
 RECIPES: tuple[Recipe, ...] = (
     Recipe(
         id="resid_returns",
@@ -312,8 +295,6 @@ async def most_used_group(state: Any, scope: Tuple4, *, exclusive: bool) -> dict
             field_types=[GROUP_TYPE],
             region_exclusive=exclusive,
             sort_by="user_count",
-            # The standard groupings lead every unfiltered market, so the page has to reach past
-            # all of them to hold the first one that is not.
             limit=len(GROUPING_FIELDS) + 10,
         ),
     )
@@ -400,7 +381,6 @@ def _unbuilt(id_: str, name: str, missing: str) -> Recipe:
     return Recipe(id=id_, name=name, why="", setup=(), tail="", operators=(), missing=missing)
 
 
-#: What a re-shape written by hand is known by, ahead of the id its card gave it.
 CUSTOM = "custom:"
 NAME_LIMIT = 120
 CODE_LIMIT = 4000
@@ -434,13 +414,10 @@ def custom_recipe(key: str, name: str, code: str) -> Recipe:
         setup=tuple(render(s) for s in statements[:-1]),
         tail=render(statements[-1]),
         operators=tuple(sorted({n.value for _, n in walk(tree) if n.kind == "call"})),
-        # ``alpha`` is the Alpha itself, bound before these lines run, not a data field.
         fields=tuple(f for f in data_fields(tree, grouping=True) if f != ALPHA),
     )
 
 
-#: Runs without a single success after which a recipe starts unticked: tried often enough that
-#: it is this account's Alphas it does not suit, not bad luck.
 GIVE_UP_AFTER = 3
 
 
@@ -515,7 +492,6 @@ def offered(
         if recipe.missing:
             out.append((recipe, recipe.missing))
         elif recipe.regions and region not in recipe.regions:
-            # ``country`` exists in single-country markets too, where this is plain industry.
             out.append(
                 (
                     recipe,
@@ -586,8 +562,6 @@ async def plan(
     if not operators:
         problems.append(OPERATORS_UNREAD)
 
-    # The Alpha's own market, delay and universe: which groupings are used, and which are
-    # exclusive to a region, differ from one to the next.
     scope = Tuple4(
         instrument_type=str(settings.get("instrumentType") or INSTRUMENT_TYPE),
         region=region,
@@ -604,7 +578,6 @@ async def plan(
         *(custom_recipe(*c) for c in custom),
     )
 
-    # A recipe reads fields of its own; one the market does not carry is said so, not hidden.
     wanted = sorted({f for recipe in recipes for f in recipe.fields})
     held = await asyncio.gather(*(state.queries.field_availability(f) for f in wanted))
     fields = {
@@ -618,8 +591,6 @@ async def plan(
 
     power_pool = is_power_pool([c for c in checks if isinstance(c, dict)])
     past = await history(state)
-    # BRAIN's own word on whether it is an ATOM, and each field's dataset to tell which
-    # recipes would bring in a second one. Grouping fields BRAIN exempts are never counted.
     single = any(
         c.get("id") == SINGLE_DATASET_CLASS
         for c in body.get("classifications") or []
@@ -666,10 +637,8 @@ async def plan(
     return {
         "alphaId": alpha_id,
         "expression": expression,
-        #: What ``alpha`` stands for, shown once above the re-shapes.
         "bound": compressed.bound,
         "settings": held_settings(settings),
-        #: The Alpha's settings whole, which is what every simulation is built from.
         "rawSettings": settings,
         "correlation": _correlation(checks),
         "powerPool": power_pool,
@@ -677,7 +646,6 @@ async def plan(
         "operators": used,
         "dataFields": read,
         "recipes": ranked(rows),
-        #: What the task is built from: the fixed recipes and this market's own groupings.
         "recipeSet": recipes,
         "problems": problems,
     }

@@ -1,5 +1,3 @@
-/** Alphas that pass every resolved submission check. Submission itself happens on BRAIN. */
-
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { CopyIcon } from 'lucide-react'
 import { useState } from 'react'
@@ -33,7 +31,6 @@ import { Tooltip } from '@/ui/overlay'
 import { ScopePicker } from '@/ui/scope-picker'
 import { AlphaActionsMenu, AstInspector, checkFigure, OpenInBrain, RecheckButton } from './shared'
 
-/** Why Submittable Alphas are missing from Top picks, one clause per reason. */
 const hiddenReasons = (data: SubmittableResponse) =>
   [
     data.heldOutFailed > 0 &&
@@ -175,7 +172,6 @@ export function Submittable({ onOpen }: { onOpen: (alphaId: string) => void }) {
   )
 }
 
-/** An empty market is often not an empty pool: the sidebar counts every market, this tab one. */
 function Elsewhere({ onPick }: { onPick: (scope: Scope) => void }) {
   const everywhere = useQuery(pool.everywhere)
   const markets = everywhere.data?.markets ?? []
@@ -217,13 +213,11 @@ function Card({
   alpha: SubmittableAlpha
   onOpen: (alphaId: string) => void
 }) {
-  // The limits BRAIN set this Alpha, as its own checks name them: they differ by market.
   const limits: Limits = Object.fromEntries(
     a.checks.flatMap((c) => (isNum(c.limit) ? [[c.name, c.limit]] : [])),
   )
   const [sharpeBar, fitnessBar] = [limits['LOW_SHARPE'], limits['LOW_FITNESS']]
   const [turnoverLow, turnoverHigh] = [limits['LOW_TURNOVER'], limits['HIGH_TURNOVER']]
-  // Failures first: on a near miss they are why it is shown.
   const shown = [
     ...a.checks.filter((c) => c.result === 'FAIL'),
     ...a.checks.filter((c) => c.result === 'PASS'),

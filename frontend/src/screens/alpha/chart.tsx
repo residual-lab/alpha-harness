@@ -1,9 +1,3 @@
-/**
- * One of the Alpha's series as BRAIN draws it: the main line coloured by period (train, then
- * test, then out of sample), BRAIN's other lines beside it, cut at the test period while that
- * stays hidden.
- */
-
 import { useQuery } from '@tanstack/react-query'
 import { type ISeriesApi, LineSeries, LineStyle, type Time } from 'lightweight-charts'
 import { useEffect, useRef, useState } from 'react'
@@ -13,7 +7,6 @@ import { baseChart, color, compact } from '@/screens/pool/pnl-chart'
 import { ErrorNotice, Notice, Skeleton } from '@/ui/kit'
 import { alpha as api, type Recordset, type RecordsetName } from './api'
 
-/** BRAIN's three periods; the train colour also stands for the whole of IS. */
 const PERIOD = {
   train: 'color-status-running',
   test: 'color-status-warning',
@@ -25,13 +18,11 @@ interface Look {
   dashed?: boolean
 }
 
-/** BRAIN's lines beside the main one, each in a colour of its own. */
 const SIDE: Record<string, Look> = {
   'risk-neutralized-pnl': { color: 'color-ink-subtle' },
   'investability-constrained-pnl': { color: 'color-ink-tertiary', dashed: true },
 }
 
-/** A region-agnostic Alpha has a line per region and no main one. */
 const REGION_LINES = [
   'color-status-running',
   'color-status-warning',
@@ -39,7 +30,6 @@ const REGION_LINES = [
   'color-link',
 ]
 
-/** Each line's look; the main line has none of its own, its periods colour it. */
 function looks(lines: { name: string }[], main: string) {
   let region = 0
   return new Map(
@@ -53,8 +43,6 @@ function looks(lines: { name: string }[], main: string) {
   )
 }
 
-/** Oldest first and one row a day, as the chart requires: it throws on anything else, and the
- *  records are BRAIN's, not ours to vouch for. */
 function byDay(records: unknown[][], at: number): unknown[][] {
   const kept = new Map(records.map((r) => [String(r[at]), r]))
   return [...kept.keys()].sort().map((date) => kept.get(date) ?? [])
@@ -77,7 +65,6 @@ export function AlphaChart({
   name: RecordsetName
   testStart: string | null
   osStart: string | null
-  /** False while the test period is hidden: the series stops where it starts. */
   testShown: boolean
 }) {
   const set = useQuery({
@@ -88,12 +75,10 @@ export function AlphaChart({
   })
   const [hidden, setHidden] = useState<string[]>([])
   const element = useRef<HTMLDivElement>(null)
-  // Each line by name, so showing or hiding one leaves the chart, and its zoom, as it is.
   const series = useRef(new Map<string, ISeriesApi<'Line'>>())
   const hiddenNow = useRef(hidden)
   hiddenNow.current = hidden
   const lines = (set.data?.schema?.properties ?? []).filter((p) => p.name !== 'date')
-  /** Each line's value on the day under the pointer. */
   const [hover, setHover] = useState<{ date: string; values: Map<string, number> } | null>(null)
 
   useEffect(() => {
@@ -180,7 +165,6 @@ export function AlphaChart({
     const value = hover?.values.get(p.name)
     return value === undefined ? null : (AXIS[p.type ?? 'amount'] ?? compact)(value)
   }
-  // The main line changes colour at each period it crosses: say which colour is which.
   const periods = lines.some((p) => p.name === name)
     ? [
         { label: testStart || osStart ? 'Train' : 'IS', color: PERIOD.train },
@@ -245,10 +229,8 @@ export function AlphaChart({
   )
 }
 
-/** BRAIN's before-and-after colours: the pool as it is, then with this Alpha in it. */
 const PAIR = ['color-status-warning', 'color-status-running']
 
-/** Every series of a recordset drawn as its own line, with a legend: the comparison's PnL. */
 export function PairChart({ set, label }: { set: Recordset; label: string }) {
   const element = useRef<HTMLDivElement>(null)
   const properties = set.schema?.properties ?? []

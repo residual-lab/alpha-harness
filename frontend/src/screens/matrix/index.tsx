@@ -1,9 +1,3 @@
-/**
- * The live 8×10 simulation matrix: one row per BRAIN slot ("core"), one cell per Alpha
- * inside its multi-simulation. Each core shows the five-part batch key every Alpha in its
- * multi-simulation must share. QUEUED work is counted, never drawn.
- */
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ClockIcon, EllipsisIcon } from 'lucide-react'
 import { type KeyboardEvent, useMemo, useRef, useState } from 'react'
@@ -40,7 +34,6 @@ export function MatrixScreen() {
   )
 }
 
-/** CLAUDE.md §4.1: the fields BRAIN requires every child of one multi-simulation to share. */
 const BATCH_KEY: { label: string; value: (row: SimulationRow) => string }[] = [
   { label: 'Type', value: (r) => r.simType },
   { label: 'Region', value: (r) => r.region },
@@ -49,8 +42,6 @@ const BATCH_KEY: { label: string; value: (row: SimulationRow) => string }[] = [
   { label: 'Language', value: (r) => r.language },
 ]
 
-/** How long a batch has been out. Its own component, so the second hand touches one span per
- * core rather than re-rendering all eighty cells every second. */
 function Elapsed({ since }: { since: string | null | undefined }) {
   const now = useNow(since ? 1000 : 0)
   return (
@@ -60,8 +51,6 @@ function Elapsed({ since }: { since: string | null | undefined }) {
   )
 }
 
-/** One tab stop for the whole matrix, arrows between the Alphas in it, so getting past it never
- * costs eighty presses. Empty slots are left out of the walk entirely. */
 interface Roving {
   current: number
   cells: { current: (HTMLElement | null)[] }
@@ -71,7 +60,6 @@ interface Roving {
 function useRovingCells(count: number): Roving {
   const [index, setIndex] = useState(0)
   const cells = useRef<(HTMLElement | null)[]>([])
-  // A finished Alpha shortens the list; keep the stop inside it rather than past the end.
   const current = count === 0 ? 0 : Math.min(index, count - 1)
 
   const move = (next: number) => {
@@ -104,7 +92,6 @@ function useRovingCells(count: number): Roving {
 function SimulationMatrix() {
   const queryClient = useQueryClient()
   const live = useLive((s) => s.simulations)
-  // Until the socket's first snapshot lands, read the active set once over REST.
   const fallback = useQuery({
     queryKey: ['simulations', 'active'],
     queryFn: () => simulations.active(),
@@ -121,10 +108,7 @@ function SimulationMatrix() {
   const slots = status?.slots ?? SIMULATION_SLOTS
   const maxBatch = status?.maxBatch ?? MULTI_SIMULATION_SIZE
   const { cores, overflow } = useCores(active, slots, maxBatch)
-  // One row per run rather than per core: a GLB run holds two cores and a region-agnostic one
-  // three, and drawing the rest as idle rows would show a matrix with room it does not have.
   const blocks = useMemo(() => coreBlocks(cores, slots), [cores, slots])
-  // The Alphas actually drawn, numbered across the whole matrix, so one list can be walked.
   const perRow = blocks.map((block) =>
     block.core?.holder ? block.core.cells.filter((cell) => cell.state !== 'EMPTY').length : 0,
   )
@@ -133,7 +117,6 @@ function SimulationMatrix() {
 
   const [target, setTarget] = useState<SimulationRow | null>(null)
   const cancel = useMutation({
-    // Always the parent record: a batch child cannot be cancelled on BRAIN.
     mutationFn: ({ row, force }: { row: SimulationRow; force: boolean }) =>
       simulations.cancel(row.id, force),
     onSuccess: (result, { row, force }) => {
@@ -219,8 +202,6 @@ function SimulationMatrix() {
         >
           {blocks.map((block, i) => (
             <CoreRow
-              // By what it runs: a row keyed by position handed an open menu to the next batch
-              // when the one it was opened on finished.
               key={block.holder ? `sim-${block.holder.id}` : `idle-${block.start}`}
               block={block}
               maxBatch={maxBatch}
@@ -276,10 +257,8 @@ function CoreRow({
   const holder = block.holder
   const core = block.core
   const label = blockLabel(block)
-  // Numbered within the matrix, not the row: the empty slots are not part of the walk.
   let cellNumber = firstCell
   return (
-    // -1: part of the grid a screen reader walks, never its own tab stop.
     <div
       role="row"
       tabIndex={-1}
@@ -290,8 +269,6 @@ function CoreRow({
         tabIndex={-1}
         className="flex flex-wrap items-center gap-x-3 gap-y-2 text-body-compact"
       >
-        {/* A run that holds several cores names them all, so the row is not mistaken for
-            one core while the rest look free. */}
         <span
           className="num flex h-7 shrink-0 items-center justify-center rounded-xs border border-hairline-strong bg-surface-2 px-2 text-caption font-medium text-ink"
           title={block.span > 1 ? `One simulation holding ${block.span} cores` : undefined}
@@ -361,7 +338,6 @@ function CoreRow({
         )}
       </div>
 
-      {/* presentation: the cells below belong to the row, not to this wrapper. */}
       <div
         role="presentation"
         className="grid min-w-0 gap-1.5"
@@ -377,7 +353,6 @@ function CoreRow({
   )
 }
 
-/** No per-cell clock: every Alpha in a batch starts and ends with it, so the time lives once on the core row. */
 function MatrixCell({
   cell,
   holder,
@@ -386,13 +361,11 @@ function MatrixCell({
 }: {
   cell: Cell
   holder: SimulationRow | null
-  /** Its place in the matrix-wide walk, or null when the slot is empty. */
   at: number | null
   roving: Roving
 }) {
   const className = cn(
     'num flex h-9 min-w-0 items-center justify-center truncate rounded-sm px-1 text-body-compact transition-colors',
-    // Running carries its state in a status-running dot, not an outline that would read as a button.
     cell.state === 'RUNNING' && 'border border-hairline-strong bg-ink-tint',
     cell.state === 'PENDING' && 'border border-hairline bg-surface-2 text-ink-subtle',
     cell.state === 'EMPTY' && 'border border-hairline bg-canvas',
@@ -425,7 +398,6 @@ function MatrixCell({
         ref={(node) => {
           if (at !== null) roving.cells.current[at] = node
         }}
-        // One stop for the whole matrix: the rest are reached with the arrow keys.
         tabIndex={at === roving.current ? 0 : -1}
         aria-label={
           row?.expression ?? (cell.state === 'RUNNING' ? 'Running Alpha' : 'Pending Alpha')

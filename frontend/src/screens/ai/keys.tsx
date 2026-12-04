@@ -96,7 +96,6 @@ export function Keys() {
     {
       key: 'status',
       header: 'Last check',
-      // Fits the longest badge, "Working · 59 min ago": it cannot wrap.
       width: '200px',
       cell: (k) => <KeyStatus apiKey={k} />,
     },
@@ -202,26 +201,15 @@ function EnabledCell({ apiKey: k }: { apiKey: LLMKey }) {
   )
 }
 
-/** The key's own daily ceiling, editable in place.
- *
- * Editable because it is a spending limit on a paid account: the moment someone wants to
- * lower one is the moment they have found it too high, and "delete the key and add it
- * again" is not what anyone wants to hear then. A key with no cap of its own stops at the
- * limits of the models set up for it.
- */
 function CapCell({ apiKey: k }: { apiKey: LLMKey }) {
   const invalidate = useInvalidateKeys()
   const [draft, setDraft] = useState(String(k.dailyLimit ?? ''))
-  // Follows the row when the table refetches, which `useState` alone does not: the cap can
-  // change under this cell from another tab, or from the mutation below.
   const [seen, setSeen] = useState(k.dailyLimit)
   if (seen !== k.dailyLimit) {
     setSeen(k.dailyLimit)
     setDraft(String(k.dailyLimit ?? ''))
   }
   const save = useMutation({
-    // null clears it: a cap you cannot take off is a trap on a free key, which never
-    // needed one. A paid key's cap is refused by the backend, which says so.
     mutationFn: (cap: number | null) => llm.setEnabled(k.id, k.enabled, cap),
     onSuccess: (updated) => {
       toast.success(
@@ -237,7 +225,6 @@ function CapCell({ apiKey: k }: { apiKey: LLMKey }) {
     },
   })
 
-  // Escape leaves the field too, and leaving it saves: this keeps that one from saving.
   const dropped = useRef(false)
   const commit = () => {
     if (dropped.current) {

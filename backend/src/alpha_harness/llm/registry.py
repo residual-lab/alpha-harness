@@ -30,7 +30,6 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-#: Tokens one Power Pool prompt may spend on fields when its model names no ceiling.
 DEFAULT_PROMPT_TOKENS = 40_000
 
 
@@ -47,13 +46,10 @@ class ModelInfo:
     """One model and the limits its user gave it. Each key gets these limits in full."""
 
     id: str
-    #: Whose key answers for this model. A key only ever serves its own provider.
     provider: str
     rpm: int
     rpd: int
-    #: The IANA time zone whose midnight starts this model's new day at its provider.
     reset_timezone: str
-    #: The most tokens one Power Pool prompt may spend, or None for the default.
     max_prompt_tokens: int | None = None
 
     @computed_field
@@ -74,7 +70,6 @@ class ModelInfo:
 
 class LLMModels(Out):
     models: list[ModelInfo]
-    #: What a model without its own prompt ceiling gets.
     default_prompt_tokens: int
     note: str
 
@@ -102,8 +97,6 @@ class ModelRegistry:
             rows = (await session.scalars(select(LLMModel))).all()
         self._models = {info.ref: info for info in map(_info, rows)}
 
-    # -- reading ---------------------------------------------------------
-
     def get(self, ref: str) -> ModelInfo | None:
         """A model by its :func:`model_ref`. A bare id, as tasks from before refs still
         hold, is found when only one provider has it."""
@@ -126,8 +119,6 @@ class ModelRegistry:
                 "account's Key doubles them."
             ),
         )
-
-    # -- editing ---------------------------------------------------------
 
     async def set(
         self,
@@ -159,7 +150,6 @@ class ModelRegistry:
             "reset_timezone": reset_timezone,
             "max_prompt_tokens": max_prompt_tokens,
         }
-        # One statement, so two saves of the same model at once cannot both insert it.
         statement = (
             insert(LLMModel)
             .values(provider=provider, model=model_id, **limits)

@@ -39,7 +39,6 @@ class Core:
         self.functions: dict[str, Any] = {
             name: exports[name] for name in ("allocate", "release", "parse", "render")
         }
-        # One input buffer, grown as needed: each call from Python costs tens of microseconds.
         self.buffer, self.capacity = 0, 0
 
     def call(self, name: str, text: str, flag: int) -> dict[str, Any]:
@@ -91,14 +90,11 @@ def read_there(core: Core, text: str) -> tuple[Any, str | None]:
     return _unplaced(parsed["tree"]), core.call("render", text, 0)["text"]
 
 
-# -- the corpus -------------------------------------------------------------------------------
-
 _NAMES = ["close", "volume", "cap", "x", "returns", "$f", "$lookback", "...", "nan", "sector"]
 _NUMBERS = ["0", "1", "2", "20", "0.5", ".5", "1.", "1e5", "2.5E-3", "3e+2"]
 _STRINGS = ['"0, 1, 0.1"', "'x'", '"a # b"', '"a // b /* c */"', '""', '"it\'s"']
 _BINARY = ["||", "&&", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "/", "^"]
 _CALLS = ["rank", "ts_mean", "if_else", "group_rank", "$op", "bucket"]
-#: A sign against a power, every way round: BRAIN reads ``-x ^ y`` as ``(-x) ^ y``.
 PRECEDENCE = [
     "-x ^ y",
     "-(x ^ y)",
@@ -164,7 +160,6 @@ def gallery() -> list[str]:
 class Corpus:
     def __init__(self, seed: int = 7) -> None:
         self.rng = random.Random(seed)
-        #: Generated trees this grammar does not read back from what it wrote.
         self.unread: list[str] = []
 
     def tree(self, depth: int) -> fx.Node:

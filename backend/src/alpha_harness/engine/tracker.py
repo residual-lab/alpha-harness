@@ -55,27 +55,16 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-#: How often the poll loop wakes to look for work.
 TICK_SECONDS = 1.0
-#: Fallback interval when the platform gives us no Retry-After.
 DEFAULT_POLL_SECONDS = 3.0
-#: A PENDING row older than this crashed mid-submit and needs attention.
 PENDING_GRACE_SECONDS = 120.0
-#: How often stale sends are looked for after startup.
 SWEEP_SECONDS = 60.0
-#: A simulation answering a server error is read again after this, doubling while it keeps
-#: failing: a lost one was read ~120 times at a flat 15 s before it was given up on.
 ERROR_RETRY_SECONDS, ERROR_RETRY_MAX = 15.0, 240.0
-#: How long one simulation may answer every read with a server error, while BRAIN answers
-#: everything else, before it is given up on. BRAIN occasionally loses one: it then can
-#: neither report on it nor cancel it, and waiting on it holds a core for good.
 LOST_AFTER_SECONDS = 30 * 60
 LOST = (
     "BRAIN answered every read of this simulation with a server error for 30 minutes while "
     "answering everything else, so it is no longer waited on."
 )
-#: How long a simulation may report itself running with its progress standing still. BRAIN
-#: has left batches at one percentage for half a day, holding a core all the while.
 STALLED_AFTER_SECONDS = 3 * 60 * 60
 STALLED = (
     "BRAIN showed no progress on this simulation for 3 hours, so it was cancelled and its "
@@ -102,33 +91,16 @@ class SimulationTracker:
         self.db = db
         self.endpoints = endpoints
         self._on_change = on_change
-        #: Asked when a poll is refused for the session, so an expired one is renewed
-        #: instead of every running simulation backing off forever.
         self._on_unauthorized = on_unauthorized
-        #: Called with each new alpha id as it lands, so the vault can capture the alpha
-        #: and its daily returns without anyone asking. Failures inside it never affect the
-        #: simulation that produced the alpha.
         self._on_alpha = on_alpha
         self._task: asyncio.Task[None] | None = None
-        #: Platform id -> monotonic time of its next allowed read, batch children included.
-        #: In memory only; losing it just means one immediate read after a restart.
         self._next_poll: dict[str, float] = {}
-        #: Platform id -> monotonic time its reads started failing with a server error.
         self._failing_since: dict[str, float] = {}
-        #: Server errors in a row per simulation, which space its next read out.
         self._errors: dict[str, int] = {}
-        #: Platform id -> the progress it last reported and when that last changed. In memory
-        #: only, so a restart gives every simulation its full time again.
         self._progress_since: dict[str, tuple[float | None, float]] = {}
-        #: Adopted rows this process is sending right now. Their ``created_at`` is when
-        #: they were queued, so without this the stale-send check could orphan one
-        #: mid-request.
         self.sending: set[int] = set()
         self._last_sweep = time.monotonic()
-        #: The orphan pass, run beside the poll loop so polling never waits on a listing.
         self._reconcile: asyncio.Task[dict[str, int] | None] | None = None
-
-    # -- lifecycle -------------------------------------------------------
 
     async def start(self) -> None:
         if self._task is not None:
@@ -143,8 +115,6 @@ class SimulationTracker:
                 await self._task
             self._task = None
         log.info("tracker.stopped")
-
-    # -- submission ------------------------------------------------------
 
     async def submit(self, request: SimulationRequest, record_id: int) -> None:
         """Start one queued simulation, recording its id durably. See :meth:`_submit`."""
@@ -167,7 +137,6 @@ class SimulationTracker:
         the failure says nothing about the alpha. A crash between 2 and 3 leaves it
         ``PENDING``, which :meth:`reconcile` reports.
         """
-        # --- 1. persist intent before touching the network ---------------
         async with self.db.session() as session:
             won = await transition(
                 session,
@@ -182,13 +151,9 @@ class SimulationTracker:
         log.info("sim.pending", record_id=record_id, region=request.settings.region)
         await self.notify()
 
-        # --- 2. the network call ----------------------------------------
         try:
             response = await self.endpoints.create_simulation(request)
         except BrainValidationError as exc:
-            # Pass the platform's own wording through untouched — "TOP9000 is not a
-            # valid choice" tells the researcher what to fix; "rejected" does not.
-            # Worded as a refused batch is, so the task learns the refusal either way.
             reason = f"{REFUSED} — {describe_fields(exc.fields, exc.message)}"
             await self._mark(
                 record_id, SimStatus.REJECTED, message=reason, from_=[SimStatus.PENDING]
@@ -196,9 +161,6 @@ class SimulationTracker:
             raise SubmissionFailed(reason, cause=exc) from exc
         except BrainError as exc:
             if exc.maybe_delivered:
-                # The POST may be running on BRAIN with its id lost in transit. Resending
-                # now would pay for it twice; reconciliation adopts the alpha it produces
-                # or queues the request again once it is clear none is coming.
                 await self._mark(
                     record_id,
                     SimStatus.ORPHANED,
@@ -210,8 +172,6 @@ class SimulationTracker:
                     from_=[SimStatus.PENDING],
                 )
             elif exc.retryable or isinstance(exc, BrainDailyLimitReached | BrainAuthError):
-                # A throttle, an outage or the daily cap says nothing about the alpha.
-                # Back in the queue, so it runs once the platform will take it.
                 await self._mark(
                     record_id,
                     SimStatus.QUEUED,
@@ -225,11 +185,8 @@ class SimulationTracker:
                 )
             raise SubmissionFailed(exc.message, cause=exc) from exc
 
-        # --- 3. capture the id immediately ------------------------------
         platform_id = extract_simulation_id(response.location)
         if platform_id is None:
-            # A 201 with no Location. We cannot cancel what we cannot name — say so
-            # loudly rather than pretending the submission failed.
             await self._mark(
                 record_id,
                 SimStatus.ORPHANED,
@@ -248,8 +205,6 @@ class SimulationTracker:
         async with self.db.session() as session:
             won = await record_launch(session, record_id, platform_id, response.rate_limit)
 
-        # Our own simulation, started against the user's wishes: stop it on BRAIN. If BRAIN
-        # will not, it is running after all and is polled like any other.
         if not won and await cancel_after_lost_race(
             self.db, self.endpoints, record_id, platform_id
         ):
@@ -269,8 +224,6 @@ class SimulationTracker:
         """
         self._next_poll[platform_id] = time.monotonic() + (delay or 0.0)
 
-    # -- cancellation ----------------------------------------------------
-
     async def cancel(self, record_id: int, *, force: bool = False) -> bool:
         """Cancel a simulation and mark it locally.
 
@@ -284,20 +237,14 @@ class SimulationTracker:
         if SimStatus(record.status).terminal:
             return False
         if record.parent_record_id is not None and record.status != SimStatus.QUEUED:
-            # A batch child has no handle of its own; only the parent can be cancelled,
-            # and that would take its siblings with it.
             return False
         if not record.platform_id:
-            # Queued or mid-submit. The send's own id write loses to this mark and then
-            # cancels the simulation on BRAIN itself. Never from RUNNING: that means the id
-            # landed after the read above, the send already won, and only BRAIN can stop it.
             if await self._mark(
                 record_id,
                 SimStatus.CANCELLED,
                 message="Cancelled before BRAIN returned an id.",
                 from_=[s for s in ACTIVE if s != SimStatus.RUNNING],
             ):
-                # Cancelled: never sent, or the send stops it on BRAIN once its id lands.
                 return True
             record = await self.get(record_id)
             if record is None or not record.platform_id or SimStatus(record.status).terminal:
@@ -310,15 +257,11 @@ class SimulationTracker:
             ok = False
         log.info("sim.cancelled", record_id=record_id, platform_id=platform_id, ok=ok, force=force)
         if not ok and not force:
-            # Refused: it already finished, or BRAIN lost it. Marking it CANCELLED would
-            # hide a result that exists, so the next poll records what really happened.
             self.watch(platform_id)
             return False
         await self._mark(record_id, SimStatus.CANCELLED, message=None if ok else FORCED)
         self._forget(platform_id)
         return ok
-
-    # -- reads -----------------------------------------------------------
 
     async def get(self, record_id: int) -> SimulationRecord | None:
         async with self.db.session() as session:
@@ -367,8 +310,6 @@ class SimulationTracker:
                 select(QuotaSnapshot).order_by(QuotaSnapshot.observed_at.desc()).limit(1)
             )
 
-    # -- recovery --------------------------------------------------------
-
     async def reconcile(self) -> dict[str, int]:
         """Re-adopt in-flight simulations after a restart.
 
@@ -379,7 +320,6 @@ class SimulationTracker:
         Once stale they are marked ``ORPHANED``, and :meth:`reconcile_orphans` matches
         them to the alpha they produced, or queues them again when none appears.
         """
-        # Nothing to schedule: a simulation with no read due yet is read at once.
         async with self.db.session() as session:
             resumed = (
                 await session.scalar(
@@ -391,8 +331,6 @@ class SimulationTracker:
                 or 0
             )
 
-        # A batch's RUNNING children carry no id of their own until the parent is read
-        # back. The parent's id is the handle, so they are left for the engine to expand.
         orphaned = await self.orphan_stale()
 
         if resumed or orphaned:
@@ -457,8 +395,6 @@ class SimulationTracker:
             await self.notify()
         return result
 
-    # -- polling ---------------------------------------------------------
-
     async def _run(self) -> None:
         """Poll every active simulation, honouring each one's Retry-After."""
         background()
@@ -468,7 +404,6 @@ class SimulationTracker:
                 if time.monotonic() - self._last_sweep >= SWEEP_SECONDS:
                     self._last_sweep = time.monotonic()
                     await self.orphan_stale()
-                    # A failed pass is retried on the next sweep.
                     if self._reconcile is None or self._reconcile.done():
                         self._reconcile = spawn(self.reconcile_orphans(), name="orphan-reconcile")
             except Exception:
@@ -485,7 +420,6 @@ class SimulationTracker:
             if not record.platform_id:
                 continue
             if record.is_batch and record.child_ids:
-                # Fanned out: the engine polls its children and finishes it.
                 continue
             if await self._poll_one(record):
                 changed = True
@@ -534,14 +468,10 @@ class SimulationTracker:
         if time.monotonic() < self._next_poll.get(platform_id, 0.0):
             return None
         if self.endpoints.client.connection.holds("/simulations"):
-            # Offline or signed out: not due until the connection is back, and nothing logged.
             return None
         try:
             response = await self.endpoints.read_simulation(platform_id)
         except BrainError as exc:
-            # Transport hiccups are expected: back off rather than declare a running
-            # simulation dead. The lost clock stays where it was — this says nothing about
-            # the simulation either way.
             log.warning("sim.poll_failed", platform_id=platform_id, error=str(exc))
             self._next_poll[platform_id] = time.monotonic() + DEFAULT_POLL_SECONDS
             return Outcome("retry"), {}
@@ -565,8 +495,6 @@ class SimulationTracker:
             case "pending":
                 self._next_poll[platform_id] = now + (outcome.delay or DEFAULT_POLL_SECONDS)
             case "retry":
-                # A 403, 429 or 5xx is not a result: treating it as one would close a
-                # running simulation with no alpha and stop polling it.
                 log.warning("sim.poll_error", platform_id=platform_id, status=response.status)
                 wait = ERROR_RETRY_SECONDS
                 if response.status >= 500:
@@ -659,8 +587,6 @@ class SimulationTracker:
         batch's children are resolved by the engine and need exactly the same hand-off.
         """
         spawn(self._on_alpha(alpha_id), name=f"capture-{alpha_id}")
-
-    # -- helpers ---------------------------------------------------------
 
     async def _mark(
         self,

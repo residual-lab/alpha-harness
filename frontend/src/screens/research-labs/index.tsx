@@ -1,10 +1,9 @@
-/** Research Labs: every lab, two by two. */
-
 import { Link } from '@tanstack/react-router'
 import {
   ArrowUpRightIcon,
   BracesIcon,
   DnaIcon,
+  GitBranchIcon,
   LayersIcon,
   type LucideIcon,
   SearchIcon,
@@ -18,19 +17,20 @@ const ICONS: Record<(typeof LAB_TABS)[number]['tab'], LucideIcon> = {
   template: BracesIcon,
   evolution: DnaIcon,
   'power-pool': ZapIcon,
+  remix: GitBranchIcon,
   'super-alpha': LayersIcon,
 }
 
-/** What each one searches, since a name alone does not say which to start with. */
 const ABOUT: Record<(typeof LAB_TABS)[number]['tab'], string> = {
   search: 'Writes one- and two-operator Alphas from the datasets you pick, steering to Sharpe.',
   template: 'Searches a template you type, with $variables for fields, values and operators.',
   evolution: 'Breeds new Alphas from seeds you pick, holding the last two years back as a test.',
   'power-pool': 'An LLM writes Power Pool Alphas for the datasets you pick.',
+  remix:
+    'Give the AI a submittable Alpha; it searches around it along settings, operators, fields and more.',
   'super-alpha': "Combines your submitted Alphas into SuperAlphas that pass BRAIN's checks.",
 }
 
-/** The card a hub screen links each of its entries with; the `Link` carries it. */
 export const HUB_CARD =
   'panel-highlight group flex min-h-56 flex-col justify-between rounded-lg border border-hairline bg-surface-1 p-6 transition-colors hover:border-hairline-strong hover:bg-surface-2'
 

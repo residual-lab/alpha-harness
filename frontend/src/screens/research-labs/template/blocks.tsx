@@ -1,9 +1,3 @@
-/**
- * The Blocks view: the template the Code view types, drawn as nested blocks. It is read with
- * the same grammar every task runs on, here in the browser, and written back as text, so the
- * two never disagree. Click an empty input to fill it, or a block to wrap, replace or remove it.
- */
-
 import { Popover } from '@base-ui/react/popover'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Command } from 'cmdk'
@@ -16,8 +10,6 @@ import { parse, type TreeNode, write } from '@/lib/fastexpr'
 import { MOD } from '@/shell/desktop'
 import { Button, Notice, Segmented } from '@/ui/kit'
 import { GROUPS, inputsOf, type OperatorDoc, WORDS } from './fast-expression'
-
-// ── The tree ───────────────────────────────────────────────────────────────────────────
 
 const HOLE = '...'
 type Path = readonly number[]
@@ -33,7 +25,6 @@ const isHole = (n: TreeNode) => n.kind === 'name' && n.value === HOLE
 const isLeaf = (n: TreeNode) => n.kind === 'num' || n.kind === 'str' || n.kind === 'name'
 const argOf = (n: TreeNode, i: number) => n.args[i] ?? hole()
 
-/** A call's options are addressed after its inputs: index `args.length + k` is option `k`. */
 function childAt(node: TreeNode, index: number): TreeNode | undefined {
   return node.args[index] ?? node.kwargs[index - node.args.length]?.value
 }
@@ -54,8 +45,6 @@ function put(root: TreeNode, path: Path, next: TreeNode): TreeNode {
   return { ...root, kwargs }
 }
 
-// ── What can be placed ─────────────────────────────────────────────────────────────────
-
 type Pick =
   | { kind: 'call'; name: string; inputs: number }
   | { kind: 'binary'; symbol: string }
@@ -63,7 +52,6 @@ type Pick =
   | { kind: 'negate' }
   | { kind: 'leaf'; node: TreeNode }
 
-/** An operator wraps what was there as its first input; anything else replaces it. */
 function placed(pick: Pick, current: TreeNode): TreeNode {
   const first = current
   const holes = (count: number) => Array.from({ length: count }, hole)
@@ -86,11 +74,6 @@ function placed(pick: Pick, current: TreeNode): TreeNode {
   }
 }
 
-/**
- * `pick` in place of the operator `current`, on the same inputs: `ts_rank(close, 20)` becomes
- * `ts_zscore(close, 20)`. Inputs past the new one's count are dropped, missing ones left empty,
- * and options go: they belong to the operator being replaced.
- */
 function swapped(pick: Pick, current: TreeNode): TreeNode {
   const take = (count: number) => Array.from({ length: count }, (_, i) => current.args[i] ?? hole())
   switch (pick.kind) {
@@ -120,7 +103,6 @@ function numberNode(text: string): TreeNode {
     : leaf('num', text)
 }
 
-/** Every name the tree uses as `kind` with a `value` passing `keep`. */
 function namesOf(n: TreeNode, kind: TreeNode['kind'], keep: (v: string) => boolean): string[] {
   const own = n.kind === kind && keep(n.value) ? [n.value] : []
   return [
@@ -130,13 +112,10 @@ function namesOf(n: TreeNode, kind: TreeNode['kind'], keep: (v: string) => boole
   ]
 }
 
-// ── Context ────────────────────────────────────────────────────────────────────────────
-
 interface Ctx {
   root: TreeNode
   change: (next: TreeNode) => void
   operators: Map<string, OperatorDoc>
-  /** `$names` without the `$`. */
   variables: string[]
   scope: Scope | null
 }
@@ -149,7 +128,6 @@ function useBlocks(): Ctx {
   return ctx
 }
 
-/** Muted Scratch-style tints, one per operator category (DESIGN.md category tokens). */
 const CATEGORY: Record<string, string> = {
   'Cross Sectional': 'bg-category-cross-sectional border-category-cross-sectional-edge',
   'Time Series': 'bg-category-time-series border-category-time-series-edge',
@@ -158,8 +136,6 @@ const CATEGORY: Record<string, string> = {
   Logical: 'bg-category-logical border-category-logical-edge',
   Transformational: 'bg-category-transformational border-category-transformational-edge',
 }
-
-// ── The view ───────────────────────────────────────────────────────────────────────────
 
 const COMMENT = /\/\*|\/\/|#/
 
@@ -184,7 +160,6 @@ export function TemplateBlocks({
   const [undone, setUndone] = useState<{ before: string; after: string }[]>([])
   const last = history.at(-1)
   const next = undone.at(-1)
-  // Only while the text is still what the step left: an edit in Code since makes it stale.
   const canUndo = last?.after === text
   const canRedo = next?.before === text
 
@@ -228,7 +203,6 @@ export function TemplateBlocks({
 
   const root = read.tree
   const statements = root.kind === 'seq' ? root.args : [root]
-  // A named step before the last line, which stays the Alpha: `step1 = …;`.
   const addStep = () => {
     const taken = new Set(namesOf(root, 'assign', () => true))
     let n = 1
@@ -237,12 +211,10 @@ export function TemplateBlocks({
     const alpha = statements.at(-1) ?? hole()
     change({ kind: 'seq', value: '', args: [...statements.slice(0, -1), step, alpha], kwargs: [] })
   }
-  // Strings may hold `#`; only code outside them counts.
   const commented = COMMENT.test(text.replace(/"[^"]*"|'[^']*'/g, ''))
 
   return (
     <BlocksContext value={{ root, change, operators, variables, scope }}>
-      {/* ⌘Z and ⇧⌘Z (Ctrl on Windows) while working in the blocks; a text box keeps its own. */}
       {/* biome-ignore lint/a11y/noStaticElementInteractions: listens for keys from the blocks inside */}
       <div
         className="flex flex-col gap-2"
@@ -392,7 +364,6 @@ function EmptySlot({ path, hint, root }: { path: Path; hint: string; root: boole
   )
 }
 
-/** A block's name, which opens what can be done to the block. */
 function Handle({
   node,
   path,
@@ -413,7 +384,6 @@ function Handle({
     setOpen(false)
   }
   const kept = node.args[0]
-  // On an operator, swapping it for another is the usual edit; wrapping is one click away.
   const operator = OPERATOR_KINDS.includes(node.kind)
   const [mode, setMode] = useState<'replace' | 'wrap'>('replace')
   const replacing = operator && mode === 'replace'
@@ -497,7 +467,6 @@ function CallBlock({ node, path }: { node: TreeNode; path: Path }) {
       hint: k.name,
     })),
   ]
-  // Only leaves inside: the whole call reads on one line, like `ts_rank(close, 20)`.
   const inline = inputs.every((x) => isLeaf(x.node))
   const tint = op ? CATEGORY[op.category] : undefined
   const input = (x: (typeof inputs)[number], i: number) => (
@@ -547,7 +516,6 @@ function CallBlock({ node, path }: { node: TreeNode; path: Path }) {
   )
 }
 
-/** Arithmetic, comparisons, `-x` and `a ? b : c`: the operator sits between its inputs. */
 function ExpressionBlock({ node, path }: { node: TreeNode; path: Path }) {
   const child = (i: number) => <NodeView node={argOf(node, i)} path={[...path, i]} hint="Input" />
   const handle = (label: string) => (
@@ -612,8 +580,6 @@ function Leaf({ node, path }: { node: TreeNode; path: Path }) {
   )
 }
 
-// ── Picking a block ────────────────────────────────────────────────────────────────────
-
 const ITEM =
   'flex h-8 cursor-default items-center gap-2 rounded-sm px-2 text-body text-ink-muted select-none data-[selected=true]:bg-surface-4 data-[selected=true]:text-ink'
 
@@ -647,7 +613,6 @@ function BlockSearch({ onPick }: { onPick: (pick: Pick) => void }) {
     <Command.Item
       key={key}
       value={key}
-      // Typed suggestions and catalog matches always pass the filter: they come from the search.
       keywords={always ? [search] : []}
       onSelect={() => onPick(pick)}
       className={ITEM}

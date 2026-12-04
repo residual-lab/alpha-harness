@@ -20,7 +20,15 @@ import structlog
 from ..brain.filters import PLATFORM_TZ
 from ..db.duck import ALPHA_COLUMNS, TRAIN_COLUMNS, Catalog
 from . import metrics
-from .yields import SUBMITTED, checks_of, children_check, limits_of, without_quota_checks
+from .yields import (
+    SUBMITTED,
+    checks_of,
+    children_check,
+    is_submitted,
+    limits_of,
+    verdict,
+    without_quota_checks,
+)
 
 if TYPE_CHECKING:
     import numpy.typing as npt
@@ -30,21 +38,12 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-#: 3: turnover calibrated to ``yearly-stats`` where it misses by more than rounding. A series
-#: stored under an older version is fetched again on the next sync.
 SERIES_VERSION = 3
-#: How long a sync leaves alone an Alpha BRAIN has no PnL for: a new submission's may simply not
-#: be computed yet, so it is asked for again the next day.
 PNL_ABSENT_RETRY = timedelta(hours=24)
-#: Alphas holding a current daily PnL, with or without its turnover. A full series written
-#: before ``pnl_version`` existed carries only ``series_version``. One ``?``: the version.
 PNL_STORED = "SELECT alpha_id FROM alpha WHERE coalesce(pnl_version, series_version) = ?"
-#: Alphas whose series :meth:`AlphaVault.rebuild_after_cost_sharpe` holds in memory at once.
 REBUILD_CHUNK = 100
 
-#: :meth:`AlphaVault.pnl_grid`: the Alphas holding a PnL, the calendar, a ``date x alpha`` matrix.
 type PnlGrid = tuple[list[str], list[date], metrics.Floats]
-#: :meth:`AlphaVault.series`: each Alpha's days, oldest first, with its PnL and turnover on them.
 type Series = dict[str, tuple[metrics.Days, metrics.Floats, metrics.Floats]]
 
 
@@ -145,8 +144,6 @@ def brain_json(alpha: Alpha) -> str:
     return json.dumps({"is": body["is"]} if body.get("is") else {}, separators=(",", ":"))
 
 
-#: What the Simulations table may sort and filter on, as SQL over ``alpha a``. Anything
-#: not in here is ignored rather than interpolated.
 ALPHA_METRICS: dict[str, str] = {
     "sharpe": "a.sharpe",
     "fitness": "a.fitness",
@@ -160,19 +157,8 @@ ALPHA_METRICS: dict[str, str] = {
     "date_submitted": "a.date_submitted",
 }
 
-#: Types that can seed the Evolution Lab.
-#:
-#: An ``RA_CHILD`` is an ordinary Alpha that happens to have arrived through a
-#: region-agnostic run: it carries one real region, that region's own universe, its own
-#: Sharpe and Fitness, and an expression. Excluding it left anyone running region-agnostic
-#: simulations with a vault full of Alphas that Evolution refused to breed from.
-#:
-#: An ``RA_PARENT`` breeds only in the all-regions market, and has no metrics of its own
-#: (measured: Sharpe and Fitness both null), so it is scored through its children: see
-#: :func:`family_row`.
 EVOLVABLE = "(coalesce(a.sim_type, 'REGULAR') IN ('REGULAR', 'RA_CHILD'))"
 
-#: The same rule, for a row already in hand.
 EVOLVABLE_TYPES = frozenset({"REGULAR", "RA_CHILD"})
 
 
@@ -206,13 +192,8 @@ def same_family(x: str, y: str) -> str:
     """
 
 
-#: What the lab ranks an Alpha by: Train Fitness, or whole-period Fitness without a split.
 MERIT = "coalesce({row}.train_fitness, {row}.fitness)"
 
-#: Whether the Evolution Lab takes ``a`` as a seed, as far as its stored row can say: a
-#: single-region Alpha with a Fitness, or a region-agnostic parent two of whose regions are
-#: scored, since BRAIN submits a region-agnostic Alpha only when two regions pass. Regions,
-#: not children: twin families simulated in the same second are indistinguishable here.
 SEEDABLE = f"""(
     ({EVOLVABLE} AND a.fitness IS NOT NULL)
     OR (a.sim_type = 'RA_PARENT' AND (
@@ -221,7 +202,6 @@ SEEDABLE = f"""(
     ) >= 2)
 )"""  # noqa: S608 - built from constants in this module
 
-#: What the seed picker shows of a family: the standing child's figures.
 FAMILY_METRICS = (
     "sharpe",
     "fitness",
@@ -235,10 +215,6 @@ FAMILY_METRICS = (
     "short_count",
 )
 
-#: The vault with each region-agnostic parent's figures taken from its standing child, so
-#: the seed picker sorts and filters families in SQL across pages. The same child
-#: :func:`family_row` picks, by the same merit and tie-break; a parent with fewer than two
-#: scored regions keeps its empty figures.
 STANDING_VIEW = f"""(
     WITH best AS (
         SELECT p.alpha_id AS parent_id, c.*
@@ -258,7 +234,6 @@ STANDING_VIEW = f"""(
     FROM alpha a LEFT JOIN standing s ON s.parent_id = a.alpha_id
 )"""  # noqa: S608 - built from constants in this module
 
-#: What a family row takes from the parent rather than from its standing child.
 PARENT_OWN = (
     "alpha_id",
     "sim_type",
@@ -304,7 +279,6 @@ def family_row(parent: dict[str, Any], children: list[dict[str, Any]]) -> dict[s
         **{key: parent.get(key) for key in PARENT_OWN},
         "series_id": standing["alpha_id"],
         "regions": [c["region"] for c in scored],
-        #: Each scored region's best child: whose daily PnL stands for the family there.
         "region_series": {str(c["region"]): str(c["alpha_id"]) for c in scored},
     }
 
@@ -314,6 +288,8 @@ def _iso(value: Any) -> str | None:
 
 
 def _page_row(r: dict[str, Any]) -> dict[str, Any]:
+    checks = checks_of(r["checks"])
+    judged = None if is_submitted(r) else verdict(checks, r.get("simulation_mode"))
     return {
         "alphaId": r["alpha_id"],
         "name": r["name"],
@@ -332,7 +308,9 @@ def _page_row(r: dict[str, Any]) -> dict[str, Any]:
         "returns": r["returns"],
         "drawdown": r["drawdown"],
         "margin": r["margin"],
-        "limits": limits_of(checks_of(r["checks"])),
+        "limits": limits_of(checks),
+        "submittable": judged == "submittable",
+        "pending": judged == "pending",
         "operatorCount": r["operator_count"],
         "calmar": r["calmar"],
         "dateCreated": _iso(r["date_created"]),
@@ -373,10 +351,6 @@ def _column(table: pa.Table, name: str) -> npt.NDArray[Any]:
     return np.concatenate([c.to_numpy(zero_copy_only=False) for c in table.column(name).chunks])
 
 
-# The three below run in a worker thread: on a portfolio's 240,000 days each holds the
-# event loop, and every live update with it, for a third of a second.
-
-
 def _daily(table: pa.Table) -> dict[str, dict[date, float]]:
     """``alpha_id, date, pnl`` rows, sorted by Alpha and date, as each Alpha's PnL by date.
 
@@ -385,7 +359,6 @@ def _daily(table: pa.Table) -> dict[str, dict[date, float]]:
     """
     if not table.num_rows:
         return {}
-    # Through numpy: Arrow's own to_pylist builds dates twenty times slower.
     days, pnl = _column(table, "date"), _column(table, "pnl")
     return {
         alpha_id: dict(zip(days[rows].tolist(), pnl[rows].tolist(), strict=True))
@@ -415,7 +388,6 @@ def _grid(table: pa.Table, absent: list[str] | None = None) -> PnlGrid:
     """``alpha_id, date, pnl`` rows as a calendar of dates by Alphas, NaN where one has none.
     ``absent`` are Alphas without a row in the table, kept as columns of NaN after the rest."""
     ids = table.column("alpha_id").combine_chunks().dictionary_encode()
-    # The few thousand distinct days sorted, not every row's: measured, a third of the time.
     dates = table.column("date").combine_chunks().dictionary_encode()
     distinct = dates.dictionary.to_numpy(zero_copy_only=False)
     order = np.argsort(distinct)
@@ -452,8 +424,6 @@ class AlphaVault:
     def __init__(self, catalog: Catalog) -> None:
         self.catalog = catalog
 
-    # -- writing ---------------------------------------------------------
-
     async def save_alpha(self, alpha: Alpha) -> None:
         from ..db.models import utcnow
 
@@ -477,8 +447,6 @@ class AlphaVault:
                 f"BRAIN returned {len(alphas)} Alpha(s) without metrics or settings, "
                 "so nothing was stored. The platform's Alpha format may have changed."
             )
-        # An Alpha's own body keeps the checks it was simulated with; once stored, its checks
-        # change only through ``/check`` (:meth:`save_checks`), which a resave must not undo.
         written = await self.catalog.upsert(
             "alpha",
             ALPHA_COLUMNS,
@@ -543,8 +511,6 @@ class AlphaVault:
             alpha_id, [(alpha_id, day, pnl, turnover) for day, pnl, turnover in days]
         )
         if written:
-            # Worked out here, once, rather than on every table that shows it: reading a
-            # thousand Alphas' series to fill a column would cost more than the sweep did.
             await self.catalog.upsert(
                 "alpha",
                 ("alpha_id", "series_version", "pnl_version", "after_cost_5bps"),
@@ -593,8 +559,6 @@ class AlphaVault:
             """
         )
         rebuilt = 0
-        # A slice at a time: every series at once, as Python objects, peaked at 4.4 GB on a
-        # vault of 3,269 series.
         for chunk in itertools.batched(pending, REBUILD_CHUNK, strict=False):
             series = await self.series([str(r["alpha_id"]) for r in chunk])
             rows = [
@@ -628,8 +592,6 @@ class AlphaVault:
                 """,
                 [list(tags), [json.dumps(kept) for kept in tags.values()]],
             )
-
-    # -- reading ---------------------------------------------------------
 
     async def counts(self) -> dict[str, Any]:
         rows = await self.catalog.query(
@@ -791,11 +753,9 @@ class AlphaVault:
         where = " AND ".join(clauses)
         order = ALPHA_METRICS.get(sort_by, ALPHA_METRICS["date_created"])
         direction = "DESC" if sort_desc else "ASC"
-        # Picking seeds, a region-agnostic parent sorts, filters and shows as its family.
         source = STANDING_VIEW if evolvable else "alpha"
         standing = "a.standing_region" if evolvable else "NULL AS standing_region"
         total = await self.catalog.scalar(f"SELECT count(*) FROM {source} a WHERE {where}", params)  # noqa: S608
-        # has_pnl outside the LIMIT: inside, it probed the PnL table for every Alpha, not 100.
         rows = await self.catalog.query(
             f"""
             SELECT q.*,
@@ -807,7 +767,8 @@ class AlphaVault:
                        a.operator_count, {ALPHA_METRICS["calmar"]} AS calmar,
                        a.date_created, a.date_submitted, a.long_count, a.short_count,
                        a.max_trade, a.max_position, a.classifications, a.pyramids, a.tags,
-                       a.train_sharpe, a.test_sharpe, {standing}, {order} AS sort_key
+                       a.train_sharpe, a.test_sharpe, a.simulation_mode, {standing},
+                       {order} AS sort_key
                 FROM {source} a
                 WHERE {where}
                 ORDER BY sort_key {direction} NULLS LAST, a.alpha_id
@@ -817,8 +778,6 @@ class AlphaVault:
             """,  # noqa: S608
             [*params, limit, offset],
         )
-        # Checks are ~2 KB of JSON an Alpha: inside the sort, DuckDB decompressed every row's
-        # to keep a page's, eight times the rest of the query. Read for the page alone instead.
         checks: dict[str, str | None] = {}
         if rows:
             ids = [r["alpha_id"] for r in rows]
@@ -897,7 +856,6 @@ class AlphaVault:
         if since is not None:
             recent = "AND date >= ?"
             params.append(since)
-        # Materialized: DuckDB streams an unordered ``IN`` result into Arrow twice as slowly.
         table = await self.catalog.arrow(
             f"""
             WITH rows AS MATERIALIZED (
@@ -919,7 +877,6 @@ class AlphaVault:
         a row on: the one :meth:`pnl_grid` marks as traded, whatever its PnL was."""
         if not alpha_ids:
             return {}
-        # Every Alpha's, picked here: an ``IN`` list over the table takes a second, this 70 ms.
         rows = await self.catalog.query(
             f"""
             SELECT alpha_id, max(date) AS last FROM alpha_pnl
@@ -1023,7 +980,6 @@ class AlphaVault:
         if not alpha_ids:
             return {}
         placeholders = ", ".join("?" for _ in alpha_ids)
-        # Arrow rather than a dict per row: measured, a third of the time for a hundred Alphas.
         table = await self.catalog.arrow(
             f"""
             SELECT p.alpha_id, p.date, coalesce(p.pnl, 0) AS pnl FROM alpha_pnl p
@@ -1155,9 +1111,6 @@ def _filters(
     """The Simulations table's filters as SQL over ``alpha a``, and their parameters."""
     clauses = ["a.date_created IS NOT NULL", SUBMITTED if submitted else f"NOT {SUBMITTED}"]
     if evolvable:
-        # Every condition ``ga.seed_problem`` and ``ga.auto_seeds`` apply, not just the
-        # type: an Alpha with no Fitness is refused there too, so offering it here would
-        # be the same lie in a different place.
         clauses.extend(
             [
                 SEEDABLE,
@@ -1172,8 +1125,6 @@ def _filters(
             params.extend(values)
     for bounds, op in ((minimum, ">="), (maximum, "<=")):
         for key, value in (bounds or {}).items():
-            # Bounds are numbers, and DuckDB refuses to compare a timestamp with one,
-            # failing the whole page: dates have bounds of their own, below.
             if key in ALPHA_METRICS and not key.startswith("date_"):
                 clauses.append(f"({ALPHA_METRICS[key]}) {op} ?")
                 params.append(value)
@@ -1208,7 +1159,6 @@ if __name__ == "__main__":
             await catalog.open()
             try:
                 vault = AlphaVault(catalog)
-                # 03:30 UTC on Oct 8 is still Oct 7 on BRAIN's New York clock.
                 created = {
                     "late": (datetime(2026, 10, 8, 3, 30, tzinfo=UTC), ["momentum", "café"]),
                     "next": (datetime(2026, 10, 8, 4, 30, tzinfo=UTC), ["value"]),
@@ -1250,7 +1200,6 @@ if __name__ == "__main__":
                     "saved tags filter at once": await ids(tags=["value"]) == ["next", "bare"],
                     "an Alpha not stored is not written": await vault.by_ids(["unstored"]) == {},
                 }
-                # Stored newest first, read back oldest first.
                 late = [(date(2026, 10, 8 - k), 100.0 * k, 0.01 * k) for k in range(3)]
                 bare = [(date(2026, 10, 9), -7.5, 0.2)]
                 for alpha_id, days in (("late", late), ("bare", bare)):

@@ -52,15 +52,11 @@ class EvolutionRequest(BaseModel):
     delay: int = Field(ge=0, le=1)
     universe: str
     alpha_ids: list[str] = Field(default_factory=list, max_length=MAX_SEEDS)
-    #: Empty keeps the lab's default four; anything here is what the genes may take.
     neutralizations: list[str] = Field(default_factory=list, max_length=20)
     cores: int = Field(default=search.MAX_CORES, ge=1, le=search.MAX_CORES)
-    #: ``None`` sizes the population from the simulations.
     population: Literal[50, 100, 200] | None = None
     mutation_rate: float = Field(default=ga.MUTATION_RATE, ge=0.01, le=0.2)
-    #: Off, a mutation may give a child a decay neither parent has.
     keep_decay: bool = False
-    #: Needed to add a task; a preview uses it to size the population.
     simulations: int = Field(default=0, ge=0, le=search.MAX_SIMULATIONS)
 
 
@@ -96,11 +92,9 @@ class SeedRow(Out):
     returns: float | None
     drawdown: float | None
     margin: float | None
-    #: The held-out years', shown and never bred on. Null without a test period.
     test_sharpe: float | None = None
     test_fitness: float | None = None
     score: float | None
-    #: The limit each of BRAIN's figure checks names for this Alpha, by check name.
     limits: dict[str, float] = Field(default_factory=dict)
 
 
@@ -194,7 +188,6 @@ async def _plan(body: EvolutionRequest, state: Any) -> dict[str, Any]:
     if not body.neutralizations:
         problems.append(NO_NEUTRALIZATION)
     ids = list(dict.fromkeys(body.alpha_ids))
-    # A region-agnostic parent stands as its family: the region it would be scored on.
     rows = await state.alphas.with_families(await state.alphas.by_ids(ids))
     seeds: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
@@ -244,11 +237,8 @@ async def preview(body: EvolutionRequest, state: State) -> EvolutionPreview:
     )
 
 
-#: Auto Select jobs by id: the task reporting progress, its market and, once done, its result.
 _jobs: dict[str, dict[str, Any]] = {}
-#: How long a finished Auto Select stays readable, so a screen polling it still gets its seeds.
 JOB_TTL_SECONDS = 600.0
-#: Held from the busy check to registration: both sides await, so two requests could interleave.
 _jobs_lock = asyncio.Lock()
 
 
@@ -268,8 +258,6 @@ async def auto_seeds(body: AutoSeedsRequest, state: State) -> AutoSeedsStarted:
         if market is None or problems:
             raise refuse(422, "no_market", (problems or ["This market cannot breed."])[0])
 
-        # Finished jobs are kept for a while rather than cleared: a screen still reading the
-        # last run's seeds was told to start again the moment another market was chosen.
         cutoff = time.monotonic() - JOB_TTL_SECONDS
         ended = {i: j["task"].finished for i, j in _jobs.items() if j["task"].finished is not None}
         for stale in [i for i, finished in ended.items() if finished < cutoff]:

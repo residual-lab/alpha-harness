@@ -29,9 +29,7 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-#: Written by the desktop app on every start, naming its own executable.
 DESKTOP_FILE = "desktop-app.txt"
-#: An abandoned page must not hold the old launcher, and its lock on the folder, for good.
 IDLE_SECONDS = 600.0
 DOWNLOAD_URL = f"https://github.com/{updates.REPOSITORY}/releases/latest/download/"
 
@@ -58,7 +56,6 @@ def run(listening: socket.socket, url: str) -> None:
     app = desktop_app()
     if app is not None:
         try:
-            # Exiting makes the old launcher exit too, which frees the folder for the new one.
             detached([str(app)])
         except OSError as exc:
             log.warning("handover.launch_failed", app=str(app), error=str(exc))
@@ -79,14 +76,12 @@ async def _offer(listening: socket.socket, url: str, *, installed: bool) -> None
         return HTMLResponse(_page(installed=installed))
 
     async def close(request: Request) -> Response:
-        # The header a page elsewhere cannot send without asking first, as the app itself checks.
         if request.headers.get("x-harness-client") != "1":
             return Response(status_code=403)
         server.should_exit = True
         return Response(status_code=204)
 
     routes = [
-        # The old launcher's tray Quit asks here, as it asked the app.
         Route("/api/quit", close, methods=["POST"]),
         Route("/{path:path}", page),
     ]
@@ -232,7 +227,6 @@ if __name__ == "__main__":
     thread.join(timeout=5)
     checks["...and the server is gone"] = not thread.is_alive()
 
-    # The socket this page and the app serve on: a taken port moves them, never stops them.
     from . import __main__ as entry
 
     taken = [socket.socket() for _ in range(2)]

@@ -1,8 +1,3 @@
-/**
- * BRAIN's wording for every check result, keyed `IS.` or `OS.`, then the check, then the
- * result, as its Alpha page words them. `**x**` is set in bold; `{name}` is filled from the
- * check. A key ending `.null` is the wording BRAIN uses when the check's value is null.
- */
 export const CHECK_MESSAGES: Record<string, string> = {
   'IS.ALPHA_AIAC_INELIGIBILITY_TAGS.WARNING':
     'Alpha description/tag is not matching requirements of AIACv2.',

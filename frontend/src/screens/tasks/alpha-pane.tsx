@@ -1,13 +1,3 @@
-/**
- * The Alphas a screen is looking at, narrowed by the Power Pool Workflow in three steps, each
- * on what the one before kept: unsubmitted, then no check FAIL or ERROR, then Power Pool
- * Correlation passed. The survivors carry After-Cost Sharpe to sort them by.
- *
- * Shared by a task's own results and the Submittable list across every task, because the two
- * differ only in which Alphas they start from — a second copy would be a second place for the
- * Power Pool rules to drift.
- */
-
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { PlayIcon, RefreshCwIcon, SquareIcon } from 'lucide-react'
@@ -40,18 +30,13 @@ const PROD_JOB = 'prod-correlation'
 
 type Stored = RankedAlpha & { alphaId: string }
 
-/** Step 1: not on the platform yet. */
 const isUnsubmitted = (r: RankedAlpha): r is Stored => Boolean(r.alphaId) && !r.submitted
-/** Step 2: no check FAIL or ERROR. PENDING is not a refusal. */
 const isClean = (r: RankedAlpha) => r.submittable && r.refusedBy.length === 0
-/** Step 3: below the ceiling, or past it with the Sharpe it takes. */
 const passesPool = (row: PowerPoolRow | undefined) => {
   const tone = powerPoolTone(row)
   return tone === 'clear' || tone === 'beats'
 }
 
-/** The pane's own Power Pool Correlation: measured here, and toned by whether the Alpha's
- *  Sharpe beats the ones it exceeds. */
 function poolOption(by: ReadonlyMap<string, PowerPoolRow>): Option {
   const found = (r: AlphaTableRow) => (r.alphaId ? by.get(r.alphaId) : undefined)
   return option('Correlation', 'powerPoolCorrelation', 'Power Pool Correlation', {
@@ -87,7 +72,6 @@ function poolOption(by: ReadonlyMap<string, PowerPoolRow>): Option {
   })
 }
 
-/** The latest job of `kind`, running or just finished, from the shared background task list. */
 function useJob(kind: string) {
   const live = useLive((s) => s.tasks)
   const polled = useQuery({
@@ -100,12 +84,6 @@ function useJob(kind: string) {
   return jobs.find((t) => t.state === 'running') ?? jobs.at(-1)
 }
 
-/**
- * A click opens the row's Alpha in the detail sheet. Ctrl-click (Cmd on a Mac) opens it on
- * BRAIN instead, which is where the id is actually useful — so the table spends no column
- * printing one. Leaving for BRAIN takes the modifier a browser already uses for "open this
- * somewhere else".
- */
 const openRow =
   (onOpen: ((alphaId: string, ids?: string[]) => void) | undefined) =>
   (r: AlphaTableRow, event: React.MouseEvent | React.KeyboardEvent, shown: AlphaTableRow[]) => {
@@ -140,7 +118,6 @@ export function AlphaPane({
   initial = 'pool',
 }: {
   title: string
-  /** Where the table's choice of columns is kept. */
   view: string
   rows: RankedAlpha[]
   offer: string[]
@@ -149,13 +126,9 @@ export function AlphaPane({
   onSort: (sort: Sort) => void
   loading?: boolean
   error?: unknown
-  /** Re-read the rows themselves: submitting an Alpha changes a flag that lives on the row. */
   onRefresh?: () => Promise<unknown>
-  /** Show a row's Alpha in the detail sheet, as the task detail's own table does. */
   onOpenAlpha?: (alphaId: string, ids?: string[]) => void
-  /** The Alpha open in the detail sheet, marked in the table. */
   openAlpha?: string | null
-  /** The step of the funnel shown first. */
   initial?: Stage
 }) {
   const [stage, setStage] = useState<Stage>(initial)
@@ -178,11 +151,7 @@ export function AlphaPane({
 
   const job = useJob(WORKFLOW)
   const running = job?.state === 'running'
-  // Read again once the job lands, so the table shows what it downloaded. Once per job: a
-  // finished one lingers in the task list for a minute.
   const settled = useRef<string | null>(null)
-  // The job seen running here, so opening the page on one that finished earlier does not
-  // take over the reader's sort.
   const watched = useRef<string | null>(null)
   useEffect(() => {
     if (running) watched.current = job.id
@@ -195,8 +164,6 @@ export function AlphaPane({
   })
   const prodJob = useJob(PROD_JOB)
   const prodRunning = prodJob?.state === 'running'
-  // Fill the column in as BRAIN answers, at most twice a minute: reading the rows takes
-  // seconds on a large account. Once more when the job lands.
   const prodRead = useRef({ at: Date.now(), watching: false })
   useEffect(() => {
     const read = prodRead.current
@@ -208,7 +175,6 @@ export function AlphaPane({
     else return
     void onRefresh?.()
   })
-  // The rows on show, top first: BRAIN's hourly limit means the ones read first come back first.
   const unchecked = sortAlphas(shown, sort, overrides).flatMap((r) =>
     r.alphaId && !r.submitted && r.prodCorrelation == null ? [r.alphaId] : [],
   )
@@ -228,21 +194,17 @@ export function AlphaPane({
     onError: (e) => toast.error('Could not stop the workflow', { description: errorMessage(e) }),
   })
   const start = useMutation({
-    // Every Alpha here: the server runs the three steps itself rather than trusting ours.
     mutationFn: () => labTasks.powerPoolWorkflow(rows.flatMap((r) => r.alphaId ?? [])),
     onSuccess: () => setStage('pool'),
     onError: (e) => toast.error('Could not start the workflow', { description: errorMessage(e) }),
   })
 
-  // No PnL of its own yet, or nothing in its region's pool to compare it with.
   const unmeasured =
     (pool.found?.withoutPnl.length ?? 0) +
     (pool.found?.rows.filter((r) => r.verdict === 'unmeasured').length ?? 0)
   const unsynced = pool.found?.scopes.flatMap((s) => s.poolWithoutPnl).length ?? 0
   const noPnlOnBrain = pool.found?.scopes.flatMap((s) => s.poolNoPnlOnBrain).length ?? 0
   const uncosted = survivors.filter((r) => r.afterCostSharpe == null).length
-  // Opening on the last step with nothing measured yet would show an empty table over Alphas
-  // that are clean: start one step back then, once, and leave the choice to the reader after.
   const opened = useRef(false)
   useEffect(() => {
     if (opened.current || !pool.found) return
@@ -332,7 +294,6 @@ export function AlphaPane({
         </div>
       }
     >
-      {/* The funnel, each step one click: every Alpha down to the ones worth submitting. */}
       <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
         <Segmented
           label="Which Alphas"

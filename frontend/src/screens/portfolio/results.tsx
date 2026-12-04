@@ -1,9 +1,3 @@
-/**
- * Alphas combined at equal weight, as one portfolio: performance by period before and after
- * cost, year by year, and how the Alphas correlate. Shared by the Portfolio screen and the
- * Alphas screen's tag groups.
- */
-
 import { Fragment } from 'react'
 import { cn } from '@/lib/cn'
 import { CORE_METRICS, CORE_ORDER, fmt } from '@/lib/format'
@@ -21,9 +15,7 @@ export function PortfolioResults({
   onOpen,
 }: {
   result: PortfolioResult
-  /** Newer figures are on their way: the old ones dim rather than read as current. */
   stale: boolean
-  /** Where the cost charged is kept. */
   view: string
   onOpen: (alphaId: string, ids?: string[]) => void
 }) {
@@ -124,7 +116,6 @@ function metricColumns<T>(
       key,
       header: m.label,
       align: 'right',
-      // "39.23 bps" is the widest figure; at the shared width it wrapped onto two lines.
       width: key === 'margin' ? 'minmax(100px,1fr)' : 'minmax(84px,1fr)',
       cell: (row) => {
         const value = get(row)?.[key]

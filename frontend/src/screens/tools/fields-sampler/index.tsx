@@ -1,9 +1,3 @@
-/**
- * Fields Sampler: one Alpha re-run with each of its data fields swapped for others, one at a
- * time, its settings untouched. Every swap nothing refuses is swept the same way, until the
- * task has run the simulations it was given.
- */
-
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
@@ -48,34 +42,28 @@ const TIER: Record<string, string> = {
   market: 'Anywhere in the market',
 }
 
-/** A plain expression, shown and not edited: the editor's other inputs stay empty. */
 const NO_PRESETS: Record<string, string> = {}
 const NO_VARIABLES = {}
 const NO_INFOS = new Map()
 const NO_PROBLEMS: string[] = []
 const IGNORE = () => {}
 
-/** Two rows of five: Instrument Type, Language and Unit Handling left out. */
 const HELD = SETTINGS.filter(
   ([key]) => !['instrumentType', 'language', 'unitHandling'].includes(key),
 )
 
-/** Candidates shown before the rest are summed up. */
 const SHOWN = 24
 
 export function FieldsSamplerScreen() {
   const search = useSearch({ from: '/tools/fields-sampler' })
   const navigate = useNavigate()
-  // The URL owns which Alpha is open, so a link from the Alpha screen is shareable.
   const alphaId = search.alpha ?? ''
   const [draft, setDraft] = useState(alphaId)
-  /** `null` until chosen here: Buckets for an Alpha it fits, Sweep for the rest. */
   const [chosenMode, setMode] = useState<SamplerMode | null>(null)
   const [k, setK] = useState(10)
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
   const [included, setIncluded] = useState<ReadonlySet<string>>(new Set())
   const [budget, setBudget] = useState<number | null>(null)
-  /** `null` until chosen here: until then Settings' default for new tasks applies. */
   const [chosenCores, setCores] = useState<number | null>(null)
   const cores = useCores(chosenCores)
 
@@ -101,7 +89,6 @@ export function FieldsSamplerScreen() {
   })
   const mode = chosenMode ?? (sweep.data?.bucketable ? 'buckets' : 'sweep')
   const query = useQuery({
-    // Only Similar's list depends on k: a bucket is in pick order, and k only cuts it.
     queryKey: ['fields-sampler', alphaId, mode, mode === 'similar' ? k : 0],
     queryFn: () =>
       fieldsSampler.preview({ alphaId, mode, k, fields: [], alphas: [], budget: null, cores: 1 }),
@@ -109,7 +96,6 @@ export function FieldsSamplerScreen() {
     retry: false,
   })
   const plan = query.data
-  // The operators the editor colours and explains on hover; the Template Lab's own query.
   const operators = useQuery({
     queryKey: ['template-lab', 'options'],
     queryFn: () => templateLab.options(),
@@ -121,16 +107,12 @@ export function FieldsSamplerScreen() {
     [plan],
   )
 
-  // A new Alpha, or a new way of picking, starts with every field that has a swap.
   useEffect(() => setChosen(new Set(swappable)), [swappable])
-  // ...and with every other setting the expression already works at: that is the point of them.
   const others = useMemo(() => plan?.others ?? [], [plan])
   useEffect(() => setIncluded(new Set(others.map((o) => o.alphaId))), [others])
 
   const bucketed = mode === 'buckets'
-  // A swap to a field the expression already reads is skipped, as the server skips it.
   const own = new Set(plan?.slots.map((s) => s.field))
-  // Buckets runs every pick of one bucket with every pick of the others.
   const grid = (counts: number[]) => counts.reduce((n, c) => n * Math.min(k, c), 1)
   const first = bucketed
     ? grid((plan?.slots ?? []).map((s) => s.candidates.length))
@@ -170,7 +152,6 @@ export function FieldsSamplerScreen() {
       cores,
     }),
   )
-  // A typed ID that has not been analysed is not the Alpha the fields below were read from.
   const analysed = draft.trim() === alphaId
 
   const toggle = (field: string) =>
@@ -214,7 +195,6 @@ export function FieldsSamplerScreen() {
       )}
 
       {plan?.expression && (
-        // Read for the Alpha last analysed: faded once another ID is typed, until it is analysed.
         <div
           className={cn(
             'flex flex-col gap-4 transition-opacity',
@@ -388,7 +368,6 @@ function ProvenCard({
 }
 
 function SlotTile({ slot, on, onToggle }: { slot: FieldSlot; on: boolean; onToggle: () => void }) {
-  // In the server's order, nearest tier first.
   const tiers = Object.keys(TIER)
     .map((tier) => [tier, slot.candidates.filter((c) => c.tier === tier)] as const)
     .filter(([, found]) => found.length > 0)
@@ -429,7 +408,6 @@ function SlotTile({ slot, on, onToggle }: { slot: FieldSlot; on: boolean; onTogg
   )
 }
 
-/** One field's bucket: its top picks, which the grid runs, then how many more it holds. */
 function BucketTile({ slot, top }: { slot: FieldSlot; top: number }) {
   const picks = slot.candidates.slice(0, top)
   return (

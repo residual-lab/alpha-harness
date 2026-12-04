@@ -13,7 +13,6 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-# ALTCHA permits SHA-1 and SHA-512 too; BRAIN sends SHA-256.
 ALGORITHM = "SHA-256"
 
 DEFAULT_MAX_NUMBER = 1_000_000
@@ -45,7 +44,6 @@ class Challenge:
         if algorithm != ALGORITHM:
             raise AltchaError(f"Unsupported ALTCHA algorithm {algorithm!r}; expected {ALGORITHM}")
 
-        # `maxnumber` is optional in the ALTCHA challenge format.
         raw_max = payload.get("maxnumber", DEFAULT_MAX_NUMBER)
         try:
             maxnumber = int(raw_max)
@@ -95,12 +93,11 @@ def solve(challenge: Challenge) -> Solution:
     Raises :class:`AltchaError` if no solution exists at or below ``maxnumber``, which
     means the challenge was malformed or the algorithm changed.
     """
-    # The salt hashed once and copied, and raw digests compared: measured, faster.
     salted = hashlib.sha256(challenge.salt.encode("utf-8"))
     try:
         target = bytes.fromhex(challenge.challenge)
     except ValueError:
-        target = b""  # Matches no digest, so it ends as any unsolvable challenge does.
+        target = b""
     started = time.monotonic()
 
     def found(number: int) -> Solution:
@@ -113,8 +110,6 @@ def solve(challenge: Challenge) -> Solution:
         attempt.update(_DIGITS[number])
         if attempt.digest() == target:
             return found(number)
-    # Past 99 the leading digits are hashed once per hundred numbers, each then finished with
-    # its last two: the same digest as the whole number's, since SHA-256 reads a stream.
     for hundreds in range(1, limit // 100 + 1):
         prefix = salted.copy()
         prefix.update(str(hundreds).encode("ascii"))

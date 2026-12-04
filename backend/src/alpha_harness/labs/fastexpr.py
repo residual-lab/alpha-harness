@@ -33,7 +33,7 @@ class ParseError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class Node:
-    kind: str  # num | str | name | call | unary | binary | ternary | assign | seq
+    kind: str
     value: str = ""
     args: tuple[Node, ...] = ()
     kwargs: tuple[tuple[str, Node], ...] = ()
@@ -43,28 +43,16 @@ class Node:
 class OperatorInfo:
     name: str
     category: str
-    #: Positional inputs without a default.
     required: int
-    #: Most positional inputs accepted; ``None`` when it takes any number.
     maximum: int | None
-    #: Each parameter as the definition writes it, e.g. ``("x", "d", "constant = 0")``.
     params: tuple[str, ...] = ()
-    #: The names of the inputs written by position, e.g. ``("x", "d")``. Every other
-    #: parameter is an option BRAIN only takes by name.
     inputs: tuple[str, ...] = ()
-    #: Options BRAIN wants written out even though the definition gives a default, with
-    #: that default: ``(("k", "1"),)``.
     explicit: tuple[tuple[str, str], ...] = ()
 
 
 _SIGNATURE = re.compile(r"([A-Za-z_]\w*)\s*\(")
-#: How BRAIN describes an operator taking any number of inputs when its signature does not.
 _VARIADIC = re.compile(r"two or more inputs|all inputs|at least 2 inputs", re.IGNORECASE)
-#: Options BRAIN refuses to default ("Required attribute "k" must have a value") although
-#: the definitions give one.
 EXPLICIT = ("k", "target_tvr", "percentage")
-#: Operators BRAIN has accepted without those options thousands of times: writing them out
-#: would only turn identical Alphas into new text, and spend quota on them again.
 DEFAULTS_ACCEPTED = frozenset({"ts_backfill"})
 _QUOTES = "\"'“”"
 
@@ -90,8 +78,6 @@ def operator_table(
         params = _signature_params(definition, match.end())
         if params is not None:
             read.append((name, operator, params))
-    # A keyword whose "default" is one of these names is an input in disguise:
-    # ``ts_backfill(x, lookback = d, k = 1)`` needs its lookback, given by position.
     bare = {p for _, _, params in read for p in params if _bare(p) and p.isidentifier()}
     placeholders = bare - {"true", "false", "nan"}
     table: dict[str, OperatorInfo] = {}
@@ -124,12 +110,10 @@ def operator_table(
 def arity_problem(call: Node, info: OperatorInfo) -> str | None:
     """Why BRAIN would refuse this call's inputs, or nothing."""
     count = len(call.args)
-    # A required input may be named rather than placed: kth_element(x, 15, k = 1).
     given = {*info.inputs[:count], *(key for key, _ in call.kwargs)}
     if any(name not in given for name in info.inputs):
         return f"{call.value} does not take {count} input{'' if count == 1 else 's'}."
     if info.maximum is not None and count > info.maximum:
-        # BRAIN counts only what is written by position: rank(x, 2) is two inputs.
         options = [_keyword(p)[0] for p in info.params if _keyword(p)[0] not in info.inputs]
         named = f": write {options[0]}=… by name" if options else ""
         plural = "" if info.maximum == 1 else "s"
@@ -187,10 +171,6 @@ def _signature_params(definition: str, start: int) -> list[str] | None:
     return None
 
 
-# -- reading ---------------------------------------------------------------
-
-#: Template Lab writes two names BRAIN never sees: a ``$variable``, and ``...`` where a
-#: template's signal goes. Names and numbers are ASCII, as on BRAIN; any space is space.
 _TOKEN = re.compile(
     r"""\s*(?:
         (?P<num>(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?)
@@ -201,22 +181,15 @@ _TOKEN = re.compile(
     re.VERBOSE,
 )
 
-#: ``//`` is Fast Expression's own line comment and ``#`` is what a model writing one reaches
-#: for; BRAIN accepts both, and Alphas in the vault carry both. A string is matched first and
-#: kept, so ``range="0, 1 # 2"`` holds no comment.
 _COMMENT = re.compile(r"""("[^"]*"|'[^']*')|/\*.*?\*/|(?://|#)[^\n]*""", re.DOTALL)
 
 _LEVELS: tuple[tuple[str, ...], ...] = (("||",), ("&&",), COMPARISONS, ("+", "-"), ("*", "/"))
 
-#: How deep an expression may go, each call, bracket, sign, power and chained operator a level:
-#: past it this parser would run out of stack, and a real Alpha goes a dozen deep.
 MAX_DEPTH = 64
 
 
 def tokenize(text: str) -> list[tuple[str, str, int]]:
     tokens: list[tuple[str, str, int]] = []
-    # Comments are part of Fast Expression; blanked, not removed, so positions hold and a
-    # parse error still points at the character the reader can see.
     blank = lambda m: m.group(1) or " " * len(m.group())  # noqa: E731
     text = _COMMENT.sub(blank, text).rstrip()
     position = 0
@@ -287,7 +260,6 @@ class _Parser:
         return self.expr()
 
     def expr(self) -> Node:
-        # Inline rather than deeper(): every input passes here, and the call cost 10%.
         self.depth += 1
         if self.depth > MAX_DEPTH:
             raise ParseError("The expression nests too deeply.")
@@ -367,8 +339,6 @@ class _Parser:
             return Node("call", name, tuple(args), tuple(kwargs))
 
 
-# -- writing ---------------------------------------------------------------
-
 _PRECEDENCE = {
     "||": 2,
     "&&": 3,
@@ -412,7 +382,7 @@ def render(node: Node) -> str:
         case "binary":
             own = _PRECEDENCE[node.value]
             left, right = node.args
-            if node.value == "^":  # right-associative
+            if node.value == "^":
                 left_parens, right_parens = _precedence(left) <= own, _precedence(right) < own
             else:
                 left_parens, right_parens = _precedence(left) < own, _precedence(right) <= own
@@ -428,8 +398,6 @@ def render(node: Node) -> str:
         case _:
             raise ValueError(f"Unknown node kind {node.kind!r}")
 
-
-# -- walking ---------------------------------------------------------------
 
 Path = tuple[int, ...]
 
@@ -526,7 +494,6 @@ def data_fields(tree: Node, *, grouping: bool = False) -> list[str]:
     """
     nodes = walk_with_parents(tree)
     assigned = {n.value for _, n, _ in nodes if n.kind == "assign"}
-    # In order of first appearance, left to right, as the reader wrote them.
     return list(
         dict.fromkeys(
             n.value
@@ -566,9 +533,6 @@ def guarded(parent: Node | None, path: Path) -> bool:
     if path[-1] >= len(parent.args):
         return True
     return parent.kind == "call" and parent.value.startswith("group_") and path[-1] >= 1
-
-
-# -- changing --------------------------------------------------------------
 
 
 def negated(tree: Node) -> Node:
@@ -632,7 +596,6 @@ def validate(
                 problems.append(problem)
         elif (
             node.kind == "name"
-            # A keyword value names an option (``driver=gaussian``), not a data field.
             and not (parent is not None and path[-1] >= len(parent.args))
             and node.value not in known_names
             and node.value not in assigned
@@ -662,10 +625,8 @@ if __name__ == "__main__":
         "a = rank(close);\nb = a * a;\nb - a": "a = rank(close); b = a * a; -(b - a)",
         "-rank(close)": "rank(close)",
         "a = rank(close); -a": "a = rank(close); a",
-        # The tokenizer blanks comments out, so a flipped Alpha comes back without them.
         "rank(close) // momentum": "-rank(close)",
         "/* note */ a = rank(close); a": "a = rank(close); -a",
-        # A sign binds tighter than ^, so flipping a power brackets it.
         "close ^ 0.5": "-(close ^ 0.5)",
         "-close ^ 0.5": "-(-close ^ 0.5)",
         "-(close ^ 0.5)": "close ^ 0.5",

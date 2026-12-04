@@ -3,6 +3,11 @@
 WAL mode plus a busy timeout: the background simulation tracker writes while HTTP
 handlers read, and SQLite's default rollback journal would make them block each other.
 
+Temporary sorts stay in memory. A ``GROUP BY`` too big for the page cache, such as the Tasks
+list counting a long history of failures by message, otherwise spills to a file in the
+system's temp folder, and where SQLite cannot create one there (an antivirus holding it, a
+full or unwritable ``%TEMP%``) the query fails with "disk I/O error" on every load.
+
 ``create_all`` only creates missing *tables*, so a column added to a model after the
 database was created never appears and surfaces much later as ``no such column``.
 :func:`migrate` closes that gap on every startup by comparing the live schema against
@@ -62,6 +67,7 @@ def _apply_pragmas(dbapi_connection: Any, _record: object) -> None:
         cursor.execute("PRAGMA synchronous=NORMAL")
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.execute("PRAGMA temp_store=MEMORY")
     finally:
         cursor.close()
 
@@ -70,8 +76,6 @@ class Database:
     """Owns the engine and hands out sessions."""
 
     def __init__(self, path: Path) -> None:
-        # A failed write's message still names the error; without this it also carried every
-        # bound value, a whole search space into the log the person sends for help.
         self._engine: AsyncEngine = create_async_engine(
             f"sqlite+aiosqlite:///{path}", hide_parameters=True, json_deserializer=loads
         )
@@ -107,7 +111,6 @@ class Database:
         await self._engine.dispose()
 
 
-#: Snapshots kept, one per version that started against this database.
 SNAPSHOTS_KEPT = 3
 
 
@@ -128,7 +131,6 @@ def snapshot(path: Path, version: str) -> Path | None:
         return None
     folder.mkdir(mode=PRIVATE_DIR_MODE, exist_ok=True)
     partial = target.with_suffix(".partial")
-    # VACUUM INTO refuses a file that is already there, as one a crash left half-written is.
     partial.unlink(missing_ok=True)
     with closing(sqlite3.connect(path)) as source:
         source.execute("VACUUM INTO ?", [str(partial)])
@@ -140,8 +142,6 @@ def snapshot(path: Path, version: str) -> Path | None:
     return target
 
 
-# --- migration -------------------------------------------------------------------
-
 log = structlog.get_logger(__name__)
 
 
@@ -149,9 +149,6 @@ class MigrationError(RuntimeError):
     """A schema change this migrator will not make on its own."""
 
 
-#: Columns a model gave up on purpose, dropped wherever they are found. Only ones an older
-#: build can put back, nullable or with a server default: the launcher falls back to the
-#: previous build when a new one fails to start, and that build re-adds what its models declare.
 RETIRED = {
     "sync_run": {"cursor_dataset", "fields_expected"},
     "brain_session": {"user_id", "expires_at"},
@@ -172,7 +169,7 @@ async def migrate(connection: AsyncConnection) -> None:
 
     for table in Base.metadata.sorted_tables:
         if table.name not in live_tables:
-            continue  # create_all just made it, so it is current by construction.
+            continue
 
         present = await _columns(connection, table.name)
 
@@ -186,10 +183,6 @@ async def migrate(connection: AsyncConnection) -> None:
         expected = {c.name for c in table.columns}
         for name in sorted(present.keys() - expected):
             retired = name in RETIRED.get(table.name, ())
-            # A leftover column is harmless unless it is NOT NULL with no default: nothing
-            # writes it, so every insert into the table fails forever. Measured on a
-            # consultant's machine, where `study.sampler_notes` from an older build made
-            # every lab's Add Task answer 500.
             if (retired or present[name]) and await _drop_column(connection, table.name, name):
                 (retired_columns if retired else dropped_columns).append(f"{table.name}.{name}")
             else:
@@ -213,8 +206,6 @@ async def migrate(connection: AsyncConnection) -> None:
             ),
         )
     if unknown_columns:
-        # Not fatal: a nullable extra column costs nothing at runtime, and dropping it is
-        # the destructive act this migrator refuses. Still worth saying once per start.
         log.warning(
             "db.unknown_columns",
             columns=unknown_columns,

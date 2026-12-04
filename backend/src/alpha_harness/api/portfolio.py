@@ -52,19 +52,12 @@ class PortfolioMember(Out):
     region: str | None
     delay: int | None
     universe: str | None
-    #: How the Alpha is held to its instruments' liquidity. BRAIN refuses Max Trade and Max
-    #: Position both ON, so one of three.
     investability: Investability
     tags: list[str]
-    #: BRAIN's names, e.g. "Power Pool Alpha".
     classifications: list[str]
-    #: e.g. "ASI/D1/OTHER": region, delay and the data category the Pyramid pays on.
     pyramids: list[str]
     categories: list[str]
-    #: ``False`` until a sync has read the Alpha's classifications and pyramids.
     labelled: bool
-    #: BRAIN's own figures for the Alpha, as it reported them. The combination of several
-    #: Alphas is worked out here because BRAIN does not publish one; a single Alpha's is not.
     sharpe: float | None
     turnover: float | None
     fitness: float | None
@@ -73,38 +66,17 @@ class PortfolioMember(Out):
     margin: float | None
     long_count: int | None
     short_count: int | None
-    #: When BRAIN took it, ISO 8601.
     date_submitted: str | None = None
-    #: The region-agnostic parent this Alpha was submitted under, or ``None`` for one of its own
-    #: region. Its siblings share it: BRAIN submits the passing children together.
     ra_parent: str | None = None
-    #: Highest daily PnL correlation with any other submitted Alpha over BRAIN's four-year
-    #: window. Every Alpha in the portfolio, unlike BRAIN's Self-Correlation, which keeps Power
-    #: Pool Alphas apart. ``None`` without a series.
     max_pairwise_correlation: float | None
-    #: Correlation with the equal-weighted Portfolio of every other submitted Alpha, over the
-    #: same window. ``None`` without a series.
     portfolio_correlation: float | None
-    #: BRAIN's Production Correlation for the submitted Alpha, as its listing gives it.
     prod_correlation: float | None = None
-    #: The limit each of BRAIN's figure checks names for this Alpha, by check name.
     limits: dict[str, float] = Field(default_factory=dict)
-    #: Self-Correlation as BRAIN's Alpha page shows it today, worked out locally from the stored
-    #: PnL; ``None`` with nothing in its region to compare against.
     self_correlation: float | None = None
-    #: Kestner's K-ratio (2013 form) of the in-sample PnL, worked out locally; net of the cost
-    #: in After-Cost Mode.
     k_ratio: float | None = None
-    #: A Selection Expression's metrics, by name: BRAIN's own figures (see :func:`brain_metrics`),
-    #: whatever the page's cost. ``None`` where BRAIN gave none.
     metrics: dict[str, float | None]
-    #: Sharpe of the equal-weighted Portfolio of every submitted Alpha, less its Sharpe without
-    #: this one; net of the cost in After-Cost Mode.
     incremental_sharpe: float | None = None
-    #: Power Pool Correlation as BRAIN's Alpha page shows it today, worked out locally the same
-    #: way; ``None`` with no Power Pool Alpha in its region to compare against.
     power_pool_correlation: float | None = None
-    #: The rest of what the Portfolio table can be set to show.
     neutralization: str | None = None
     decay: int | None = None
     truncation: float | None = None
@@ -159,7 +131,6 @@ class CorrelatedPair(Out):
 
 class PortfolioResult(Out):
     alphas: int
-    #: Asked for but with no PnL and turnover stored; a sync downloads them.
     missing: list[str]
     ids: list[str]
     test_start: str | None
@@ -170,18 +141,11 @@ class PortfolioResult(Out):
     dates: list[str]
     curve: list[float]
     after_cost_curve: list[float]
-    #: Pairwise daily PnL correlation in ``ids`` order; ``None`` where too few days overlap.
-    #: Empty past ``tools.portfolio.GRID_LIMIT`` Alphas, where ``top_pairs`` stands in for it.
     correlation: list[list[float | None]]
-    #: The most correlated pairs, highest first, when the grid is too large to send.
     top_pairs: list[CorrelatedPair]
-    #: Pairs sharing enough days to be measured.
     measured_pairs: int
     highest: CorrelatedPair | None
-    #: The least correlated pair, which can be negative.
     lowest: CorrelatedPair | None = None
-    #: Why a series is missing, when the single-Alpha route tried to download one and could
-    #: not. Null everywhere else: on this page a missing series is listed in ``missing``.
     problem: str | None = None
 
 
@@ -208,12 +172,9 @@ class CopyRequest(BaseModel):
 
 class CopiedAlphas(Out):
     text: str
-    #: Stored before Language, Pasteurization and NaN Handling were: a sync fills them in.
     unsynced: int
 
 
-#: What a copied Alpha lists under Simulation Settings, in BRAIN's order: BRAIN's name for the
-#: setting, its column here, and its title.
 COPIED_SETTINGS = (
     ("region", "region", "Region"),
     ("universe", "universe", "Universe"),
@@ -229,8 +190,6 @@ COPIED_SETTINGS = (
 )
 
 
-#: A Selection Expression's metrics, every one BRAIN's own figure for the Alpha: the name an
-#: expression reads it by, and the column holding it.
 BRAIN_METRICS = {
     "sharpe": "sharpe",
     "fitness": "fitness",
@@ -267,8 +226,6 @@ def _ratio(v: float) -> str:
     return f"{v:.2f}"
 
 
-#: What a copied Alpha lists under Metrics, and how each reads: BRAIN's own figures to its own
-#: places, and the four worked out here, which :data:`METRIC_GLOSSARY` defines.
 COPIED_METRICS = (
     ("sharpe", "Sharpe", _ratio),
     ("turnover", "Turnover", _pct),
@@ -314,7 +271,6 @@ METRIC_GLOSSARY = "\n".join(
 )
 
 
-#: Where a field sits in BRAIN's catalog, broadest first.
 PLACE = ("category_name", "subcategory_name", "dataset_id")
 
 
@@ -331,8 +287,6 @@ def _glossary(
         place = (text(field, k).casefold() for k in PLACE)
         return (field not in described, *place, field.casefold())
 
-    # Markdown: a heading level each for category, subcategory and dataset, then the fields as
-    # a list. Every heading and list has a blank line around it, or renderers run them together.
     lines: list[str] = []
     shown: tuple[str, ...] | None = None
     for field in sorted(fields, key=order):
@@ -376,7 +330,6 @@ def _pnl_version(row: dict[str, Any]) -> Any:
 
 type Framing = tuple[list[dict[str, Any]], dict[str, dict[str, Any]], list[str], portfolio.Framed]
 
-#: The last :func:`_framed_submitted`, by the catalog revision it was read at.
 _FRAMED: dict[int, Framing] = {}
 
 
@@ -408,21 +361,15 @@ async def members(
     worked out on its daily PnL net of that cost instead of read from BRAIN."""
     rows, meta, with_series, framed = await _framed_submitted(state)
     if cost_bps is not None:
-        # As :func:`portfolio.frame` charges it, on the frame before cost.
         dates, gross, turnover, closing = framed
         framed = (dates, metrics.after_cost(gross, turnover, cost_bps), turnover, closing)
-    # Worked out even at no cost: some figures, like the K-ratio, BRAIN does not report.
     net = await asyncio.to_thread(portfolio.framed_figures, with_series, framed, meta)
     if cost_bps is None:
-        # The PnL the grid reads, from the frame: only an Alpha holding a PnL without turnover
-        # is read again, as a frame has no column for it.
         current = {a for a, row in meta.items() if _pnl_version(row) == SERIES_VERSION}
         framed_ids = set(with_series)
         extra = await state.alphas.pnl_grid([a for a in current if a not in framed_ids])
         grid = await asyncio.to_thread(portfolio.framed_grid, with_series, framed, current, extra)
     else:
-        # Net of cost, the grid is the frame cut to the days BRAIN exported: measured, the
-        # same to the cell as reading the PnL again and costing it, at a fifth of the time.
         dates, pnl, _ = await asyncio.to_thread(portfolio.exported, *framed)
         grid = (with_series, dates, pnl)
     highest = await asyncio.to_thread(portfolio.highest_correlations, with_series, framed)
@@ -433,7 +380,6 @@ async def members(
     out: list[PortfolioMember] = []
     for r in rows:
         pyramids = json_list(r["pyramids"])
-        # Net of cost, the figures are ours rather than BRAIN's; without a series, blank.
         figures: dict[str, Any] = r if cost_bps is None else net.get(str(r["alpha_id"]), {})
         out.append(
             PortfolioMember(
@@ -444,8 +390,6 @@ async def members(
                 universe=r["universe"],
                 investability=_investability(r),
                 tags=json_list(r["tags"]),
-                # BRAIN gives a region-agnostic child no class of its own; named here so it
-                # can be filtered on like any other.
                 classifications=[
                     *json_list(r["classifications"]),
                     *([REGION_AGNOSTIC_CLASS] if r.get("ra_parent") else []),
@@ -558,7 +502,6 @@ def _brain_of(row: dict[str, Any]) -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
-#: The eight figures of BRAIN's Investability Constrained block, in BRAIN's order.
 CONSTRAINED_FIGURES = (
     ("sharpe", "Sharpe", _ratio),
     ("turnover", "Turnover", _pct),
@@ -569,9 +512,6 @@ CONSTRAINED_FIGURES = (
     ("longCount", "Long Count", lambda v: f"{v:,.0f}"),
     ("shortCount", "Short Count", lambda v: f"{v:,.0f}"),
 )
-#: A check's value read as a metric, where the check measures something the Metrics do not
-#: already show, listed in this order right after the metric it belongs with. The value is
-#: the figure; whether it passed is BRAIN's business at submission.
 CHECK_METRICS = {
     "LOW_SUB_UNIVERSE_SHARPE": ("sharpe", "Sub-Universe Sharpe", _ratio),
     "CLUSTER_TEST": ("sharpe", "Cluster Sharpe", _ratio),
@@ -584,7 +524,6 @@ CHECK_METRICS = {
     "LOW_ROBUST_UNIVERSE_SHARPE.WITH_RATIO": ("sharpe", "Robust Universe Sharpe", _ratio),
     "LOW_ROBUST_UNIVERSE_RETURNS": ("returns", "Robust Universe Returns", _pct),
 }
-#: The checks copied as checks: what they report has no single figure to stand for it.
 COPIED_CHECKS = ("IS_LADDER_SHARPE", "CONCENTRATED_WEIGHT")
 
 
@@ -625,7 +564,6 @@ def _settled_checks(row: dict[str, Any], brain: dict[str, Any]) -> list[dict[str
 def _checks_line(checks: list[dict[str, Any]], row: dict[str, Any]) -> str:
     """BRAIN's verdict, and the checks behind a refusal."""
     if is_submitted(row):
-        # Submitted says it all, and past submission some checks stay PENDING for good.
         return "Checks:"
     failed = [
         str(c.get("name"))
@@ -668,11 +606,9 @@ async def copied_alphas(
     schema = await state.metadata.cached_settings_schema()
     local = await _local_figures(state, [a for a in ids if a in rows])
     blocks: list[str] = []
-    #: Each field read, by the region of the first Alpha reading it: where it is described.
     regions: dict[str, str] = {}
     unsynced = 0
 
-    # Highest Sharpe first; an Alpha without one last.
     def by_sharpe(row: dict[str, Any]) -> float:
         sharpe = row.get("sharpe")
         return math.inf if sharpe is None else -float(sharpe)
@@ -694,7 +630,6 @@ async def copied_alphas(
         figures = brain_metrics(row) | local.get(alpha_id, {})
         figures["imbalance"] = _imbalance(figures["long_count"], figures["short_count"])
         returns, drawdown = figures["returns"], figures["drawdown"]
-        # As the Alpha tables work it out: no ratio over a Drawdown of nothing.
         figures["calmar"] = returns / drawdown if returns is not None and drawdown else None
         lines.append("Metrics:")
         checks = _settled_checks(row, brain)

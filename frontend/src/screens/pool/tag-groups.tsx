@@ -1,9 +1,3 @@
-/**
- * Tags as lists of Alphas, as BRAIN's own lists are: filter by any or all of them, keep a set
- * of tags under a name, bring in what BRAIN holds under a tag, and analyse a group as one
- * portfolio.
- */
-
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { DownloadIcon, SaveIcon, XIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -13,6 +7,7 @@ import { persist } from 'zustand/middleware'
 import { tasks } from '@/api/core'
 import type { components } from '@/api/generated'
 import { errorMessage } from '@/api/http'
+import { fingerprint } from '@/lib/fingerprint'
 import { fmt } from '@/lib/format'
 import { useLive } from '@/lib/live'
 import { keepInHarness } from '@/lib/preferences'
@@ -35,19 +30,15 @@ import { type AlphaPageRequest, pool } from './api'
 
 type TagGroup = components['schemas']['TagGroup']
 
-/** A tag as BRAIN keeps them. */
 const TAG = /^[A-Za-z0-9_-]{1,40}$/
-/** Where the analysis keeps its cost, apart from the Portfolio screen's. */
 const VIEW = 'tag-group'
 
-/** The tag groups kept under a name, on this computer and in the app's own database. */
 const useGroups = create<{ groups: TagGroup[] }>()(
   persist(() => ({ groups: [] as TagGroup[] }), { name: 'alpha-harness-tag-groups', version: 1 }),
 )
 followOtherTabs(useGroups)
 const useKeptGroups = keepInHarness(useGroups, '/api/preferences/tag-groups', 'tag groups')
 
-/** The latest background job of one kind, live while the page holds a connection. */
 function useLastJob(kind: string) {
   const live = useLive((s) => s.tasks)
   const polled = useQuery({
@@ -59,7 +50,6 @@ function useLastJob(kind: string) {
   return ((live ?? polled.data)?.tasks ?? []).filter((t) => t.kind === kind).at(-1)
 }
 
-/** Calls ``onDone`` once each time a job of ``kind`` stops running. */
 function useWhenDone(kind: string, onDone: () => void) {
   const job = useLastJob(kind)
   const was = useRef(job?.state)
@@ -73,7 +63,7 @@ function useWhenDone(kind: string, onDone: () => void) {
 function JobLine({ job }: { job: ReturnType<typeof useLastJob> }) {
   if (!job) return null
   if (job.state === 'failed')
-    return <p className="text-body-compact text-status-error">{job.error ?? 'It stopped.'}</p>
+    return <p className="text-body-compact text-pnl-negative-text">{job.error ?? 'It stopped.'}</p>
   if (job.state !== 'running')
     return job.detail ? <p className="text-body-compact text-ink-muted">{job.detail}</p> : null
   return (
@@ -84,7 +74,6 @@ function JobLine({ job }: { job: ReturnType<typeof useLastJob> }) {
   )
 }
 
-/** The tag chips, how they combine, and the groups kept under a name. */
 export function TagFilter({
   options,
   tags,
@@ -100,7 +89,6 @@ export function TagFilter({
   const groups = useGroups((s) => s.groups)
   const [naming, setNaming] = useState(false)
   const [name, setName] = useState('')
-  // A saved group may name a tag no stored Alpha carries yet: still offered, so it shows.
   const offered = [...new Set([...options, ...tags])].map((v) => ({ value: v, label: v }))
 
   const save = () => {
@@ -202,7 +190,6 @@ export function TagFilter({
   )
 }
 
-/** Bring in every Alpha BRAIN holds under some tags, made here or elsewhere, e.g. by ACE. */
 export function BringInTagged({ suggested }: { suggested: string[] }) {
   const queryClient = useQueryClient()
   const [text, setText] = useState('')
@@ -254,7 +241,6 @@ export function BringInTagged({ suggested }: { suggested: string[] }) {
   )
 }
 
-/** The Alphas a filter keeps, analysed as one portfolio at equal weight. */
 export function TagAnalysis({
   body,
   onOpen,
@@ -271,7 +257,7 @@ export function TagAnalysis({
   })
   const ids = group.data?.alphaIds ?? []
   const computed = useQuery({
-    queryKey: ['tag-group', 'compute', ids, cost],
+    queryKey: ['tag-group', 'compute', fingerprint(ids), cost],
     queryFn: () => portfolio.compute(ids, cost),
     enabled: ids.length > 0,
     placeholderData: keepPreviousData,

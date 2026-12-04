@@ -99,6 +99,7 @@ git push origin v2026.11.13                    # starts .github/workflows/releas
 | See existing tags, newest first   | `git tag --sort=-creatordate \| head` |
 | Watch the release build           | `gh run watch` (or `gh run list --workflow release.yml`) |
 | Rebuild a version without a new tag | `gh workflow run release.yml -f version=2026.11.13` |
+| Refill the desktop build caches   | `gh workflow run desktop-cache.yml`. Main refills them by itself whenever `desktop/` changes and twice a week; a release that finds none compiles from scratch. |
 | Tagged the wrong commit, **not yet pushed** | `git tag -d v2026.11.13`, then tag again |
 | Pushed a bad tag | Don't move it: users may already have it. Fix forward with `v2026.11.13.1`. |
 

@@ -1,5 +1,3 @@
-/** How to write a Selection Expression, in the side pane beside its editor. */
-
 import { InfoButton, InfoSection } from '@/ui/info'
 import { FUNCTIONS } from './selection'
 

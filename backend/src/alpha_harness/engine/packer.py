@@ -72,8 +72,6 @@ class BatchKey:
         Measured: BRAIN answers ``201`` to an array of region-agnostic simulations and then
         fails the parent and cancels every child, so they go one at a time.
         """
-        # SUPER: BRAIN allows three concurrent SuperAlpha simulations, so each one stands alone
-        # and the task's cores (at most three) are what bounds them.
         if self.region_agnostic or self.sim_type == SimulationType.SUPER:
             return 1
         return MULTI_SIMULATION_SIZE
@@ -140,13 +138,10 @@ def pack(
 
     remaining = dict(task_capacity or {})
 
-    # Group by (task, key): a batch must share the 5-tuple, and is opened by one task.
     groups: dict[tuple[str, BatchKey], list[WorkItem]] = defaultdict(list)
     for item in items:
         groups[(item.task, item.key)].append(item)
 
-    # Slice each group into batch-sized chunks up front, so ordering can consider the
-    # chunks themselves rather than the groups they came from.
     chunks: list[tuple[str, BatchKey, tuple[WorkItem, ...]]] = []
     for (task, key), members in groups.items():
         size = min(max_batch, key.max_batch)
@@ -154,8 +149,6 @@ def pack(
             (task, key, chunk) for chunk in itertools.batched(members, size, strict=False)
         )
 
-    # Fullest chunks first; ties broken by the earliest queued item so a small group
-    # cannot be starved indefinitely behind a steadily refilled large one.
     chunks.sort(key=lambda c: (-len(c[2]), c[2][0].record_id))
 
     opened: list[tuple[str, BatchKey, list[WorkItem]]] = []
@@ -171,13 +164,9 @@ def pack(
 
     taken = 0
     for task, key, chunk in chunks:
-        # A partial tail first fills another batch's empty seats: tails of 7 and 3 are one
-        # core, not two.
         members = seat(key, list(chunk))
         if not members:
             continue
-        # A region-agnostic batch that will not fit is skipped rather than ending the round:
-        # an ordinary one behind it still fits in the core it would have needed.
         if taken + key.cost > free_slots:
             continue
         if task in remaining:
@@ -187,8 +176,6 @@ def pack(
         opened.append((task, key, members))
         taken += key.cost
 
-    # Seats still empty take work no batch opened for: a task at its core limit, or one
-    # whose chunk came up before the batch with room was opened.
     placed = {item.record_id for _, _, seats in opened for item in seats}
     for key in {key for _, key, _ in opened}:
         seat(key, [i for i in items if i.key == key and i.record_id not in placed])
@@ -257,7 +244,6 @@ def allocate_slots(
 def _round_robin(allocation: dict[str, int], headroom: dict[str, int], free: int) -> int:
     """Grant up to ``free`` slots, one per task per pass, within ``headroom``. Returns how many."""
     granted = 0
-    # Deterministic order so the same queue always allocates the same way.
     tasks = sorted(headroom)
     while granted < free:
         progressed = False
@@ -284,11 +270,8 @@ def demand_by_task(items: Sequence[WorkItem], max_batch: int) -> dict[str, int]:
     demand: dict[str, int] = defaultdict(int)
     for (task, key), n in counts.items():
         size = min(max_batch, key.max_batch)
-        demand[task] += -(-n // size) * key.cost  # ceiling division
+        demand[task] += -(-n // size) * key.cost
     return dict(demand)
-
-
-# -- reading a finished batch back --------------------------------------------
 
 
 def match_children(
@@ -311,8 +294,6 @@ def match_children(
     unmatched: list[tuple[str, dict[str, Any]]] = []
     for child_id, body in children:
         echoed = (body.get("settings") or {}).keys()
-        # Of the rows that fit, the one that pinned the most of what BRAIN echoed: a row that
-        # left a setting to BRAIN's default fits a sibling's child as well as its own.
         match = max(
             (
                 record_id

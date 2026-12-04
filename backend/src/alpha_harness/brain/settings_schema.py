@@ -30,14 +30,12 @@ def resolve_choices(node: Any, settings: dict[str, Any]) -> list[dict[str, Any]]
     if not isinstance(node, dict):
         return None
 
-    # A dependency node: exactly one key, naming the field it depends on.
     for parent_field, branches in node.items():
         if not isinstance(branches, dict):
             continue
         chosen = settings.get(parent_field)
         if chosen is None:
             return None
-        # Values arrive as ints (delay) or strings; match on both spellings.
         subtree = branches.get(chosen)
         if subtree is None:
             subtree = branches.get(str(chosen))
@@ -86,7 +84,6 @@ def resolve_options(
             "readOnly": bool(node.get("readOnly", False)),
             "choices": choices,
             "dependsOn": depends,
-            # True when the field has enumerated choices but a parent is unset.
             "blocked": bool(depends) and choices is None,
             "min": node.get("minValue"),
             "max": node.get("maxValue"),
@@ -141,7 +138,6 @@ def validate_settings(
 
         choices = resolve_choices(raw_choices, settings)
         if choices is None:
-            # A parent field is missing or itself invalid; that is reported separately.
             continue
 
         allowed = [c.get("value") for c in choices]

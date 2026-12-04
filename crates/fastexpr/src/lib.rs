@@ -1,18 +1,5 @@
-//! Fast Expression, read the way the backend's `labs/fastexpr.py` reads it, so a screen in the
-//! browser and a lab on the backend never disagree about an Alpha. The two are checked against
-//! each other on every Alpha in the vault, the template gallery and generated expressions.
-//!
-//! Precedence, loosest first: ternary, `||`, `&&`, comparisons, `+ -`, `* /`, `^`
-//! (right-associative), unary `-`/`!`, calls. A sign binds tighter than `^`, as on BRAIN:
-//! `-x ^ 0.5` is `(-x) ^ 0.5`.
-//!
-//! A position in a message counts characters, as Python does, so a message is word for word
-//! the backend's. Every `at` counts UTF-16 units, as the editor does.
-
 use std::fmt::Write;
 
-/// How deep an expression may go, each call, bracket, sign, power and chained operator a level.
-/// Python's parser runs out of stack not much past it; a real Alpha goes a dozen deep.
 pub const MAX_DEPTH: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +37,6 @@ pub struct Node {
     pub value: String,
     pub args: Vec<Node>,
     pub kwargs: Vec<(String, Node)>,
-    /// Where its own token starts: a call's name, an operator, a leaf.
     pub at: usize,
 }
 
@@ -69,27 +55,19 @@ impl Node {
 #[derive(Debug, PartialEq)]
 pub struct ParseError {
     pub message: String,
-    /// The position the message names, or where reading stopped when it names none.
     pub at: usize,
 }
 
-/// Selection Expressions read Fast Expression over an Alpha's metrics: `25%` and `5bps` are
-/// numbers, a line break ends a statement, and a sign may be `+`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Dialect {
     FastExpression,
     Selection,
 }
 
-// -- characters -----------------------------------------------------------------------------
-
-/// Python's `str.isspace()`, which its `\s` and `rstrip()` follow: Unicode's White_Space and
-/// the four ASCII separators.
 fn space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
-/// Python's `str.isprintable()`, near enough without Unicode's tables: what `repr()` escapes.
 fn printable(c: char) -> bool {
     !(c.is_control()
         || (c.is_whitespace() && c != ' ')
@@ -98,7 +76,6 @@ fn printable(c: char) -> bool {
         || matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..))
 }
 
-/// Python's `repr()` of a string, which its messages quote tokens with.
 pub fn py_repr(text: &str) -> String {
     let quote = if text.contains('\'') && !text.contains('"') {
         '"'
@@ -132,7 +109,6 @@ pub fn py_repr(text: &str) -> String {
     out
 }
 
-/// Characters and UTF-16 units up to a byte, walked forward only.
 struct Cursor<'a> {
     text: &'a str,
     byte: usize,
@@ -167,8 +143,6 @@ fn find(bytes: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
         .map(|p| p + from)
 }
 
-// -- tokens ---------------------------------------------------------------------------------
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tok {
     Num,
@@ -186,7 +160,6 @@ struct Token {
     end: usize,
     chars: usize,
     units: usize,
-    /// A line break ending a Selection Expression's statement, read as `;`.
     newline: bool,
 }
 
@@ -197,7 +170,6 @@ fn digits(b: &[u8], mut i: usize) -> usize {
     i
 }
 
-/// `(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?`, and in a Selection Expression `(?:%|bps)?` after.
 fn number(b: &[u8], start: usize, dialect: Dialect) -> Option<usize> {
     let mut i = if b[start].is_ascii_digit() {
         let i = digits(b, start);
@@ -227,7 +199,6 @@ fn number(b: &[u8], start: usize, dialect: Dialect) -> Option<usize> {
     Some(i)
 }
 
-/// `"[^"]*"|'[^']*'`
 fn string(b: &[u8], start: usize) -> Option<usize> {
     let quote = b[start];
     if quote != b'"' && quote != b'\'' {
@@ -236,7 +207,6 @@ fn string(b: &[u8], start: usize) -> Option<usize> {
     find(b, start + 1, &[quote]).map(|end| end + 1)
 }
 
-/// `\$?[A-Za-z_][A-Za-z0-9_]*|\.\.\.`: Template Lab's `$variable` and its `...` hole too.
 fn name(b: &[u8], start: usize) -> Option<usize> {
     if b[start..].starts_with(b"...") {
         return Some(start + 3);
@@ -255,7 +225,6 @@ fn name(b: &[u8], start: usize) -> Option<usize> {
     Some(i)
 }
 
-/// `&&|\|\||==|!=|<=|>=|[-+*/^<>!?:(),=;]`
 fn op(b: &[u8], start: usize) -> Option<usize> {
     let pair = b.get(start..start + 2);
     if matches!(pair, Some(b"&&" | b"||" | b"==" | b"!=" | b"<=" | b">=")) {
@@ -264,7 +233,6 @@ fn op(b: &[u8], start: usize) -> Option<usize> {
     b"-+*/^<>!?:(),=;".contains(&b[start]).then_some(start + 1)
 }
 
-/// Comments, as byte ranges: `/* */`, `//` and `#` to the line's end, never inside a string.
 fn comments(b: &[u8]) -> Vec<(usize, usize)> {
     let mut found = Vec::new();
     let mut i = 0;
@@ -303,7 +271,6 @@ fn in_any(ranges: &[(usize, usize)], at: usize) -> bool {
 
 struct Tokens {
     list: Vec<Token>,
-    /// Where the text ends once trailing space and comments are dropped.
     end: (usize, usize),
 }
 
@@ -366,9 +333,6 @@ fn tokenize(text: &str, dialect: Dialect) -> Result<Tokens, ParseError> {
     })
 }
 
-/// Every token of any text, comments and what cannot be read included, for colouring: never
-/// fails. A string or block comment left open runs to the end, as it does while being typed.
-/// `(kind, from, to)` in UTF-16 units.
 pub fn lex(text: &str) -> Vec<(Tok, usize, usize)> {
     let b = text.as_bytes();
     let mut cursor = Cursor::new(text);
@@ -405,8 +369,6 @@ pub fn lex(text: &str) -> Vec<(Tok, usize, usize)> {
     found
 }
 
-// -- reading --------------------------------------------------------------------------------
-
 const LEVELS: [&[&str]; 5] = [
     &["||"],
     &["&&"],
@@ -424,7 +386,6 @@ struct Parser<'a> {
     end: (usize, usize),
 }
 
-/// The tree for `text`, or where it stopped making sense.
 pub fn parse(text: &str, dialect: Dialect) -> Result<Node, ParseError> {
     let Tokens { list, end } = tokenize(text, dialect)?;
     Parser {
@@ -483,7 +444,6 @@ impl Parser<'_> {
         self.error(message, token.units)
     }
 
-    /// One level deeper, refused past [`MAX_DEPTH`].
     fn deeper(&mut self) -> Result<(), ParseError> {
         self.depth += 1;
         if self.depth <= MAX_DEPTH {
@@ -657,8 +617,6 @@ impl Parser<'_> {
     }
 }
 
-// -- writing --------------------------------------------------------------------------------
-
 const TERNARY: u8 = 1;
 const UNARY: u8 = 8;
 const ATOM: u8 = 9;
@@ -727,7 +685,6 @@ fn write_node(out: &mut String, node: &Node, separator: &str) {
         Kind::Binary => {
             let own = binding(&node.value);
             let (left, right) = (&node.args[0], &node.args[1]);
-            // `^` binds to the right; every other operator to the left.
             let (lp, rp) = if node.value == "^" {
                 (precedence(left) <= own, precedence(right) < own)
             } else {
@@ -763,15 +720,11 @@ fn write_node(out: &mut String, node: &Node, separator: &str) {
     }
 }
 
-/// The tree as text, bracketed exactly where the grammar needs it; statements joined by
-/// `separator`, which the backend writes as `"; "`.
 pub fn render(node: &Node, separator: &str) -> String {
     let mut out = String::new();
     write_node(&mut out, node, separator);
     out
 }
-
-// -- JSON -----------------------------------------------------------------------------------
 
 fn json_string(out: &mut String, text: &str) {
     out.push('"');
@@ -788,7 +741,6 @@ fn json_string(out: &mut String, text: &str) {
     out.push('"');
 }
 
-/// Without `core::fmt`, which measured as most of the time spent writing a tree out.
 fn json_number(out: &mut String, mut n: usize) {
     let mut digits = [0u8; 20];
     let mut at = digits.len();
@@ -840,7 +792,6 @@ fn json_error(error: &ParseError) -> String {
     out
 }
 
-/// `{"tree": …}` or `{"error": …, "at": …}`.
 pub fn parse_json(text: &str, dialect: Dialect) -> String {
     match parse(text, dialect) {
         Ok(tree) => {
@@ -853,7 +804,6 @@ pub fn parse_json(text: &str, dialect: Dialect) -> String {
     }
 }
 
-/// `{"text": …}`, the expression read and written back, or `{"error": …, "at": …}`.
 pub fn render_json(text: &str, separator: &str) -> String {
     match parse(text, Dialect::FastExpression) {
         Ok(tree) => {
@@ -866,8 +816,6 @@ pub fn render_json(text: &str, separator: &str) -> String {
     }
 }
 
-/// [`lex`] as little-endian `u32` triples, `kind, from, to`, `kind` counting from `Tok::Num`:
-/// read in place rather than parsed, as the editor reads them on every keystroke.
 pub fn tokens_bytes(text: &str) -> Vec<u8> {
     lex(text)
         .into_iter()
@@ -876,11 +824,6 @@ pub fn tokens_bytes(text: &str) -> Vec<u8> {
         .collect()
 }
 
-// -- WebAssembly ----------------------------------------------------------------------------
-
-/// The module's whole interface: the caller writes UTF-8 into memory from `allocate`, calls a
-/// function with its pointer and length, and reads back what it returns: a little-endian `u32`
-/// length, then JSON, or for `tokens` the triples. Both are given back with `release`.
 #[cfg(target_arch = "wasm32")]
 mod exports {
     use super::{Dialect, parse_json, render_json, tokens_bytes};
@@ -888,12 +831,9 @@ mod exports {
 
     #[unsafe(no_mangle)]
     pub extern "C" fn allocate(len: usize) -> *mut u8 {
-        // Never zero-sized, which `alloc` does not allow.
         unsafe { alloc(Layout::array::<u8>(len.max(1)).expect("a buffer")) }
     }
 
-    /// # Safety
-    /// `ptr` came from `allocate(len)` or is a result whose length prefix said `len - 4`.
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn release(ptr: *mut u8, len: usize) {
         unsafe { dealloc(ptr, Layout::array::<u8>(len.max(1)).expect("a buffer")) }
@@ -901,7 +841,6 @@ mod exports {
 
     fn input<'a>(ptr: *const u8, len: usize) -> &'a str {
         let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
-        // The callers encode from strings; anything else reads as nothing rather than trapping.
         std::str::from_utf8(bytes).unwrap_or("")
     }
 
@@ -915,7 +854,6 @@ mod exports {
         ptr
     }
 
-    /// `selection` is 1 for a Selection Expression.
     #[unsafe(no_mangle)]
     pub extern "C" fn parse(ptr: *const u8, len: usize, selection: u32) -> *mut u8 {
         let dialect = if selection == 1 {
@@ -926,7 +864,6 @@ mod exports {
         output(parse_json(input(ptr, len), dialect).as_bytes())
     }
 
-    /// `lines` is 1 to put each statement on its own line, 0 for the backend's `"; "`.
     #[unsafe(no_mangle)]
     pub extern "C" fn render(ptr: *const u8, len: usize, lines: u32) -> *mut u8 {
         let separator = if lines == 1 { ";\n" } else { "; " };
@@ -1031,7 +968,6 @@ mod tests {
 
     #[test]
     fn positions_count_utf16_for_the_editor() {
-        // An emoji is one character in the message and two units in `at`.
         let error = parse("/* 😀 */ x y", Dialect::FastExpression).unwrap_err();
         assert_eq!(
             (error.message.as_str(), error.at),

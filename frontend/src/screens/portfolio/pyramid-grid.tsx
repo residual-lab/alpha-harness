@@ -1,9 +1,3 @@
-/**
- * Pyramids laid out as BRAIN lays them out: a row per Category, a column per Region and Delay.
- * A cell picks one Pyramid; a row or column heading picks every Pyramid in it. However many
- * Pyramids an account fills, the grid stays one table rather than a wall of chips.
- */
-
 import { XIcon } from 'lucide-react'
 import { useState } from 'react'
 import { cn } from '@/lib/cn'
@@ -16,7 +10,6 @@ const OFF =
   'border-(--field-border) bg-surface-1 text-ink-muted hover:border-(--field-border-hover) hover:text-ink'
 const ON = 'border-primary bg-primary-subtle text-ink'
 
-/** Most-held first, so the busiest rows and columns sit top left. */
 function byCount(counts: Map<string, number>): string[] {
   return [...counts.entries()]
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
@@ -29,7 +22,6 @@ function PyramidGrid({
   onChange,
 }: {
   members: PortfolioMember[]
-  /** Pyramids as BRAIN names them: `USA/D1/PV`. */
   value: string[]
   onChange: (value: string[]) => void
 }) {
@@ -141,8 +133,6 @@ function PyramidGrid({
   )
 }
 
-/** The filter's place on the page: what is picked, and the grid in a side pane. Rarely changed,
- *  so the grid stays out of the way until asked for. */
 export function PyramidPicker({
   members,
   value,

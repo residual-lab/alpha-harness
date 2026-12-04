@@ -13,8 +13,6 @@ import { useDatasetPick, useFieldPick } from '@/screens/data/dataset-pick'
 import { endDatasetPick, startDatasetPick, useFieldFilter } from '@/screens/data/state'
 import { useSeedPick } from '@/screens/research-labs/evolution/seed-pick'
 
-/** Any call BRAIN answers with an identity check raises the banner at once, rather than at the
- * engine status's next read, which carries the check. */
 const noteVerification = (error: unknown) => {
   if (error instanceof ApiError && error.body.verificationUrl)
     void queryClient.invalidateQueries({ queryKey: ['simulations', 'engine'] })
@@ -25,7 +23,6 @@ const queryClient = new QueryClient({
   mutationCache: new MutationCache({
     onError: (error, _variables, _result, mutation) => {
       noteVerification(error)
-      // A mutation with its own onError, or one that shows its error inline, says it itself.
       if (!mutation.options.onError && !mutation.meta?.['inline']) toast.error(errorMessage(error))
     },
   }),
@@ -33,8 +30,6 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 15_000,
       refetchOnWindowFocus: false,
-      // The backend says whether a failure is worth repeating: a 429 from BRAIN's throttle
-      // is, the daily limit is not.
       retry: (count, error) => {
         if (count >= 2) return false
         if (error instanceof ApiError) return error.status === 0 || error.retryable
@@ -49,11 +44,8 @@ if (!root) throw new Error('index.html has no #root element')
 
 telemetry.connect()
 
-// A pick left for anywhere but a detour its screen links to is cancelled, so that screen
-// does not stay a picker for a lab the user walked away from.
 const within = (path: string, places: string[]) =>
   places.some((place) => path === place || path.startsWith(`${place}/`))
-// What was ticked is offered back once, so a wrong click costs nothing.
 router.subscribe('onResolved', ({ toLocation: { pathname } }) => {
   const datasets = useDatasetPick.getState()
   if (datasets.active && !within(pathname, ['/data', '/sync', '/pyramids'])) {

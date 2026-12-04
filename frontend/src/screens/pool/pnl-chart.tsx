@@ -1,8 +1,3 @@
-/**
- * PnL series: an SVG path on a card, a Lightweight Charts canvas when one Alpha is open.
- * Chart colours come from the theme's CSS variables.
- */
-
 import {
   BaselineSeries,
   type BaselineSeriesPartialOptions,
@@ -16,14 +11,9 @@ import {
 } from 'lightweight-charts'
 import { useEffect, useMemo, useRef } from 'react'
 
-/** A theme variable's value, since a canvas cannot read CSS variables (`@theme static` emits them all). */
 export const theme = (name: string) =>
   getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim()
 
-/**
- * A colour token as `rgba()` at an opacity. Tokens are `oklch()`, which the chart library cannot
- * parse, so the browser paints one pixel and the pixel is read back as sRGB.
- */
 export const color = (name: string, alpha = 1) => {
   let rgb = RGB.get(name)
   if (rgb === undefined) {
@@ -39,16 +29,13 @@ export const color = (name: string, alpha = 1) => {
   return `rgba(${rgb}, ${alpha})`
 }
 
-// One pixel to paint on, and each token read once: the tokens are fixed for the session.
 let pixel: CanvasRenderingContext2D | null | undefined
 const RGB = new Map<string, string>()
 
 const COMPACT = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 })
 
-/** An axis figure as 1.2M or 340K. */
 export const compact = (price: number) => COMPACT.format(price)
 
-/** The look every chart here shares; each adds its own options with `applyOptions`. */
 export function baseChart(node: HTMLElement): IChartApi {
   const hairline = color('color-hairline')
   const guide = color('color-ink-tertiary')
@@ -65,12 +52,6 @@ export function baseChart(node: HTMLElement): IChartApi {
     },
     grid: { vertLines: { visible: false }, horzLines: { color: hairline } },
     rightPriceScale: { borderVisible: false },
-    // Ten years of days is ~2,500 bars; the default 0.5px minimum cannot fit them, and the
-    // chart silently drops the early years instead.
-    //
-    // `fitContent` fits the width the chart first paints at. A later resize — the sidebar
-    // opening, a split pane dragged — otherwise keeps that bar spacing, and the history
-    // slides off the right edge; locking the range rescales it to the new width instead.
     timeScale: { borderVisible: false, minBarSpacing: 0.01, lockVisibleTimeRangeOnResize: true },
     crosshair: {
       vertLine: { color: guide, style: LineStyle.Dashed, labelBackgroundColor: tag },
@@ -79,7 +60,6 @@ export function baseChart(node: HTMLElement): IChartApi {
   })
 }
 
-/** The dotted zero line a PnL or Sharpe series is read against. */
 export const zeroLine = () => ({
   price: 0,
   color: color('color-ink-tertiary'),
@@ -88,7 +68,6 @@ export const zeroLine = () => ({
   axisLabelVisible: false,
 })
 
-/** Distance below the running peak, filled in the loss colour. */
 export function addUnderwater(
   chart: IChartApi,
   pane?: number,
@@ -114,10 +93,6 @@ export function addUnderwater(
   )
 }
 
-/**
- * The card sparkline, drawn as one SVG path rather than a canvas: a screen can hold hundreds of
- * cards, and browsers silently drop all but a few dozen live 2D contexts.
- */
 export function Sparkline({ values, label }: { values: number[]; label: string }) {
   const points = useMemo(() => {
     if (values.length < 2) return ''
@@ -148,10 +123,6 @@ export function Sparkline({ values, label }: { values: number[]; label: string }
   )
 }
 
-/**
- * Cumulative PnL in neutral ink: the path matters, not whether it ended up or down. With `dates`
- * (one `YYYY-MM-DD` per value) the axis shows real trading days; without them it counts points.
- */
 export function PnlChart({
   values,
   dates,
@@ -170,7 +141,6 @@ export function PnlChart({
     const time = (index: number): Time => times?.[index] ?? ((index + 1) as UTCTimestamp)
     const chart = baseChart(node)
     chart.applyOptions({
-      // Real dates use the library's own date labels; a bare count needs spelling out.
       ...(times ? {} : { timeScale: { tickMarkFormatter: (t: Time) => String(t) } }),
       localization: {
         ...(times

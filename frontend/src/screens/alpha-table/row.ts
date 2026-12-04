@@ -1,19 +1,10 @@
-/**
- * One row shape for every Alpha table, whatever screen it is on. Each source the app reads
- * Alphas from is turned into it here, so the table, its columns and its sorting are written
- * once. A field a source does not have is left out, and its column shows a dash.
- */
-
 import type { AlphaRow } from '@/screens/pool/api'
 import type { PortfolioMember } from '@/screens/portfolio/api'
 import type { RankedAlpha, TaskAlpha } from '@/screens/tasks/api'
 
-/** How an Alpha is held to its instruments' liquidity: BRAIN refuses Max Trade and Max
- *  Position both on, so the two settings are one three-way choice. */
 export type Investability = 'max_trade' | 'max_position' | 'none'
 
 export interface AlphaTableRow {
-  /** Unique in its table: the Alpha's id, or the trial's while it has none. */
   key: string
   alphaId: string | null
   name?: string | null
@@ -26,11 +17,9 @@ export interface AlphaTableRow {
   tags?: string[]
   pyramids?: string[]
   categories?: string[]
-  /** The region-agnostic parent a submitted child went in under. */
   raParent?: string | null
 
   region: string | null
-  /** A region-agnostic Alpha's figures are one region's: that one. */
   standingRegion?: string | null
   delay: number | null
   universe: string | null
@@ -52,7 +41,6 @@ export interface AlphaTableRow {
   shortCount?: number | null
   kRatio?: number | null
   incrementalSharpe?: number | null
-  /** At the 5 bps a task charges, from its own download. */
   afterCostSharpe?: number | null
 
   prodCorrelation?: number | null
@@ -61,7 +49,6 @@ export interface AlphaTableRow {
   portfolioCorrelation?: number | null
   maxPairwiseCorrelation?: number | null
 
-  /** A task's own: what it searches for, the trial, what refused it, which task. */
   value?: number | null
   trial?: number
   failedChecks?: string[]
@@ -71,9 +58,7 @@ export interface AlphaTableRow {
   pending?: boolean
   submitted?: boolean
   taskName?: string | null
-  /** Whether its daily PnL is stored on this computer. */
   hasPnl?: boolean
-  /** The limits its own checks set its figures, by check name. */
   limits?: Partial<Record<string, number>>
 }
 

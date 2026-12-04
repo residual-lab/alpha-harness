@@ -1,17 +1,5 @@
-/**
- * The colour gate (DESIGN.md → Floors): every text token in the Floors table, measured in APCA
- * over `surface-1`, must still read what the table says and still clear its floor, and the
- * figures set on tinted ground must hold theirs there too.
- *   node frontend/tools/contrast.ts DESIGN.md
- *
- * The colours and the table are both read from DESIGN.md, so a palette change that moves a
- * figure fails here until the table is updated, and one that drops a token below its floor
- * fails until it is lifted. Node runs this file as it is; nothing is installed for it.
- */
-
 import { readFileSync } from 'node:fs'
 
-/** APCA 0.0.98G-4g: Lc of `text` over `background`, as a magnitude (dark or light text alike). */
 function apca(text: string, background: string): number {
   const luminance = (hex: string) => {
     const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255)
@@ -26,7 +14,6 @@ function apca(text: string, background: string): number {
   return clipped * 100
 }
 
-/** The floor a row's verdict promises: prose, a figure acted on, chrome, or none for non-text. */
 function floorOf(verdict: string): number {
   if (/body text/i.test(verdict)) return 75
   if (/figures a consultant acts on|fluent text/i.test(verdict)) return 60
@@ -57,15 +44,12 @@ for (const [, token = '', stated = '', verdict = ''] of rows) {
   if (lc < floor) failures.push(`${token}: Lc ${lc.toFixed(1)} is under its Lc ${floor} floor.`)
 }
 
-// ── Figures on the surfaces mixed from their own hue ────────────────────────────────────
-
 type Lab = [number, number, number]
 
 const decode = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
 const linearOfHex = (hex: string): Lab =>
   [1, 3, 5].map((i) => decode(Number.parseInt(hex.slice(i, i + 2), 16) / 255)) as Lab
 
-/** Linear sRGB to OKLab, Björn Ottosson's matrices. */
 function oklab([r, g, b]: Lab): Lab {
   const [l, m, s] = [
     0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b,
@@ -102,7 +86,6 @@ const hexOf = (rgb: Lab) =>
     .join('')}`
 
 const sheet = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8')
-/** `--color-<token>` as the sheet mixes it: one spec hue over one spec surface, in OKLab. */
 function mixed(token: string): string {
   const m = new RegExp(
     `--color-${token}: color-mix\\(\\s*in oklab,\\s*var\\(--spec-([a-z0-9-]+)\\) (\\d+)%,\\s*var\\(--spec-([a-z0-9-]+)\\)`,
@@ -114,8 +97,6 @@ function mixed(token: string): string {
   return hexOf(linearOfLab(p.map((v, i) => v * share + (q[i] ?? 0) * (1 - share)) as Lab))
 }
 
-/** DESIGN.md's promises for figures on tinted ground: the `-text` tokens hold their floor on
- *  their own tints, and white holds Lc 78 on the deepest Pyramid step. */
 const GROUNDS: [text: string, ground: string, floor: number][] = [
   ['pnl-positive-text', 'pnl-positive-tint', 60],
   ['pnl-negative-text', 'pnl-negative-tint', 60],

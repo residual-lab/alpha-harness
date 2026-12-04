@@ -28,13 +28,8 @@ def scope(
 
 Scope = Annotated[Tuple4, Depends(scope)]
 
-#: Enough for a focused idea, and short enough to paste whole into any chat LLM.
 MAX_OUTLINE_FIELDS = 100
-#: Every dataset in the largest category, with room to spare.
 MAX_OUTLINE_DATASETS = 1000
-
-
-# --- wire shapes: DuckDB rows keep their snake_case column names ------------
 
 
 class Market(Out):
@@ -63,7 +58,6 @@ class PyramidCell(Out):
     region: str
     delay: int
     multiplier: float | None
-    #: Submitted in the grid's period.
     alpha_count: int
     synced: bool
 
@@ -80,11 +74,8 @@ class PyramidGrid(Out):
     columns: list[PyramidColumn]
     categories: list[PyramidCategory]
     cells: list[PyramidCell]
-    #: The quarter the counts cover, or ``all`` for every Alpha ever submitted.
     period: str
-    #: Newest first, so the first is the quarter in progress.
     quarters: list[Quarter]
-    #: Submitted Alphas a pyramid needs before BRAIN counts it as formulated.
     alphas_per_pyramid: int
 
 
@@ -127,7 +118,6 @@ class CatalogStats(BaseModel):
     pyramid_multiplier_max: float | None = None
     date_coverage_min: float | None = None
     date_coverage_max: float | None = None
-    #: Every month a field was added in, oldest first, with how many.
     date_added: list[MonthCount] = []
 
 
@@ -140,18 +130,12 @@ class DataFieldRow(BaseModel):
     subcategory_name: str | None
     description: str | None
     field_type: str | None
-    #: BRAIN's "Instrument Coverage": the share of the universe the field has a value for.
     coverage: float | None
-    #: BRAIN's "Date Coverage": the share of the history it has a value for. A field can be
-    #: complete on one and threadbare on the other, so neither stands in for the other.
     date_coverage: float | None
     user_count: int | None
     alpha_count: int | None
     pyramid_multiplier: float | None
-    #: JSON array text.
     themes: str | None
-    #: BRAIN's "Date added": when the field first appeared in this market. Null until the
-    #: market is downloaded again, because it was not stored before.
     date_created: date | None
 
 
@@ -206,7 +190,6 @@ class CatalogFacets(BaseModel):
     datasets: list[DatasetFacet]
     types: list[TypeFacet]
     availability: AvailabilityCounts
-    #: Fields per month added, under every filter but the month range itself.
     date_added: list[MonthCount]
 
 
@@ -234,9 +217,6 @@ class DatasetRow(BaseModel):
     alpha_count: int | None
     field_count: int | None
     pyramid_multiplier: float | None
-
-
-# --- syncing --------------------------------------------------------------
 
 
 async def _markets(state: State) -> list[SyncTarget]:
@@ -326,9 +306,6 @@ async def scopes(state: State) -> list[CatalogScopeRow]:
     return [CatalogScopeRow.model_validate(r) for r in await state.queries.synced_tuples()]
 
 
-# --- reading --------------------------------------------------------------
-
-
 @router.get("/counts")
 async def counts(scope: Scope, state: State) -> CatalogCounts:
     """Datasets / categories / subcategories / fields for one scope."""
@@ -347,7 +324,6 @@ async def stats(scope: Scope, state: State) -> CatalogStats:
     return CatalogStats.model_validate(await state.queries.stats(scope))
 
 
-#: Module-level singleton so the default is not rebuilt per request.
 DEFAULT_FIELD_FILTER = FieldFilter()
 
 
@@ -439,9 +415,7 @@ class OutlineRequest(BaseModel):
 
 class FieldOutline(Out):
     text: str
-    #: How many fields ``text`` holds.
     fields: int
-    #: Chosen ids this market does not carry; they are left out of ``text``.
     missing: list[str]
 
 
@@ -472,7 +446,6 @@ def outline(scope: Tuple4, rows: list[dict[str, Any]]) -> str:
     lines = ["# Data Fields", f"Region: {scope.region}", f"Delay: {scope.delay}"]
 
     def heading(text: str) -> None:
-        # A blank line only after content: stacked headings read as one path.
         if not lines[-1].startswith("#"):
             lines.append("")
         lines.append(text)

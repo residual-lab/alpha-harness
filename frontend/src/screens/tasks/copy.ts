@@ -1,10 +1,7 @@
-/** A task's results as key-value Markdown for an LLM to review (see `lib/llm-copy`). */
-
 import { fmt } from '@/lib/format'
 import { coreMetrics, kvMarkdown } from '@/lib/llm-copy'
 import type { LabTask, RankedAlpha } from './api'
 
-/** The simulation settings worth reading, in BRAIN's order. The rest are platform constants. */
 const SETTINGS: [string, string][] = [
   ['region', 'Region'],
   ['universe', 'Universe'],
@@ -23,8 +20,6 @@ const text = (value: unknown) => (typeof value === 'string' ? value : JSON.strin
 const failed = (r: RankedAlpha) =>
   r.pending || r.submittable || !r.failedChecks.length ? null : r.failedChecks.join(', ')
 
-/** Each distinct set of failed checks, named F1, F2, … by how many results share it: a few
- * sets cover most results, and naming them once cuts about a fifth of the text. */
 function failedSets(rows: RankedAlpha[]) {
   const counts = new Map<string, number>()
   for (const r of rows) {

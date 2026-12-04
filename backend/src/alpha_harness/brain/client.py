@@ -51,27 +51,16 @@ Method = Literal["GET", "POST", "PATCH", "DELETE", "OPTIONS"]
 
 DEFAULT_VERSION = "2.0"
 
-#: Seconds a request may take. ``read_timeout`` stretches the read for the few slow endpoints.
 TIMEOUT = 30.0
-#: Retry backoff when the server names no wait: doubling from the first, capped at the second.
 BASE_BACKOFF = 2.0
 MAX_BACKOFF = 60.0
-#: Attempts for retryable failures (429, 503, transport errors).
 ATTEMPTS = 6
-#: Ceiling on one poll loop, so a stuck server-side job cannot hang a request forever.
-#: Simulations are polled by the background tracker, not here.
 POLL_TIMEOUT = 300.0
 
-#: Shortest wait between polls of a pending job, whatever ``Retry-After`` says.
 MIN_POLL_DELAY = 0.25
 
-#: A reset this large is a wall-clock instant, not a countdown.
 EPOCH_SECONDS = 1e9
-#: Longest gap a response is allowed to talk us into. Not a rate limit — a bound on how
-#: badly a misread header may stall a sync.
 MAX_MEASURED_GAP = 60.0
-#: Longest a paced caller sleeps before looking again, so a shorter gap measured meanwhile
-#: takes effect within a second.
 PACE_RECHECK = 1.0
 
 
@@ -161,20 +150,11 @@ class BrainClient:
 
     def __init__(self, base_url: str) -> None:
         self.base_url = base_url.rstrip("/") + "/"
-        #: Seconds between sends per endpoint, learned from its own rate-limit headers, and
-        #: the next free slot in each. Measured: BRAIN meters each endpoint separately, and
-        #: asking faster than it allows buys 429s rather than throughput.
         self._gap: dict[str, float] = {}
         self._last_send: dict[str, float] = {}
-        #: Set once an endpoint's first response has reported its window, so the callers
-        #: behind it pace on measurements rather than on an assumption.
         self._measured: dict[str, asyncio.Event] = {}
         self._pace_lock = asyncio.Lock()
-        #: Monotonic time per endpoint before which nothing is sent to it: set by a ``429`` so
-        #: its callers back off together instead of each retrying into a server that said
-        #: stop. Per endpoint, so a throttled catalog crawl never holds up a simulation poll.
         self._resume_at: dict[str, float] = {}
-        #: Whether BRAIN can be asked anything now, moved by the answers below.
         self.connection = Connection()
         self._client = httpx2.AsyncClient(
             base_url=self.base_url,
@@ -183,12 +163,8 @@ class BrainClient:
             headers={"User-Agent": "alpha-harness/0.1 (local research studio)"},
         )
 
-    # -- lifecycle -------------------------------------------------------
-
     async def aclose(self) -> None:
         await self._client.aclose()
-
-    # -- cookie jar ------------------------------------------------------
 
     def export_cookies(self) -> list[dict[str, Any]]:
         """Serialise the jar for storage."""
@@ -215,8 +191,6 @@ class BrainClient:
 
     def clear_cookies(self) -> None:
         self._client.cookies.clear()
-
-    # -- core request ----------------------------------------------------
 
     @staticmethod
     def _bucket(path: str) -> str:
@@ -254,9 +228,6 @@ class BrainClient:
             except TimeoutError:
                 raise _busy(bucket) from None
 
-        # The next send is due a gap after the last, re-read on every wake rather than booked
-        # ahead: a queue booked while a window ran dry would keep its minute-wide spacing long
-        # after the window reset and a fresh response measured a gap of a fraction of a second.
         while True:
             async with self._pace_lock:
                 now = time.monotonic()
@@ -274,21 +245,12 @@ class BrainClient:
         left = _header_num(headers, "ratelimit-remaining")
         reset = _header_num(headers, "ratelimit-reset")
         if reset is not None and reset > EPOCH_SECONDS:
-            # Some gateways report the moment the window rolls over rather than how long
-            # until it does. Taken literally that is a sleep measured in decades.
             reset = max(0.0, reset - time.time())
         if left is None:
             left = limit
         if limit and limit > 0 and left is not None and reset and reset > 0:
-            # What is left of the window over what is left of its time, pacing starts rather
-            # than finishes. ``reset / limit`` speeds up as the window runs down, whatever was
-            # spent: BRAIN's hour of 2,000 then runs dry with a third of it to go. Capped, not
-            # dropped: past the cap the window is all but spent, and unpaced only draws the 429
-            # sooner. ``max``: a one-slot window reports none left after every request.
             self._gap[bucket] = min(reset / max(left, 1.0), MAX_MEASURED_GAP)
         else:
-            # Not metered this way, or a window we cannot make sense of. Left unpaced and
-            # left to the Retry-After gate, which is safer than obeying a nonsense number.
             self._gap[bucket] = 0.0
 
     async def request(
@@ -320,8 +282,6 @@ class BrainClient:
             raise BrainPaused(f"{method} {path}: not sent while {self.connection.state}")
 
         bucket = self._bucket(path)
-        # Re-checked after each sleep: another 429 may have pushed the pause further out.
-        # Jittered so every waiter does not re-send in the same tick and draw another 429.
         while (wait := self._resume_at.get(bucket, 0.0) - time.monotonic()) > 0:
             if patience is not None and wait > patience:
                 raise _busy(bucket)
@@ -337,18 +297,13 @@ class BrainClient:
                 json=json_body,
                 headers={"Accept": f"application/json;version={version}"},
                 auth=auth or httpx2.USE_CLIENT_DEFAULT,
-                # Only the read is stretched: passing read_timeout as the default would
-                # make the pool wait that long for a free connection too.
                 timeout=httpx2.Timeout(TIMEOUT, connect=10.0, read=read_timeout)
                 if read_timeout is not None
                 else httpx2.USE_CLIENT_DEFAULT,
             )
-            # Before the finally below releases anyone waiting on this endpoint.
             self._measure(bucket, response.headers)
-        # Not connected, or no pooled connection free: the request never left.
         except (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout) as exc:
             if not isinstance(exc, httpx2.PoolTimeout):
-                # DNS or a refused connect: nothing will get through until the network does.
                 self.connection.move(Link.OFFLINE, f"{method} {path} could not connect: {exc}")
             raise BrainTransportError(
                 f"{method} {path} could not connect: {exc}", maybe_delivered=False
@@ -360,22 +315,16 @@ class BrainClient:
                 f"{method} {path} failed: {exc}", maybe_delivered=True
             ) from exc
         finally:
-            # Even a failed probe must release its endpoint, or every caller behind it waits
-            # on a measurement that is never coming.
             self._measured[bucket].set()
 
         result = BrainResponse(
             status=response.status_code,
-            # A refusal is always decoded, so error handling still reads its body.
             body=response.content if raw and response.status_code < 400 else _decode(response),
             retry_after=_parse_retry_after(response.headers),
             rate_limit=RateLimit.from_headers(response.headers),
             location=response.headers.get("location"),
         )
         if result.status == 429 and result.retry_after:
-            # The server named its own wait: nobody sends to this endpoint before it is over.
-            # Capped: every request waits on this, polls included, and a day-long Retry-After
-            # would stop finished alphas being read.
             self._pause(bucket, min(result.retry_after, MAX_MEASURED_GAP))
 
         self._judge(method, bucket, result)
@@ -430,7 +379,6 @@ class BrainClient:
         if r.status == 401:
             inquiry, inquiry_url = self._persona_challenge(r)
             if inquiry:
-                # Biometric step-up, not a credential failure (02-authentication.md).
                 return BrainVerificationRequired(
                     "BRAIN requires identity verification before this session can be used.",
                     inquiry=inquiry,
@@ -505,14 +453,11 @@ class BrainClient:
                 if delay is None:
                     delay = BASE_BACKOFF * (2 ** (attempt - 1))
                 delay = min(float(delay), MAX_BACKOFF)
-                # Jitter so parallel callers do not resynchronise on the same instant.
                 delay += random.uniform(0, max(delay, 1.0) * 0.25)
                 if isinstance(exc, BrainRateLimited):
                     self._pause(self._bucket(path), delay)
 
                 params = kwargs.get("params") or {}
-                # Which scope is being throttled: without it a slow market and a starved one
-                # look identical in the log.
                 scope = "/".join(
                     str(params[k]) for k in ("region", "delay", "universe") if k in params
                 )
@@ -526,10 +471,7 @@ class BrainClient:
                     reason=type(exc).__name__,
                 )
                 await asyncio.sleep(delay)
-        # The last attempt's failure is the caller's to handle.
         return await self.request(method, path, **kwargs)
-
-    # -- the asynchronous job protocol -----------------------------------
 
     async def poll(self, path: str, *, patience: float | None = None) -> BrainResponse:
         """Drive an asynchronous ``GET`` job to completion.
@@ -542,7 +484,6 @@ class BrainClient:
         attempt = 0
 
         while True:
-            # Retrying: a 429 or 503 between polls says nothing about the job.
             response = await self.request_retrying(
                 "GET", path, patience=patience if attempt == 0 else None
             )
@@ -558,8 +499,6 @@ class BrainClient:
                     "The job may still complete server-side."
                 )
 
-            # The documented "poll now" (zero, past or unreadable) still waits a floor:
-            # otherwise a job that stays pending re-requests as fast as the round trip.
             delay = min(max(response.retry_after or 0.0, MIN_POLL_DELAY), remaining)
             log.debug("brain.poll.waiting", path=path, attempt=attempt, delay=delay)
             await asyncio.sleep(delay)

@@ -1,7 +1,5 @@
-/** Stored alphas: the local vault, sorted and filtered in DuckDB, served a page at a time. */
-
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { ChartLineIcon, CopyIcon, SearchIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
@@ -29,6 +27,7 @@ import {
   ErrorNotice,
   Fieldset,
   Input,
+  LINK,
   Metric,
   Panel,
   Segmented,
@@ -38,7 +37,6 @@ import type { alphasMarkdown } from './copy'
 import { alphaIds } from './detail'
 import { BringInTagged, TagAnalysis, TagFilter } from './tag-groups'
 
-/** Bounds as the user types them; `div` converts the display unit to the wire fraction. */
 const BOUNDS: { key: AlphaMetricKey; label: string; div: number }[] = [
   { key: 'sharpe', label: 'Sharpe', div: 1 },
   { key: 'fitness', label: 'Fitness', div: 1 },
@@ -90,7 +88,6 @@ const DEFAULTS = [
 const serverKey = (key: string) =>
   (OPTIONS.find((o) => o.key === key)?.serverKey ?? 'sharpe') as AlphaSortKey
 
-/** Selection actions: clickable, so a lifted surface that brightens on hover, like pressed chips. */
 const SELECTION_ACTION = 'border-hairline-strong bg-surface-2 text-ink hover:bg-surface-3'
 
 const unique = <T,>(values: (T | null)[]) => [...new Set(values.filter((v): v is T => v != null))]
@@ -121,15 +118,12 @@ export function Stored({
   const [sort, setSort] = useState<Sort>({ key: 'sharpe', desc: true })
   const [limit, setLimit] = useState(100)
   const [offset, setOffset] = useState(0)
-  // Debounced rather than deferred: `useDeferredValue` still asks the backend once per keystroke.
   const quietSearch = useDebounced(search, 300)
   const quietBounds = useDebounced(bounds, 400)
-  // Picking seeds for Evolution Lab: only its market's unsubmitted Alphas, ticked into the pick.
   const pick = useSeedPick()
   const market = pick.active ? pick.scope : null
   const picked = useMemo(() => new Set(pick.ids), [pick.ids])
 
-  /** Any filter change starts again from the first page. */
   const reset =
     <T,>(set: (v: T) => void) =>
     (v: T) => {
@@ -139,9 +133,6 @@ export function Stored({
 
   const body: AlphaPageRequest = {
     submitted: market ? false : submitted === 'yes',
-    // While picking seeds, hide what the lab would refuse. A SuperAlpha's expression is a
-    // combo, not a regular expression, so it can never be bred from — offering it here and
-    // rejecting it on submit is the table misleading the user.
     evolvable: Boolean(market),
     sort_by: serverKey(sort.key),
     sort_desc: sort.desc,
@@ -174,7 +165,6 @@ export function Stored({
     placeholderData: keepPreviousData,
   })
   useRefetchOn('tasks', ['pool', 'stored'], 5000)
-  // An Alpha simulated from the app is signalled here once it is stored locally.
   useRefetchOn('simulations', ['pool', 'stored'], 5000)
   const rows = useMemo(() => page.data?.results ?? [], [page.data])
   const shaped = useMemo(() => rows.map(fromStored), [rows])
@@ -193,7 +183,6 @@ export function Stored({
   }))
   const tagItems = (overview.data?.tags ?? []).map((v) => ({ value: v, label: v }))
 
-  // Picking seeds, a tick picks a seed; otherwise the table's own ticks tag Alphas.
   const toggle = (ids: string[], on: boolean) =>
     useSeedPick.setState((s) => ({
       ids: on ? [...new Set([...s.ids, ...ids])] : s.ids.filter((id) => !ids.includes(id)),
@@ -208,7 +197,20 @@ export function Stored({
   return (
     <>
       {market && <SeedPickBar market={market} />}
-      <Panel title="Stored Alphas" bodyClassName="flex flex-col gap-4">
+      <Panel
+        title="Stored Alphas"
+        description={
+          <>
+            Green rows are unsubmitted Alphas nothing BRAIN checked refuses: ready to submit, or
+            still being judged. The{' '}
+            <Link to="/pool/$tab" params={{ tab: 'submittable' }} className={LINK}>
+              Submittable
+            </Link>{' '}
+            tab picks the best of them.
+          </>
+        }
+        bodyClassName="flex flex-col gap-4"
+      >
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative w-full max-w-sm">
             <SearchIcon
@@ -463,7 +465,6 @@ export function Stored({
   )
 }
 
-/** While Evolution Lab picks seeds: how many are ticked, in which market, and the way back to it. */
 function SeedPickBar({ market }: { market: Scope }) {
   const navigate = useNavigate()
   const count = useSeedPick((s) => s.ids.length)
@@ -517,7 +518,6 @@ function SeedPickBar({ market }: { market: Scope }) {
   )
 }
 
-/** `undefined` for an empty or non-numeric input. */
 const parseNum = (text: string): number | undefined => {
   const v = Number(text)
   return text.trim() === '' || !Number.isFinite(v) ? undefined : v

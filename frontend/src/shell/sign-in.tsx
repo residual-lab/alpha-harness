@@ -1,7 +1,3 @@
-/**
- * The one gate. Nothing works without a BRAIN session.
- */
-
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { RotateCcwIcon, ShieldCheckIcon } from 'lucide-react'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
@@ -9,14 +5,11 @@ import { auth } from '@/api/core'
 import { ApiError, errorMessage } from '@/api/http'
 import { Button, ErrorNotice, Field, Input, Notice } from '@/ui/kit'
 
-/** How often the app asks BRAIN whether the identity check has been accepted. */
 const VERIFY_EVERY_MS = 2_500
 
-/** Larger than the in-app controls: this screen is the whole page and is read from arm's length. */
 const FIELD = '[&>span:first-child]:text-body'
 const INPUT = 'h-11 px-4 text-title'
 
-/** A missing entry, said under its own field instead of in the notice. */
 class FieldError extends Error {
   field: 'email' | 'password'
   constructor(field: 'email' | 'password', message: string) {
@@ -109,7 +102,6 @@ export function SignIn({ storedEmail }: { storedEmail: string | null }) {
             />
           </Field>
           <Field
-            // Named by this span alone: the Show button inside the label would otherwise join the name.
             label={<span id="brain-password-name">Password</span>}
             className={FIELD}
             error={missing?.field === 'password' && missing.message}
@@ -166,19 +158,11 @@ export function SignIn({ storedEmail }: { storedEmail: string | null }) {
   )
 }
 
-/** BRAIN's identity check, waited on rather than handed over as a link.
- *
- * The check itself cannot live in this page: BRAIN answers `X-Frame-Options: DENY`, and the
- * Persona widget behind it frames only into WorldQuant's own domain. So it opens in a window
- * of its own, and this asks BRAIN every couple of seconds whether it has been accepted —
- * which is what lets the sign-in finish by itself rather than asking for the password again.
- */
 export function Verification({
   url,
   inquiry,
   onVerified,
 }: {
-  /** Both null once the check expired unfinished: the person starts a new one. */
   url: string | null
   inquiry: string | null
   onVerified: () => void
@@ -188,7 +172,6 @@ export function Verification({
   const [problem, setProblem] = useState<string | null>(null)
   const popup = useRef<Window | null>(null)
 
-  // The check the backend waits on wins: one that expired, or one started in another tab.
   useEffect(() => {
     setCheck((held) =>
       url && inquiry ? (held?.inquiry === inquiry ? held : { url, inquiry }) : null,
@@ -212,14 +195,11 @@ export function Verification({
           popup.current?.close()
           onVerified()
         } else if (session.verificationExpired) {
-          // Asking again can never succeed: the person starts a new check instead.
           stop()
           setWaiting(false)
           setCheck(null)
         }
       } catch (error) {
-        // Asking early is normal and answers unauthenticated; a real failure stops the wait
-        // rather than polling BRAIN forever.
         stop()
         setWaiting(false)
         setProblem(error instanceof ApiError ? error.message : 'The check could not be read.')
@@ -228,8 +208,6 @@ export function Verification({
     return stop
   }, [waiting, pending, onVerified])
 
-  // One sign-in per press: each spends BRAIN's lockout budget. The new check then opens from
-  // its own button, since a window opened after the wait would be blocked as a pop-up.
   const newCheck = useMutation({
     mutationFn: auth.newCheck,
     onSuccess: (session) => {
@@ -245,7 +223,6 @@ export function Verification({
     if (!check) return
     setProblem(null)
     setWaiting(true)
-    // Named, so a second click returns to the window already open rather than making another.
     popup.current = window.open(check.url, 'brain-identity-check', 'width=520,height=760')
     if (!popup.current) {
       setWaiting(false)

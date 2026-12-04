@@ -58,12 +58,6 @@ def _problem(
     )
 
 
-#: ``exception -> (status, code, message, retryable)``. Anything carrying a payload of its
-#: own — which fields were rejected, how long to wait — stays an explicit handler below.
-#:
-#: ``message`` of ``None`` means the exception already phrases itself for a person.
-#: ``retryable`` of ``None`` omits the key, which is not the same as ``False``: the client
-#: then falls back to "retryable if 5xx", right for a poll timeout and wrong for a daily limit.
 SIMPLE: dict[type[Exception], tuple[int, str, str | None, bool | None]] = {
     BrainAuthError: (
         401,
@@ -79,7 +73,6 @@ SIMPLE: dict[type[Exception], tuple[int, str, str | None, bool | None]] = {
         None,
     ),
     BrainNotFound: (404, "not_found", "BRAIN has no such resource.", None),
-    # Deliberately distinct from an ordinary 429: retrying cannot help today.
     BrainDailyLimitReached: (
         429,
         "daily_limit_reached",
@@ -107,7 +100,6 @@ SIMPLE: dict[type[Exception], tuple[int, str, str | None, bool | None]] = {
     ),
     NoCredentialError: (400, "no_credential", None, None),
     StudyNotFoundError: (404, "study_not_found", None, None),
-    # Understood and refused: the study as configured cannot produce anything.
     StudyError: (422, "study_invalid", None, None),
     NoKeysError: (400, "no_api_key", None, None),
     LLMError: (400, "llm_error", None, None),
@@ -129,9 +121,6 @@ def _simple_handler(
 
 
 def install_exception_handlers(app: FastAPI) -> None:
-    # Starlette picks a handler by walking ``type(exc).__mro__``, so a specific handler
-    # still wins over its base — BrainVerificationRequired over BrainAuthError,
-    # BrainDailyLimitReached over BrainRateLimited — whatever order they register in.
     for exc_type, (status, code, message, retryable) in SIMPLE.items():
         app.add_exception_handler(exc_type, _simple_handler(status, code, message, retryable))
 
@@ -167,8 +156,6 @@ def install_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(BudgetExhaustedError)
     async def _budget(_r: Request, exc: BudgetExhaustedError) -> JSONResponse:
-        # A daily exhaustion is not retryable in any useful sense; a per-minute one is, so
-        # the client is told which and for how long.
         return _problem(
             429,
             "llm_budget_exhausted",
@@ -179,9 +166,6 @@ def install_exception_handlers(app: FastAPI) -> None:
             keys=[s.to_dict() for s in exc.states],
         )
 
-    # Starlette answers anything unhandled with a bare "Internal Server Error", which leaves
-    # a bug report with nothing to go on. Naming the error is enough to find it; the
-    # traceback still reaches the log, since Starlette re-raises after this responds.
     @app.exception_handler(Exception)
     async def _unexpected(_r: Request, exc: Exception) -> JSONResponse:
         return _problem(

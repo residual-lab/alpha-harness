@@ -26,10 +26,8 @@ if TYPE_CHECKING:
 
 log = structlog.get_logger(__name__)
 
-KEY_BYTES = 32  # AES-256
-NONCE_BYTES = 12  # GCM standard
-#: Windows' ERROR_SHARING_VIOLATION: another program has the key open, as an antivirus scan
-#: does for a moment. Retried a few times; every other refusal is final.
+KEY_BYTES = 32
+NONCE_BYTES = 12
 SHARING_VIOLATION = 32
 READ_ATTEMPTS = 5
 READ_RETRY_SECONDS = 0.25
@@ -76,17 +74,12 @@ def load_or_create_key(path: Path) -> bytes:
         try:
             os.link(tmp, path)
         except FileExistsError:
-            # Lost a first-start race: the winner's key is there now, and reading it fails
-            # closed, so this cannot come round again.
             return load_or_create_key(path)
     except PermissionError as exc:
         raise SealError(refused(path.parent, exc)) from exc
     finally:
-        # A folder that refused the file may refuse this too; the reason above is the news.
         with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)
-    # Best effort: Windows cannot open a directory (NTFS journals the link anyway), and
-    # some mounts refuse fsync on one. The key is already in place either way.
     if os.name != "nt":
         with contextlib.suppress(OSError):
             dir_fd = os.open(path.parent, os.O_RDONLY)
@@ -141,11 +134,11 @@ def _access(target: Path) -> dict[str, Any]:
         with contextlib.suppress(Exception):
             found["elevated"] = bool(ctypes.windll.shell32.IsUserAnAdmin())
         advapi32, kernel32 = ctypes.WinDLL("advapi32"), ctypes.WinDLL("kernel32")
-        owner_and_dacl = 0x1 | 0x4  # OWNER_ and DACL_SECURITY_INFORMATION
+        owner_and_dacl = 0x1 | 0x4
         for name, place in (("sddl", target), ("folder_sddl", target.parent)):
             with contextlib.suppress(Exception):
                 descriptor, text = ctypes.c_void_p(), ctypes.c_wchar_p()
-                status = advapi32.GetNamedSecurityInfoW(  # 1: SE_FILE_OBJECT
+                status = advapi32.GetNamedSecurityInfoW(
                     str(place), 1, owner_and_dacl, None, None, None, None, ctypes.byref(descriptor)
                 )
                 if status:
@@ -166,7 +159,6 @@ def _access(target: Path) -> dict[str, Any]:
 def _tighten_permissions(path: Path) -> None:
     mode = path.stat().st_mode & 0o777
     if mode & 0o077:
-        # Tighten rather than merely complain; the user cannot act on a log line.
         path.chmod(0o600)
 
 
@@ -245,7 +237,7 @@ if __name__ == "__main__":
             checks["a lasting lock fails closed"] = tried() == READ_ATTEMPTS
         pathlib.Path.read_bytes = real_read
 
-        if os.name == "posix" and os.geteuid() != 0:  # root reads whatever the mode says
+        if os.name == "posix" and os.geteuid() != 0:
             (root / "key").chmod(0o000)
             before = sorted(p.name for p in root.iterdir())
             try:

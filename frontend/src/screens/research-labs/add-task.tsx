@@ -1,8 +1,3 @@
-/**
- * The one way every lab and tool adds its task: start it now, or keep it in Tasks for later.
- * Both are always offered, named for what they do, so nobody has to guess which one runs.
- */
-
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { ListPlusIcon, PlayIcon } from 'lucide-react'
@@ -16,10 +11,8 @@ import { Tooltip } from '@/ui/overlay'
 
 type AddedTask = components['schemas']['AddedTask']
 
-/** Added, but the start that followed was refused: the task is in Tasks, not running. */
 class NotStarted extends Error {}
 
-/** `mutate(true)` adds and starts the task; `mutate(false)` only adds it. */
 export function useAddTask(add: () => Promise<AddedTask>) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -63,7 +56,6 @@ export function useAddTask(add: () => Promise<AddedTask>) {
   })
 }
 
-/** Add to Tasks beside Run Now, in every lab and tool. */
 export function AddTaskButtons({
   add,
   disabled,
@@ -72,9 +64,7 @@ export function AddTaskButtons({
 }: {
   add: ReturnType<typeof useAddTask>
   disabled: boolean
-  /** Why both are disabled, said beside them: the input missing may be far down the page. */
   blocked?: string | null | undefined
-  /** An element elsewhere saying why both are disabled, when they are. */
   describedBy?: string | undefined
 }) {
   const running = add.isPending && add.variables

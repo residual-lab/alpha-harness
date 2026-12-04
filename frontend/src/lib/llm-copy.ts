@@ -1,24 +1,13 @@
-/**
- * Alphas as key-value Markdown for an LLM to review. Whatever every Alpha shares is said once
- * at the top; what differs becomes headed sections (region, delay, universe, neutralization)
- * with one block of `- Key: Value` lines per Alpha, highest Sharpe first. Nothing is dropped:
- * a value is only moved to where it is said once.
- */
-
 import { CORE_METRICS, CORE_ORDER } from '@/lib/format'
 
 export interface CopyAlpha {
   expression: string | null
   sharpe: number | null
-  /** Simulation settings, in the order they read. Shared ones go under "Simulation Settings". */
   settings: [string, string][]
-  /** Other descriptions (classifications, pyramids…). Shared ones go under "Every Alpha". */
   traits: [string, string][]
-  /** Figures, always per Alpha. */
   metrics: [string, string][]
 }
 
-/** Settings the sections branch on, outermost first, when they differ between Alphas. */
 const BRANCHES = ['Region', 'Delay', 'Universe', 'Neutralization']
 
 function sharedValues(rows: CopyAlpha[], pick: (r: CopyAlpha) => [string, string][]) {
@@ -34,12 +23,9 @@ export function kvMarkdown({
   extra = [],
   unit = 'Alpha',
 }: {
-  /** The first line, e.g. "198 Results". */
   title: string
   alphas: CopyAlpha[]
-  /** Blocks placed after the shared ones, e.g. named check sets. */
   extra?: string[][]
-  /** What a block is headed when nothing but its figures sets it apart: "Result 1", "Alpha 1". */
   unit?: string
 }): string {
   const rows = [...alphas].sort(
@@ -72,7 +58,6 @@ export function kvMarkdown({
   const ownTraits = traits.labels.filter((l) => !traits.shared.includes(l))
   const alpha = (r: CopyAlpha, level: number) => {
     count += 1
-    // Headed by what sets it apart from its section; numbered when nothing does.
     const heading = inline.map((l) => `${l}: ${settings.value(r, l)}`).join(' · ')
     lines.push(`${'#'.repeat(level)} ${heading || `${unit} ${count}`}`)
     if (!oneExpression) lines.push(`- Expression: \`${(r.expression ?? '').replace(/\s+/g, ' ')}\``)
@@ -86,7 +71,6 @@ export function kvMarkdown({
       for (const r of group) alpha(r, depth + 2)
       return
     }
-    // In the order their best Alpha appears, so the best section leads.
     const groups = new Map<string, CopyAlpha[]>()
     for (const r of group) {
       const value = settings.value(r, branch)
@@ -103,7 +87,6 @@ export function kvMarkdown({
   return lines.join('\n').trimEnd()
 }
 
-/** The metrics every copy carries, in the order the user reads them. */
 export function coreMetrics(r: {
   sharpe: number | null
   turnover: number | null

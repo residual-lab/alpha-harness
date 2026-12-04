@@ -114,7 +114,6 @@ def _ends(
         stored_last = [last_days[a] for a in alpha_ids]
     else:
         _, dates, pnl = grid
-        # Tested on the grid, then picked: picking first copied every column's floats.
         traded = ~np.isnan(pnl)[:, [at[a] for a in alpha_ids]]
         stored_last = [dates[i] for i in len(dates) - 1 - traded[::-1].argmax(axis=0)]
     return _closed(stored_last, meta, alpha_ids)
@@ -123,8 +122,6 @@ def _ends(
 def _closed(
     stored_last: list[date], meta: dict[str, dict[str, Any]], alpha_ids: list[str]
 ) -> list[date]:
-    # Closing days move where BRAIN's window ends, as ``portfolio.frame`` counts them, but are
-    # never correlated: that is what makes these match BRAIN's own figures.
     return [
         metrics.with_closing([(day, 0.0, 0.0)], meta.get(a, {}))[-1][0]
         for a, day in zip(alpha_ids, stored_last, strict=True)
@@ -204,7 +201,6 @@ def _judge(
     return found
 
 
-#: Verdicts an Alpha can be submitted on.
 PASSING = frozenset({"clear", "beats"})
 
 
@@ -261,9 +257,7 @@ def submission_order(
         if members:
             pool_end[region] = max(end_of[p] for p in members)
             measure(region, [a for a in remaining if region_of[a] == region], members)
-    # Each candidate's row as last judged, so a pick reports the correlation it was taken at.
     judged = {a: judge(a, region) for a in remaining if (region := region_of[a])}
-    # Only what could be submitted today starts out in the running.
     remaining = [a for a in remaining if judged.get(a, {}).get("verdict") in PASSING]
     picks: list[dict[str, Any]] = []
     blocked: dict[str, str] = {}
@@ -383,25 +377,15 @@ def _verdict(
             "closest": None,
             "closestSharpe": None,
             "needed": None,
-            # Nothing to collide with is not the same as nothing measurable. With an empty
-            # pool -- no Power Pool Alpha submitted in this region yet -- the ceiling cannot
-            # be crossed, so the first Alpha in a region is eligible on this rule. Only a
-            # pool that exists but shares too few trading days is genuinely unmeasured.
             "verdict": "unmeasured" if against else "clear",
         }
     closest, highest = max(measured, key=lambda pair: pair[1])
     closest_sharpe = _sharpe(meta.get(closest))
-    # Every collision sets a bar; the Alpha has to clear the tallest. Taking only the closest
-    # one lets an Alpha through on the strength of beating a weak neighbour while a stronger
-    # Alpha it also collides with goes unanswered.
     bars = [
         found * POWER_POOL_ESCAPE
         for other, value in measured
         if value >= ceiling and (found := _sharpe(meta.get(other))) is not None
     ]
-    # Rounded before comparing: Sharpes are two-decimal figures, so a true bar has three at
-    # most, and 1.10 x 1.50 lands on 1.6500000000000001 -- short of an Alpha at exactly 1.65,
-    # which BRAIN's "better by 10.0% or more" admits.
     needed = round(max(bars), 4) if bars else None
     if highest < ceiling:
         verdict = "clear"
@@ -414,7 +398,6 @@ def _verdict(
         "against": against,
         "closest": closest,
         "closestSharpe": closest_sharpe,
-        # Only meaningful once the ceiling is crossed; null below it keeps the column honest.
         "needed": needed if highest >= ceiling else None,
         "verdict": verdict,
     }

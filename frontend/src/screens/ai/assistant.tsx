@@ -1,8 +1,3 @@
-/**
- * Ask the assistant. What comes back is a list of real data fields, checked against the
- * catalogue; anything the model invented is shown as dropped. No streaming: one POST per turn.
- */
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { CopyIcon, FlaskConicalIcon, PlusIcon, Trash2Icon } from 'lucide-react'
@@ -63,7 +58,6 @@ export function Assistant({ threadId }: { threadId: number | null }) {
     queryFn: () => chat.thread(threadId as number),
     enabled: threadId !== null,
   })
-  // The catalog's own key, which a finished download refreshes.
   const scopes = useQuery({ queryKey: ['catalog', 'scopes'], queryFn: catalog.scopes })
   const [scope, setScope] = useScope('ai-chat')
   const [text, setText] = useState('')
@@ -73,7 +67,6 @@ export function Assistant({ threadId }: { threadId: number | null }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const scroller = useRef<HTMLElement>(null)
 
-  // A saved conversation reopens on the market it was about.
   const threadScope = thread.data?.scope
   useEffect(() => {
     if (threadScope) setScope(threadScope)
@@ -181,8 +174,6 @@ export function Assistant({ threadId }: { threadId: number | null }) {
 
   const extrasFor = last && last.threadId === threadId ? last : null
   const lastAssistantId = messages.findLast((m) => m.role === 'assistant')?.id
-  // `scopes.isPending` blocks sending: until the answer is in, an undownloaded market looks
-  // downloaded and the send fails.
   const canSend =
     !!text.trim() && !say.isPending && !notDownloaded && !scopes.isPending && modelValue !== null
   const send = () => canSend && say.mutate(text.trim())
@@ -243,8 +234,6 @@ export function Assistant({ threadId }: { threadId: number | null }) {
           description="Describe a hunch in your own words. The assistant answers with fields that really exist in this market."
           actions={
             <>
-              {/* Fixed once a conversation exists: the backend pins a thread to the market it
-                  started in. */}
               <ScopePicker
                 scope={scope}
                 onChange={setScope}
@@ -268,7 +257,6 @@ export function Assistant({ threadId }: { threadId: number | null }) {
             <ErrorNotice title="Could not open this conversation" error={thread.error} />
           )}
 
-          {/* A labelled section, not a div with role="region": same landmark, native element. */}
           <section
             ref={scroller}
             aria-label="Messages"
@@ -417,8 +405,6 @@ export function Assistant({ threadId }: { threadId: number | null }) {
   )
 }
 
-/** The datasets a reply drew its fields from, placed in the chat's market, and the way to
- *  search them in Search Lab. */
 function ReplyDatasets({ scope, ids }: { scope: Scope; ids: string[] }) {
   const { tree, nameOf, ready } = useDatasetTree(scope)
   const navigate = useNavigate()
@@ -446,7 +432,6 @@ function ReplyDatasets({ scope, ids }: { scope: Scope; ids: string[] }) {
   )
 }
 
-/** Ideas to start from, put in the box to edit rather than sent. */
 const EXAMPLES = [
   'Companies whose analysts keep raising their earnings estimates',
   'Stocks with high operating cash flow relative to enterprise value',
@@ -473,8 +458,6 @@ function Turn({
   if (message.role === 'user') return <UserBubble text={message.text} />
 
   const { meta } = message
-  // The live reply carries the fuller token breakdown; everything else is stored on the
-  // message, so it survives a reload rather than disappearing with the component's state.
   const datasets = reply?.datasets ?? meta.datasets ?? []
   const dropped = reply?.dropped ?? meta.dropped ?? []
   const catalogNote = reply?.catalogNote ?? meta.catalogNote
@@ -536,7 +519,6 @@ function Picks({ picks, scope }: { picks: ChatPick[]; scope: Scope }) {
       </span>
       {picks.map((p) => (
         <div key={p.field} className="flex flex-wrap items-baseline gap-2 text-body-compact">
-          {/* Opens the Explorer on this field, in the chat's market, wherever it was left. */}
           <Link
             to="/data"
             onClick={() => {

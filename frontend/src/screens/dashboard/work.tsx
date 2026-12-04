@@ -1,8 +1,3 @@
-/**
- * Work in flight: every task holding queued simulations or cores (work queued by labs),
- * and the background tasks summary.
- */
-
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { toast } from 'sonner'
@@ -22,13 +17,11 @@ interface WorkRow {
 
 export function WorkInFlight() {
   const queryClient = useQueryClient()
-  // The header's own query, which it already refreshes on every simulations message.
   const status = useQuery({
     queryKey: ['simulations', 'engine'],
     queryFn: () => simulations.engine(),
   })
 
-  // `task` undefined = pause everything.
   const [confirm, setConfirm] = useState<{
     task?: string
     name: string
@@ -158,7 +151,6 @@ export function WorkInFlight() {
   )
 }
 
-/** Background tasks (syncs, backfills, lab runs) from the socket, with a REST read until it lands. */
 function TasksSummary() {
   const live = useLive((s) => s.tasks)
   const fallback = useQuery({
