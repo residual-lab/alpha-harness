@@ -62,7 +62,7 @@ export interface paths {
         head?: never;
         /**
          * Update Properties
-         * @description Save the Alpha's name, category, colour, tags and description on BRAIN.
+         * @description Save the Alpha's name, category, colour, tags and descriptions on BRAIN.
          *
          *     Normalised the way the platform's own client sends them: a blank or ``NONE`` colour,
          *     a blank name or category become null; an empty description is left out.
@@ -2813,10 +2813,14 @@ export interface components {
             category?: string | null;
             /** Color */
             color?: string | null;
+            /** Combo Description */
+            combo_description?: string | null;
             /** Description */
             description?: string | null;
             /** Name */
             name?: string | null;
+            /** Selection Description */
+            selection_description?: string | null;
             /** Tags */
             tags?: string[];
         };

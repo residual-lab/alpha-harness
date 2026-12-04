@@ -265,7 +265,7 @@ class BrainEndpoints:
         return r.body if isinstance(r.body, dict) else {}
 
     async def update_alpha(self, alpha_id: str, properties: dict[str, Any]) -> dict[str, Any]:
-        """``PATCH /alphas/{id}``: name, category, color, tags, description. Never submits."""
+        """``PATCH /alphas/{id}``: name, category, color, tags, descriptions. Never submits."""
         r = await self.client.request("PATCH", f"/alphas/{alpha_id}", json_body=properties)
         return r.body if isinstance(r.body, dict) else {}
 

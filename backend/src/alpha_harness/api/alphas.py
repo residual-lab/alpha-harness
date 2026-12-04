@@ -118,6 +118,9 @@ class AlphaProperties(BaseModel):
     color: str | None = None
     tags: list[str] = Field(default_factory=list)
     description: str | None = None
+    #: A Super Alpha's two descriptions; BRAIN asks for both before it will submit one.
+    selection_description: str | None = None
+    combo_description: str | None = None
 
 
 class TagRequest(BaseModel):
@@ -317,7 +320,7 @@ async def recordset(alpha_id: str, name: Recordset, state: State) -> BrainPayloa
 
 @router.patch("/{alpha_id}")
 async def update_properties(alpha_id: str, body: AlphaProperties, state: State) -> AlphaInfo:
-    """Save the Alpha's name, category, colour, tags and description on BRAIN.
+    """Save the Alpha's name, category, colour, tags and descriptions on BRAIN.
 
     Normalised the way the platform's own client sends them: a blank or ``NONE`` colour,
     a blank name or category become null; an empty description is left out.
@@ -329,8 +332,13 @@ async def update_properties(alpha_id: str, body: AlphaProperties, state: State) 
         "color": blank(body.color),
         "tags": [t.strip() for t in body.tags if t.strip()],
     }
-    if body.description and body.description.strip():
-        patch["regular"] = {"description": body.description}
+    for part, text in (
+        ("regular", body.description),
+        ("selection", body.selection_description),
+        ("combo", body.combo_description),
+    ):
+        if text and text.strip():
+            patch[part] = {"description": text}
     updated = await state.endpoints.update_alpha(alpha_id, patch)
     if not updated.get("id"):
         updated = await state.endpoints.alpha_body(alpha_id)
