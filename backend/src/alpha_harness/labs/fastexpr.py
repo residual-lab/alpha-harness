@@ -585,7 +585,12 @@ def validate(
     """Why BRAIN would reject this tree, or nothing."""
     problems: list[str] = []
     nodes = walk_with_parents(tree)
-    assigned = {node.value for _, node, _ in nodes if node.kind == "assign"}
+    seq = tree.kind == "seq"
+    assigned: dict[str, int] = {}
+    for path, node, _ in nodes:
+        if node.kind == "assign":
+            assigned.setdefault(node.value, path[0] if seq else 0)
+    read: set[str] = set()
     for path, node, parent in nodes:
         if node.kind == "call":
             info = table.get(node.value)
@@ -594,14 +599,21 @@ def validate(
                 continue
             if (problem := arity_problem(node, info)) is not None:
                 problems.append(problem)
-        elif (
-            node.kind == "name"
-            and not (parent is not None and path[-1] >= len(parent.args))
-            and node.value not in known_names
-            and node.value not in assigned
-            and node.value.lower() not in ("true", "false", "nan")
-        ):
-            problems.append(f"{node.value} is not a data field here.")
+        elif node.kind == "name" and not (parent is not None and path[-1] >= len(parent.args)):
+            here = path[0] if seq else 0
+            if assigned.get(node.value, here) < here:
+                read.add(node.value)
+            elif node.value not in known_names and node.value.lower() not in (
+                "true",
+                "false",
+                "nan",
+            ):
+                problems.append(
+                    f"{node.value} is read before it is assigned."
+                    if node.value in assigned
+                    else f"{node.value} is not a data field here."
+                )
+    problems += [f"{name} is assigned but never used." for name in sorted(assigned.keys() - read)]
     return problems
 
 
@@ -634,6 +646,7 @@ if __name__ == "__main__":
         'bucket(rank(cap), range="0, 1 # 2")': '-bucket(rank(cap), range="0, 1 # 2")',
     }
     deep = MAX_DEPTH - 1
+    RANK = OperatorInfo("rank", "Cross Sectional", 1, 2, ("x", "rate=2"), ("x",))
     checks = {f"flips {text!r}": flip(text) == want for text, want in flips.items()}
     checks |= {f"round-trips {text!r}": parse(flip(text)) == negated(parse(text)) for text in flips}
     checks |= {
@@ -646,6 +659,22 @@ if __name__ == "__main__":
         "no deeper": refused("rank(" * MAX_DEPTH + "x" + ")" * MAX_DEPTH)
         == "The expression nests too deeply.",
         "a long sum is deep too": refused(" + ".join(["x"] * (MAX_DEPTH + 1))) != "",
+        "an unused variable is refused": validate(
+            parse("alpha = rank(close); rank(open)"), {"rank": RANK}, {"close", "open"}
+        )
+        == ["alpha is assigned but never used."],
+        "a used variable is not": validate(
+            parse("alpha = rank(close); rank(alpha)"), {"rank": RANK}, {"close"}
+        )
+        == [],
+        "a variable read in its own assignment is refused": validate(
+            parse("alpha = rank(alpha); rank(alpha)"), {"rank": RANK}, set()
+        )
+        == ["alpha is read before it is assigned."],
+        "a field may share a variable's name": validate(
+            parse("close = rank(close); rank(close)"), {"rank": RANK}, {"close"}
+        )
+        == [],
     }
     if failed := [name for name, ok in checks.items() if not ok]:
         raise SystemExit(f"fastexpr self-check failed: {'; '.join(failed)}")
