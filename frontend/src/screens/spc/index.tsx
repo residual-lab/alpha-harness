@@ -1,11 +1,32 @@
-import { useQuery } from '@tanstack/react-query'
-import { CheckIcon, ClipboardListIcon, CopyIcon } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { CheckIcon, ClipboardListIcon, CopyIcon, SendIcon } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { type SpcEntrySummary, spc } from '@/api/core'
+import { type SpcEntry, type SpcEntrySummary, spc } from '@/api/core'
+import { errorMessage } from '@/api/http'
 import { cn } from '@/lib/cn'
 import { fmt } from '@/lib/format'
 import { Badge, Button, Empty, ErrorNotice, Page, PageHeader, Panel, Skeleton } from '@/ui/kit'
+import { Confirm } from '@/ui/overlay'
+
+const SUBMISSIONS_KEY = ['spc-submissions']
+const SHOWN_FIELDS = [
+  'status',
+  'weight',
+  'updateFrequency',
+  'modelFamily',
+  'dateCreated',
+  'createdAt',
+]
+
+function useSubmissions() {
+  return useQuery({ queryKey: SUBMISSIONS_KEY, queryFn: spc.submissions, retry: false })
+}
+
+function useSubmittedNames() {
+  const rows = useSubmissions().data?.submissions ?? []
+  return new Set(rows.map((row) => String(row['name'] ?? '')))
+}
 
 function useCopy(text: string) {
   const [copied, setCopied] = useState(false)
@@ -72,6 +93,42 @@ function TextBlock({
   )
 }
 
+function SubmitEntry({ slug, entry: e }: { slug: string; entry: SpcEntry }) {
+  const queryClient = useQueryClient()
+  const submitted = useSubmittedNames()
+  const [open, setOpen] = useState(false)
+  const submit = useMutation({
+    mutationFn: () => spc.submit(slug),
+    onSuccess: () => {
+      toast.success(`Submitted ${e.name} to BRAIN`)
+      void queryClient.invalidateQueries({ queryKey: SUBMISSIONS_KEY })
+    },
+    onError: (error) => toast.error(errorMessage(error)),
+    onSettled: () => setOpen(false),
+  })
+  if (submitted.has(e.name)) return <Badge tone="profit">On BRAIN</Badge>
+  return (
+    <>
+      <Button size="sm" variant="primary" onClick={() => setOpen(true)}>
+        <SendIcon aria-hidden />
+        Submit to BRAIN
+      </Button>
+      <Confirm
+        open={open}
+        onOpenChange={setOpen}
+        title={`Submit ${e.name}?`}
+        confirmLabel="Submit to BRAIN"
+        pending={submit.isPending}
+        onConfirm={() => submit.mutate()}
+      >
+        BRAIN runs it {e.frequency.toLowerCase()} on {e.modelVersion} at weight{' '}
+        {e.weight.toFixed(2)}. Its text cannot be edited afterwards, and it counts toward BRAIN's 50
+        submissions a day; withdrawing it later means setting its weight to 0.
+      </Confirm>
+    </>
+  )
+}
+
 function EntryDetail({ slug }: { slug: string }) {
   const entry = useQuery({ queryKey: ['spc', slug], queryFn: () => spc.entry(slug) })
   if (entry.isError) return <ErrorNotice error={entry.error} title="Could not read this entry" />
@@ -82,6 +139,7 @@ function EntryDetail({ slug }: { slug: string }) {
       <Panel
         title={e.name}
         description={`${fmt.int(e.instruments)} instruments · ${fmt.int(e.characters)} characters · prepared ${fmt.dateTime(e.updatedAt)}`}
+        actions={<SubmitEntry slug={slug} entry={e} />}
       >
         <FormField label="Prompt Name" value={e.name} />
         <FormField label="Model" value={e.model} />
@@ -112,6 +170,7 @@ function EntryList({
   selected: string
   onSelect: (slug: string) => void
 }) {
+  const submitted = useSubmittedNames()
   return (
     <Panel title="Entries" bodyClassName="p-2">
       <ul className="flex flex-col gap-1">
@@ -129,12 +188,51 @@ function EntryList({
               <span className="text-body break-words text-ink">{e.name}</span>
               <span className="flex flex-wrap items-center gap-1.5 text-body-compact text-ink-subtle">
                 <Badge>{fmt.int(e.instruments)} names</Badge>
+                {submitted.has(e.name) && <Badge tone="profit">On BRAIN</Badge>}
                 {e.frequency} · {fmt.ago(e.updatedAt)}
               </span>
             </button>
           </li>
         ))}
       </ul>
+    </Panel>
+  )
+}
+
+function BrainSubmissions() {
+  const list = useSubmissions()
+  const rows = list.data?.submissions ?? []
+  return (
+    <Panel
+      title="On BRAIN"
+      description="Your SPC prompts as BRAIN reports them. Weights and withdrawals are changed on BRAIN."
+    >
+      {list.isError ? (
+        <ErrorNotice error={list.error} title="Could not read your SPC submissions" />
+      ) : list.isPending ? (
+        <Skeleton label="Reading your SPC submissions" />
+      ) : rows.length === 0 ? (
+        <Empty
+          icon={<ClipboardListIcon />}
+          title="BRAIN lists no SPC prompt for this account yet."
+        />
+      ) : (
+        <ul className="flex flex-col">
+          {rows.map((row, i) => (
+            <li
+              key={String(row['id'] ?? i)}
+              className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-hairline py-2 last:border-b-0"
+            >
+              <span className="text-body break-words text-ink">{String(row['name'] ?? '—')}</span>
+              <span className="num text-body-compact text-ink-subtle">
+                {SHOWN_FIELDS.filter((k) => row[k] != null)
+                  .map((k) => String(row[k]))
+                  .join(' · ')}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </Panel>
   )
 }
@@ -149,7 +247,7 @@ export function SpcScreen() {
     <Page>
       <PageHeader
         title="SPC Prompts"
-        description="Prompts prepared for the Systematic Predictions Challenge, each with the sample output it was tested with. Copy the fields into BRAIN's Submission page; Alpha Harness never submits."
+        description="Prompts prepared for the Systematic Predictions Challenge, each with the sample output it was tested with. Submit one from here, or copy its fields into BRAIN's Submission page."
       />
       {list.isError && <ErrorNotice error={list.error} title="Could not read SPC entries" />}
       {list.isPending ? (
@@ -166,6 +264,7 @@ export function SpcScreen() {
           <EntryDetail slug={selected} />
         </div>
       )}
+      <BrainSubmissions />
     </Page>
   )
 }

@@ -40,6 +40,9 @@ export type SpcEntry = Schemas['SpcEntry']
 export const spc = {
   entries: () => http.get<Schemas['SpcEntries']>('/api/spc/entries'),
   entry: (slug: string) => http.get<SpcEntry>(`/api/spc/entries/${encodeURIComponent(slug)}`),
+  submissions: () => http.get<Schemas['SpcSubmissions']>('/api/spc/submissions'),
+  submit: (slug: string) =>
+    http.post<Schemas['SpcSubmitted']>(`/api/spc/entries/${encodeURIComponent(slug)}/submit`),
 }
 
 export const today = {

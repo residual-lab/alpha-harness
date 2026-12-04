@@ -275,6 +275,20 @@ class BrainEndpoints:
         r = await self.client.request("GET", f"/competitions/{competition_id}")
         return r.body if isinstance(r.body, dict) else {}
 
+    async def spc_submissions(self, limit: int, offset: int) -> dict[str, Any]:
+        """This account's Systematic Predictions Challenge prompts, with BRAIN's status for each."""
+        r = await self.client.request(
+            "GET", "/competitions/spc/submissions", params={"limit": limit, "offset": offset}
+        )
+        if isinstance(r.body, list):
+            return {"results": r.body}
+        return r.body if isinstance(r.body, dict) else {}
+
+    async def submit_spc(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Enter one SPC prompt. BRAIN cannot edit its text afterwards."""
+        r = await self.client.request("POST", "/competitions/spc/submissions", json_body=body)
+        return r.body if isinstance(r.body, dict) else {}
+
     ALL_FIELDS_TIMEOUT = 120.0
 
     async def list_data_fields_all(self, **params: Any) -> list[BulkField]:

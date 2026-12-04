@@ -1976,6 +1976,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/spc/entries/{slug}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit */
+        post: operations["submit_api_spc_entries__slug__submit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spc/submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Submissions */
+        get: operations["submissions_api_spc_submissions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/super-lab/plan": {
         parameters: {
             query?: never;
@@ -5846,6 +5880,8 @@ export interface components {
             instruments: number;
             /** Model */
             model: string;
+            /** Modelfamily */
+            modelFamily?: string | null;
             /** Modelversion */
             modelVersion: string;
             /** Name */
@@ -5887,6 +5923,20 @@ export interface components {
             updatedAt: string;
             /** Weight */
             weight: number;
+        };
+        /** SpcSubmissions */
+        SpcSubmissions: {
+            /** Submissions */
+            submissions: {
+                [key: string]: unknown;
+            }[];
+        };
+        /** SpcSubmitted */
+        SpcSubmitted: {
+            /** Submission */
+            submission: {
+                [key: string]: unknown;
+            };
         };
         /** StatsItem */
         StatsItem: {
@@ -9764,6 +9814,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_api_spc_entries__slug__submit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpcSubmitted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submissions_api_spc_submissions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpcSubmissions"];
                 };
             };
         };

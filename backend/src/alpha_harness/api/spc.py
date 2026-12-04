@@ -1,12 +1,14 @@
-"""SPC entries: Systematic Predictions Challenge prompts, ready to paste into BRAIN.
+"""SPC entries: Systematic Predictions Challenge prompts, and their submission to BRAIN.
 
-Research scripts write one JSON file per entry under ``<data dir>/spc/entries``. The harness only
-shows them; it never submits one, because BRAIN cannot edit a prompt's text once it has it.
+Research scripts write one JSON file per entry under ``<data dir>/spc/entries``. An entry is
+submitted only when someone asks for that entry by name, because BRAIN cannot edit a prompt's
+text once it has it.
 """
 
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import structlog
 from fastapi import APIRouter
@@ -34,6 +36,19 @@ class SpcEntrySummary(Out):
 class SpcEntry(SpcEntrySummary):
     prompt: str
     sample_output: str
+    model_family: str | None = None
+
+
+class SpcSubmissions(Out):
+    submissions: list[dict[str, Any]]
+
+
+class SpcSubmitted(Out):
+    submission: dict[str, Any]
+
+
+SUBMISSION_PAGE = 50
+SUBMISSION_PAGES = 4
 
 
 class SpcEntries(Out):
@@ -78,3 +93,38 @@ async def entry(slug: str, state: State) -> SpcEntry:
     if found is None:
         raise refuse(422, "unreadable_entry", f"The SPC entry {slug} could not be read.")
     return found
+
+
+async def _submissions(state: State) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for page in range(SUBMISSION_PAGES):
+        body = await state.endpoints.spc_submissions(SUBMISSION_PAGE, page * SUBMISSION_PAGE)
+        batch = [r for r in body.get("results") or [] if isinstance(r, dict)]
+        rows.extend(batch)
+        if len(batch) < SUBMISSION_PAGE:
+            break
+    return rows
+
+
+@router.get("/submissions")
+async def submissions(state: State) -> SpcSubmissions:
+    return SpcSubmissions(submissions=await _submissions(state))
+
+
+@router.post("/entries/{slug}/submit")
+async def submit(slug: str, state: State) -> SpcSubmitted:
+    found = await entry(slug, state)
+    if not found.model_family:
+        raise refuse(422, "no_model_family", f"The SPC entry {slug} names no BRAIN model family.")
+    if any(row.get("name") == found.name for row in await _submissions(state)):
+        raise refuse(409, "already_submitted", f"BRAIN already has a prompt named {found.name}.")
+    body = {
+        "name": found.name,
+        "prompt": found.prompt,
+        "modelFamily": found.model_family,
+        "updateFrequency": found.frequency.lower(),
+        "weight": found.weight,
+        "sampleOutput": found.sample_output,
+    }
+    log.info("spc_submit", slug=slug, name=found.name, model_family=found.model_family)
+    return SpcSubmitted(submission=await state.endpoints.submit_spc(body))
