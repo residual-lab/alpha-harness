@@ -289,6 +289,13 @@ class BrainEndpoints:
         r = await self.client.request("POST", "/competitions/spc/submissions", json_body=body)
         return r.body if isinstance(r.body, dict) else {}
 
+    async def set_spc_weight(self, submission_id: str, weight: float) -> dict[str, Any]:
+        """Change one SPC prompt's weight; BRAIN applies it from the prompt's next cycle."""
+        r = await self.client.request(
+            "PATCH", f"/competitions/spc/submissions/{submission_id}", json_body={"weight": weight}
+        )
+        return r.body if isinstance(r.body, dict) else {}
+
     ALL_FIELDS_TIMEOUT = 120.0
 
     async def list_data_fields_all(self, **params: Any) -> list[BulkField]:

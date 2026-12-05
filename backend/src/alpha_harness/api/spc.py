@@ -1,4 +1,4 @@
-"""SPC entries: Systematic Predictions Challenge prompts, and their submission to BRAIN.
+"""SPC entries: Systematic Predictions Challenge prompts, their submission to BRAIN, and weights.
 
 Research scripts write one JSON file per entry under ``<data dir>/spc/entries``. An entry is
 submitted only when someone asks for that entry by name, because BRAIN cannot edit a prompt's
@@ -12,7 +12,7 @@ from typing import Any
 
 import structlog
 from fastapi import APIRouter
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from ..schemas import Out
 from .deps import State, refuse
@@ -128,3 +128,18 @@ async def submit(slug: str, state: State) -> SpcSubmitted:
     }
     log.info("spc_submit", slug=slug, name=found.name, model_family=found.model_family)
     return SpcSubmitted(submission=await state.endpoints.submit_spc(body))
+
+
+class SpcWeight(BaseModel):
+    weight: float = Field(ge=0, le=1, description="0 withdraws the prompt; BRAIN keeps 2 decimals")
+
+
+@router.patch("/submissions/{submission_id}")
+async def set_weight(submission_id: str, body: SpcWeight, state: State) -> SpcSubmitted:
+    """Change one prompt's weight on BRAIN. It applies from the prompt's next frequency cycle."""
+    # The id lands in BRAIN's URL path, so only ids BRAIN already lists for this account pass.
+    if not any(row.get("id") == submission_id for row in await _submissions(state)):
+        raise refuse(404, "no_submission", f"BRAIN lists no SPC prompt {submission_id}.")
+    weight = round(body.weight, 2)
+    log.info("spc_weight", submission_id=submission_id, weight=weight)
+    return SpcSubmitted(submission=await state.endpoints.set_spc_weight(submission_id, weight))

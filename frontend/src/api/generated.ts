@@ -2010,6 +2010,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/spc/submissions/{submission_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set Weight
+         * @description Change one prompt's weight on BRAIN. It applies from the prompt's next frequency cycle.
+         */
+        patch: operations["set_weight_api_spc_submissions__submission_id__patch"];
+        trace?: never;
+    };
     "/api/super-lab/plan": {
         parameters: {
             query?: never;
@@ -5938,6 +5958,14 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** SpcWeight */
+        SpcWeight: {
+            /**
+             * Weight
+             * @description 0 withdraws the prompt; BRAIN keeps 2 decimals
+             */
+            weight: number;
+        };
         /** StatsItem */
         StatsItem: {
             /**
@@ -9865,6 +9893,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpcSubmissions"];
+                };
+            };
+        };
+    };
+    set_weight_api_spc_submissions__submission_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpcWeight"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpcSubmitted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

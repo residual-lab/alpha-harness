@@ -6,7 +6,17 @@ import { type SpcEntry, type SpcEntrySummary, spc } from '@/api/core'
 import { errorMessage } from '@/api/http'
 import { cn } from '@/lib/cn'
 import { fmt } from '@/lib/format'
-import { Badge, Button, Empty, ErrorNotice, Page, PageHeader, Panel, Skeleton } from '@/ui/kit'
+import {
+  Badge,
+  Button,
+  Empty,
+  ErrorNotice,
+  Input,
+  Page,
+  PageHeader,
+  Panel,
+  Skeleton,
+} from '@/ui/kit'
 import { Confirm } from '@/ui/overlay'
 
 const SUBMISSIONS_KEY = ['spc-submissions']
@@ -199,13 +209,59 @@ function EntryList({
   )
 }
 
+function WeightEditor({ id, name, weight }: { id: string; name: string; weight: number }) {
+  const queryClient = useQueryClient()
+  const [typed, setTyped] = useState<string | null>(null)
+  const draft = typed ?? weight.toFixed(2)
+  const value = Number(draft)
+  const valid = draft.trim() !== '' && value >= 0 && value <= 1
+  const save = useMutation({
+    mutationFn: () => spc.setWeight(id, value),
+    onSuccess: () => {
+      toast.success(`${name}: weight ${value.toFixed(2)} from its next cycle`)
+      setTyped(null)
+      void queryClient.invalidateQueries({ queryKey: SUBMISSIONS_KEY })
+    },
+    onError: (error) => toast.error(errorMessage(error)),
+  })
+  return (
+    <form
+      className="flex items-center gap-2"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (valid) save.mutate()
+      }}
+    >
+      <Input
+        type="number"
+        min={0}
+        max={1}
+        step={0.01}
+        className="h-7 w-20 text-right"
+        aria-label={`Weight for ${name}`}
+        aria-invalid={!valid}
+        value={draft}
+        disabled={save.isPending}
+        onChange={(event) => setTyped(event.currentTarget.value)}
+      />
+      <Button
+        size="sm"
+        type="submit"
+        disabled={!valid || typed === null || value === weight || save.isPending}
+      >
+        Save
+      </Button>
+    </form>
+  )
+}
+
 function BrainSubmissions() {
   const list = useSubmissions()
   const rows = list.data?.submissions ?? []
   return (
     <Panel
       title="On BRAIN"
-      description="Your SPC prompts as BRAIN reports them. Weights and withdrawals are changed on BRAIN."
+      description="Your SPC prompts as BRAIN reports them. A new weight applies from the prompt's next cycle; 0 withdraws it."
     >
       {list.isError ? (
         <ErrorNotice error={list.error} title="Could not read your SPC submissions" />
@@ -224,10 +280,19 @@ function BrainSubmissions() {
               className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-hairline py-2 last:border-b-0"
             >
               <span className="text-body break-words text-ink">{String(row['name'] ?? '—')}</span>
-              <span className="num text-body-compact text-ink-subtle">
-                {SHOWN_FIELDS.filter((k) => row[k] != null)
-                  .map((k) => String(row[k]))
-                  .join(' · ')}
+              <span className="flex flex-wrap items-center gap-3">
+                <span className="num text-body-compact text-ink-subtle">
+                  {SHOWN_FIELDS.filter((k) => row[k] != null)
+                    .map((k) => String(row[k]))
+                    .join(' · ')}
+                </span>
+                {row['id'] != null && (
+                  <WeightEditor
+                    id={String(row['id'])}
+                    name={String(row['name'] ?? row['id'])}
+                    weight={Number(row['weight'] ?? 0)}
+                  />
+                )}
               </span>
             </li>
           ))}

@@ -43,6 +43,10 @@ export const spc = {
   submissions: () => http.get<Schemas['SpcSubmissions']>('/api/spc/submissions'),
   submit: (slug: string) =>
     http.post<Schemas['SpcSubmitted']>(`/api/spc/entries/${encodeURIComponent(slug)}/submit`),
+  setWeight: (id: string, weight: number) =>
+    http.patch<Schemas['SpcSubmitted']>(`/api/spc/submissions/${encodeURIComponent(id)}`, {
+      weight,
+    }),
 }
 
 export const today = {
