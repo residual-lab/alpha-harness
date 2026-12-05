@@ -244,7 +244,7 @@ class BrainEndpoints:
         return r.body if isinstance(r.body, dict) else {}
 
     async def update_alpha(self, alpha_id: str, properties: dict[str, Any]) -> dict[str, Any]:
-        """``PATCH /alphas/{id}``: name, category, color, tags, description. Never submits."""
+        """``PATCH /alphas/{id}``: name, category, color, tags, descriptions. Never submits."""
         r = await self.client.request("PATCH", f"/alphas/{alpha_id}", json_body=properties)
         return r.body if isinstance(r.body, dict) else {}
 
@@ -273,6 +273,27 @@ class BrainEndpoints:
     async def competition(self, competition_id: str) -> dict[str, Any]:
         """One competition. Only this carries the account's ``leaderboard`` standing."""
         r = await self.client.request("GET", f"/competitions/{competition_id}")
+        return r.body if isinstance(r.body, dict) else {}
+
+    async def spc_submissions(self, limit: int, offset: int) -> dict[str, Any]:
+        """This account's Systematic Predictions Challenge prompts, with BRAIN's status for each."""
+        r = await self.client.request(
+            "GET", "/competitions/spc/submissions", params={"limit": limit, "offset": offset}
+        )
+        if isinstance(r.body, list):
+            return {"results": r.body}
+        return r.body if isinstance(r.body, dict) else {}
+
+    async def submit_spc(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Enter one SPC prompt. BRAIN cannot edit its text afterwards."""
+        r = await self.client.request("POST", "/competitions/spc/submissions", json_body=body)
+        return r.body if isinstance(r.body, dict) else {}
+
+    async def set_spc_weight(self, submission_id: str, weight: float) -> dict[str, Any]:
+        """Change one SPC prompt's weight; BRAIN applies it from the prompt's next cycle."""
+        r = await self.client.request(
+            "PATCH", f"/competitions/spc/submissions/{submission_id}", json_body={"weight": weight}
+        )
         return r.body if isinstance(r.body, dict) else {}
 
     ALL_FIELDS_TIMEOUT = 120.0

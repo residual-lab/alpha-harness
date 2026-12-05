@@ -43,6 +43,7 @@ from .api import (
     remix_lab,
     search_lab,
     sims,
+    spc,
     super_lab,
     tasks,
     template_lab,
@@ -55,6 +56,7 @@ from .api import (
 from .api.auth import Session
 from .api.deps import install_exception_handlers
 from .api.update import stop_server
+from .config import ALLOWED_HOSTS
 from .schemas import Out
 from .state import AppState
 
@@ -136,18 +138,23 @@ def create_app() -> FastAPI:
     page_seen = asyncio.Event()
     app.state.page_seen = page_seen
 
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+    # DNS rebinding: a page whose hostname resolves to 127.0.0.1 is "same-origin" to the
+    # browser, so the header checks below pass. Its Host header still names that hostname.
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=sorted(ALLOWED_HOSTS))
 
     @app.middleware("http")
     async def require_client_header(request: Request, call_next: Any) -> Any:
         """Refuse requests another page started, and writes that lack the UI's custom header.
 
         CORS only hides the response of a "simple" cross-site request; it does not stop it
-        running, and some GETs spend BRAIN quota, so Sec-Fetch-Site guards every method
-        (same-origin from the Vite proxy, none from a typed URL). The custom header covers
-        writes from clients that send no Sec-Fetch-Site.
+        running, and some GETs spend BRAIN quota, so Sec-Fetch-Site guards every API method
+        (same-origin from the Vite proxy, none from a typed URL). The page itself is served to
+        any navigation, since following a link or a proxy's login redirect is never same-origin.
+        The custom header covers writes from clients that send no Sec-Fetch-Site.
         """
-        if request.headers.get("sec-fetch-site", "none") not in {"same-origin", "none"}:
+        if request.url.path.startswith("/api") and request.headers.get(
+            "sec-fetch-site", "none"
+        ) not in {"same-origin", "none"}:
             return JSONResponse(
                 {"detail": {"code": "forbidden", "message": "Requests must come from the app."}},
                 status_code=403,
@@ -195,6 +202,7 @@ def create_app() -> FastAPI:
     app.include_router(super_lab.router)
     app.include_router(chat.router)
     app.include_router(competitions.router)
+    app.include_router(spc.router)
     app.include_router(update.router)
     app.include_router(diagnostics.router)
     app.include_router(preferences.router)

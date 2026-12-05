@@ -1,5 +1,6 @@
 import {
   ChartPieIcon,
+  ClipboardListIcon,
   DatabaseIcon,
   FlaskConicalIcon,
   Grid3x3Icon,
@@ -100,6 +101,12 @@ export const NAV = [
     group: 'BRAIN',
     label: 'Competitions',
     icon: TrophyIcon,
+  },
+  {
+    to: '/spc',
+    group: 'BRAIN',
+    label: 'SPC Prompts',
+    icon: ClipboardListIcon,
   },
   {
     to: '/pyramids',

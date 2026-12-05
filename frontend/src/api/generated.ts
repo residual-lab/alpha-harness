@@ -62,7 +62,7 @@ export interface paths {
         head?: never;
         /**
          * Update Properties
-         * @description Save the Alpha's name, category, colour, tags and description on BRAIN.
+         * @description Save the Alpha's name, category, colour, tags and descriptions on BRAIN.
          *
          *     Normalised the way the platform's own client sends them: a blank or ``NONE`` colour,
          *     a blank name or category become null; an empty description is left out.
@@ -1942,6 +1942,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/spc/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Entries */
+        get: operations["entries_api_spc_entries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spc/entries/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Entry */
+        get: operations["entry_api_spc_entries__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spc/entries/{slug}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit */
+        post: operations["submit_api_spc_entries__slug__submit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spc/submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Submissions */
+        get: operations["submissions_api_spc_submissions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spc/submissions/{submission_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set Weight
+         * @description Change one prompt's weight on BRAIN. It applies from the prompt's next frequency cycle.
+         */
+        patch: operations["set_weight_api_spc_submissions__submission_id__patch"];
+        trace?: never;
+    };
     "/api/super-lab/plan": {
         parameters: {
             query?: never;
@@ -2895,10 +2983,14 @@ export interface components {
             category?: string | null;
             /** Color */
             color?: string | null;
+            /** Combo Description */
+            combo_description?: string | null;
             /** Description */
             description?: string | null;
             /** Name */
             name?: string | null;
+            /** Selection Description */
+            selection_description?: string | null;
             /** Tags */
             tags?: string[];
         };
@@ -5790,6 +5882,89 @@ export interface components {
             truncation: number | null;
             /** Universe */
             universe: string | null;
+        };
+        /** SpcEntries */
+        SpcEntries: {
+            /** Entries */
+            entries: components["schemas"]["SpcEntrySummary"][];
+            /** Folder */
+            folder: string;
+        };
+        /** SpcEntry */
+        SpcEntry: {
+            /** Characters */
+            characters: number;
+            /** Frequency */
+            frequency: string;
+            /** Instruments */
+            instruments: number;
+            /** Model */
+            model: string;
+            /** Modelfamily */
+            modelFamily?: string | null;
+            /** Modelversion */
+            modelVersion: string;
+            /** Name */
+            name: string;
+            /** Prompt */
+            prompt: string;
+            /** Sampleoutput */
+            sampleOutput: string;
+            /** Slug */
+            slug: string;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+            /** Weight */
+            weight: number;
+        };
+        /** SpcEntrySummary */
+        SpcEntrySummary: {
+            /** Characters */
+            characters: number;
+            /** Frequency */
+            frequency: string;
+            /** Instruments */
+            instruments: number;
+            /** Model */
+            model: string;
+            /** Modelversion */
+            modelVersion: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+            /** Weight */
+            weight: number;
+        };
+        /** SpcSubmissions */
+        SpcSubmissions: {
+            /** Submissions */
+            submissions: {
+                [key: string]: unknown;
+            }[];
+        };
+        /** SpcSubmitted */
+        SpcSubmitted: {
+            /** Submission */
+            submission: {
+                [key: string]: unknown;
+            };
+        };
+        /** SpcWeight */
+        SpcWeight: {
+            /**
+             * Weight
+             * @description 0 withdraws the prompt; BRAIN keeps 2 decimals
+             */
+            weight: number;
         };
         /** StatsItem */
         StatsItem: {
@@ -9607,6 +9782,143 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CancelResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    entries_api_spc_entries_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpcEntries"];
+                };
+            };
+        };
+    };
+    entry_api_spc_entries__slug__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpcEntry"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_api_spc_entries__slug__submit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpcSubmitted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submissions_api_spc_submissions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpcSubmissions"];
+                };
+            };
+        };
+    };
+    set_weight_api_spc_submissions__submission_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpcWeight"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpcSubmitted"];
                 };
             };
             /** @description Validation Error */
