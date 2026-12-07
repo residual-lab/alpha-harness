@@ -611,9 +611,7 @@ class AlphaVault:
         queries = CatalogQueries(self.catalog)
         enriched = 0
         for chunk in itertools.batched(pending, REBUILD_CHUNK, strict=False):
-            inferred = await infer_pyramids_batch(
-                queries, [(r["expression"], r) for r in chunk]
-            )
+            inferred = await infer_pyramids_batch(queries, [(r["expression"], r) for r in chunk])
             results = {
                 str(row["alpha_id"]): json.dumps(pyramids)
                 for row, pyramids in zip(chunk, inferred, strict=True)

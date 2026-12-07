@@ -206,7 +206,7 @@ async def infer_pyramids_batch(
                 delay=settings["delay"],
                 universe=settings["universe"],
             )
-        except (ParseError, KeyError, ValueError):
+        except ParseError, KeyError, ValueError:
             continue
         if not fields:
             results[i] = []
