@@ -56,6 +56,7 @@ from ..labs.study import ranked
 from ..schemas import Out
 from ..tasks import Task
 from ..tools import power_pool
+from ..vault.store import json_list
 from ..vault.yields import checks_of, clean, gating_results, is_submitted
 from .deps import State, refuse
 
@@ -845,6 +846,8 @@ def _from_vault(
         "trainSharpe": vault.get("train_sharpe"),
         "prodCorrelation": prod.get(alpha_id),
         "submitted": is_submitted(vault),
+        "pyramids": json_list(vault.get("pyramids")),
+        "inferredPyramids": json_list(vault.get("inferred_pyramids")),
     }
 
 
@@ -935,6 +938,8 @@ class TaskAlpha(RankedAlpha):
 
     task_id: int
     task_name: str
+    pyramids: list[str] = Field(default_factory=list)
+    inferred_pyramids: list[str] = Field(default_factory=list)
 
 
 TRIAL_CHUNK = 900

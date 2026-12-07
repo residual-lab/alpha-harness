@@ -270,6 +270,12 @@ class Backfill:
         imported = 0
         try:
             imported = await self._import_alphas(task, since=since)
+            await self.tasks.update(task, detail="Resolving candidate pyramids")
+            try:
+                enriched = await self.vault.enrich_pyramids()
+                log.info("vault.pyramids_enriched", alphas=enriched)
+            except Exception:
+                log.warning("vault.pyramid_enrichment_failed", exc_info=True)
             await self.tasks.finish(task)
             self.last = {"state": "done", "imported": imported, "finishedAt": _now()}
             log.info("vault.backfill_done", alphas=imported)

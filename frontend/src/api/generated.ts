@@ -2926,6 +2926,8 @@ export interface components {
             fitness: number | null;
             /** Haspnl */
             hasPnl: boolean;
+            /** Inferredpyramids */
+            inferredPyramids?: string[];
             /** Limits */
             limits?: {
                 [key: string]: number;
@@ -6198,6 +6200,8 @@ export interface components {
             failedChecks: string[];
             /** Fitness */
             fitness: number | null;
+            /** Inferredpyramids */
+            inferredPyramids?: string[];
             /** Limits */
             limits?: {
                 [key: string]: number;
@@ -6215,6 +6219,8 @@ export interface components {
             pending: boolean;
             /** Prodcorrelation */
             prodCorrelation?: number | null;
+            /** Pyramids */
+            pyramids?: string[];
             /**
              * Quick
              * @default false

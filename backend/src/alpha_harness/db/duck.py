@@ -143,6 +143,8 @@ ALTER TABLE alpha ADD COLUMN IF NOT EXISTS brain VARCHAR;
 ALTER TABLE alpha ADD COLUMN IF NOT EXISTS tags VARCHAR;
 ALTER TABLE alpha ADD COLUMN IF NOT EXISTS classifications VARCHAR;
 ALTER TABLE alpha ADD COLUMN IF NOT EXISTS pyramids VARCHAR;
+-- Locally inferred candidates, distinct from BRAIN-confirmed pyramid membership.
+ALTER TABLE alpha ADD COLUMN IF NOT EXISTS inferred_pyramids VARCHAR;
 -- What rebuilds the final day BRAIN counts in IS and test but exports in no recordset.
 ALTER TABLE alpha ADD COLUMN IF NOT EXISTS is_pnl DOUBLE;
 ALTER TABLE alpha ADD COLUMN IF NOT EXISTS end_date DATE;

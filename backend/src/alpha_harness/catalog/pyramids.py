@@ -16,12 +16,15 @@ import structlog
 from ..brain.errors import BrainError
 from ..brain.filters import PLATFORM_TZ
 from ..brain.platform import PYRAMID_MIN_ALPHAS
+from ..labs.fastexpr import ParseError, data_fields, parse
+from .queries import Tuple4
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from ..brain.endpoints import BrainEndpoints
     from ..db.duck import Catalog
+    from .queries import CatalogQueries
 
 log = structlog.get_logger(__name__)
 
@@ -180,3 +183,44 @@ async def pyramid_grid(
             {"name": q["name"], "start": q["startDate"], "end": q["endDate"]} for q in quarters
         ],
     }
+
+
+async def infer_pyramids(
+    queries: CatalogQueries, expression: str, settings: dict[str, Any]
+) -> list[str] | None:
+    """Candidate pyramid names from downloaded fields, not BRAIN eligibility checks."""
+    return (await infer_pyramids_batch(queries, [(expression, settings)]))[0]
+
+
+async def infer_pyramids_batch(
+    queries: CatalogQueries, alphas: list[tuple[str, dict[str, Any]]]
+) -> list[list[str] | None]:
+    """Resolve each market's distinct fields once; incomplete catalogues remain retryable."""
+    results: list[list[str] | None] = [None] * len(alphas)
+    groups: dict[tuple[str, int, str], list[tuple[int, list[str]]]] = {}
+    for i, (expression, settings) in enumerate(alphas):
+        try:
+            fields = data_fields(parse(expression))
+            scope = Tuple4(
+                region=settings["region"],
+                delay=settings["delay"],
+                universe=settings["universe"],
+            )
+        except (ParseError, KeyError, ValueError):
+            continue
+        if not fields:
+            results[i] = []
+            continue
+        groups.setdefault((scope.region, scope.delay, scope.universe), []).append((i, fields))
+
+    for (region, delay, universe), members in groups.items():
+        scope = Tuple4(region=region, delay=delay, universe=universe)
+        wanted = sorted({field for _, fields in members for field in fields})
+        rows = await queries.fields_by_id(scope, wanted)
+        categories = {row["field_id"]: row.get("category_id") for row in rows}
+        for i, fields in members:
+            if all(categories.get(field) for field in fields):
+                results[i] = sorted(
+                    {f"{region}/D{delay}/{str(categories[field]).upper()}" for field in fields}
+                )
+    return results
