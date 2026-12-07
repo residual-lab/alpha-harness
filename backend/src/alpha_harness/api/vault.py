@@ -132,6 +132,7 @@ class AlphaRow(Out):
     max_position: str | None = None
     classifications: list[str] = Field(default_factory=list)
     pyramids: list[str] = Field(default_factory=list)
+    inferred_pyramids: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     train_sharpe: float | None = None
     test_sharpe: float | None = None

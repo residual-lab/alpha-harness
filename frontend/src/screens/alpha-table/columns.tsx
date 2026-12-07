@@ -77,6 +77,9 @@ export function sortValue(option: Option, row: AlphaTableRow, angles: boolean) {
 
 const date = (iso: string | null | undefined) => (iso ? Date.parse(iso) : null)
 const text = (value: string | null | undefined) => value || DASH
+const pyramidValues = (r: AlphaTableRow) =>
+  r.pyramids?.length ? r.pyramids : (r.inferredPyramids ?? [])
+
 const list = (values: string[] | undefined) => {
   const joined = (values ?? []).join(', ')
   return (
@@ -239,7 +242,18 @@ export const OPTIONS: Option[] = [
   option('Summary', 'tags', 'Tags', { width: 'minmax(96px,1fr)', cell: (r) => list(r.tags) }),
   option('Summary', 'pyramids', 'Pyramids', {
     width: 'minmax(112px,1.5fr)',
-    cell: (r) => list(r.pyramids),
+    value: (r) => [...pyramidValues(r)].sort().join(', ') || undefined,
+    cell: (r) =>
+      r.pyramids?.length || !r.inferredPyramids?.length ? (
+        list(r.pyramids)
+      ) : (
+        <span
+          className="truncate text-body-compact text-ink-muted"
+          title={`Inferred from catalogue, not confirmed by BRAIN: ${r.inferredPyramids.join(', ')}`}
+        >
+          {r.inferredPyramids.join(', ')} (inferred)
+        </span>
+      ),
   }),
   option('Summary', 'categories', 'Categories', {
     width: 'minmax(96px,1fr)',

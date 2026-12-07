@@ -377,7 +377,7 @@ class CatalogQueries:
         return await self.catalog.query(
             f"""
             SELECT f.field_id, f.description, f.field_type, f.coverage, f.date_coverage,
-                   f.category_name, f.subcategory_name, f.dataset_id,
+                   f.category_id, f.category_name, f.subcategory_name, f.dataset_id,
                    d.name AS dataset_name, d.description AS dataset_description
             FROM data_field f
             LEFT JOIN data_set d ON d.dataset_id = f.dataset_id AND {on_scope}

@@ -19,11 +19,12 @@ type SubmissionPick = components['schemas']['SubmissionPick']
 type Blocked = components['schemas']['Blocked']
 type PassesFirst = Blocked & { turn: number; bySharpe: number | null | undefined }
 
-const OFFER = [...TASK_OFFER.filter((k) => k !== 'failedChecks'), 'taskName']
+const OFFER = [...TASK_OFFER.filter((k) => k !== 'failedChecks'), 'taskName', 'pyramids']
 
 const DEFAULTS = [
   'alphaId',
   'taskName',
+  'pyramids',
   'region',
   'delay',
   'universe',
