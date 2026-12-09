@@ -16,6 +16,7 @@ export interface AlphaTableRow {
   classifications?: string[]
   tags?: string[]
   pyramids?: string[]
+  inferredPyramids?: string[]
   categories?: string[]
   raParent?: string | null
 

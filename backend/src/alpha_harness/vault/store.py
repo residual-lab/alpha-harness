@@ -18,6 +18,8 @@ import numpy as np
 import structlog
 
 from ..brain.filters import PLATFORM_TZ
+from ..catalog.pyramids import infer_pyramids_batch
+from ..catalog.queries import CatalogQueries
 from ..db.duck import ALPHA_COLUMNS, TRAIN_COLUMNS, Catalog
 from . import metrics
 from .yields import (
@@ -322,6 +324,7 @@ def _page_row(r: dict[str, Any]) -> dict[str, Any]:
         "maxPosition": r["max_position"],
         "classifications": json_list(r["classifications"]),
         "pyramids": json_list(r["pyramids"]),
+        "inferredPyramids": json_list(r.get("inferred_pyramids")),
         "trainSharpe": r["train_sharpe"],
         "testSharpe": r["test_sharpe"],
         "standingRegion": r.get("standing_region"),
@@ -453,7 +456,7 @@ class AlphaVault:
             [alpha_row(a, fetched_at) for a in alphas if a.train is None],
             keep=("checks",),
         )
-        return written + await self.catalog.upsert(
+        written += await self.catalog.upsert(
             "alpha",
             ALPHA_COLUMNS + TRAIN_COLUMNS,
             [
@@ -471,6 +474,13 @@ class AlphaVault:
             ],
             keep=("checks",),
         )
+
+        if alphas:
+            try:
+                await self.enrich_pyramids([a.id for a in alphas])
+            except Exception:
+                log.warning("vault.pyramid_enrichment_failed", exc_info=True)
+        return written
 
     async def save_pnl(
         self,
@@ -579,6 +589,48 @@ class AlphaVault:
         """
         kept = json.dumps(without_quota_checks(checks))
         await self.catalog.upsert("alpha", ("alpha_id", "checks"), [(alpha_id, kept)])
+
+    async def enrich_pyramids(self, alpha_ids: list[str] | None = None) -> int:
+        """Fill candidate pyramids from the local catalogue; never alter confirmed metadata."""
+        if alpha_ids is not None and not alpha_ids:
+            return 0
+        sql = """
+            SELECT alpha_id, expression, region, delay, universe
+            FROM alpha
+            WHERE inferred_pyramids IS NULL
+              AND expression IS NOT NULL
+              AND coalesce(instrument_type, 'EQUITY') = 'EQUITY'
+              AND coalesce(sim_type, 'REGULAR') = 'REGULAR'
+              AND region IS NOT NULL AND delay IS NOT NULL AND universe IS NOT NULL
+        """
+        params: list[Any] = []
+        if alpha_ids is not None:
+            sql += " AND alpha_id IN (SELECT unnest(?::VARCHAR[]))"
+            params.append(alpha_ids)
+        pending = await self.catalog.query(sql, params)
+        queries = CatalogQueries(self.catalog)
+        enriched = 0
+        for chunk in itertools.batched(pending, REBUILD_CHUNK, strict=False):
+            inferred = await infer_pyramids_batch(queries, [(r["expression"], r) for r in chunk])
+            results = {
+                str(row["alpha_id"]): json.dumps(pyramids)
+                for row, pyramids in zip(chunk, inferred, strict=True)
+                if pyramids is not None
+            }
+            if results:
+                await self.catalog.execute(
+                    """
+                    UPDATE alpha SET inferred_pyramids = t.pyramids
+                    FROM (
+                        SELECT unnest(?::VARCHAR[]) AS alpha_id,
+                               unnest(?::VARCHAR[]) AS pyramids
+                    ) t
+                    WHERE alpha.alpha_id = t.alpha_id AND alpha.inferred_pyramids IS NULL
+                    """,
+                    [list(results), list(results.values())],
+                )
+                enriched += len(results)
+        return enriched
 
     async def save_tags(self, tags: dict[str, list[str]]) -> None:
         """Replace stored Alphas' tags and touch nothing else. An update, not an upsert: an
@@ -766,7 +818,8 @@ class AlphaVault:
                        a.fitness, a.turnover, a.returns, a.drawdown, a.margin,
                        a.operator_count, {ALPHA_METRICS["calmar"]} AS calmar,
                        a.date_created, a.date_submitted, a.long_count, a.short_count,
-                       a.max_trade, a.max_position, a.classifications, a.pyramids, a.tags,
+                       a.max_trade, a.max_position, a.classifications, a.pyramids,
+                       a.inferred_pyramids, a.tags,
                        a.train_sharpe, a.test_sharpe, a.simulation_mode, {standing},
                        {order} AS sort_key
                 FROM {source} a

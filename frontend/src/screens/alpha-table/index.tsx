@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { components } from '@/api/generated'
-import { http } from '@/api/http'
+import { errorMessage, http } from '@/api/http'
 import { fingerprint } from '@/lib/fingerprint'
 import { fmt } from '@/lib/format'
 import { useDebounced } from '@/lib/use-debounced'
@@ -239,6 +239,16 @@ export function AlphaTable({
     },
   }
 
+  const visibleIds = [...new Set(sorted.flatMap((r) => (r.alphaId ? [r.alphaId] : [])))]
+  const tickedIds = screenTicks
+    ? [...new Set(sorted.flatMap((r) => (r.alphaId && selected?.has(r.key) ? [r.alphaId] : [])))]
+    : [...tagging]
+  const selectIds = (ids: string[]) => {
+    const wanted = new Set(ids)
+    const keys = sorted.flatMap((r) => (r.alphaId && wanted.has(r.alphaId) ? [r.key] : []))
+    ticks.onSelect(keys, true)
+  }
+
   const columns: Column<AlphaTableRow>[] = [
     ...options
       .filter((o) => shown.has(o.key))
@@ -307,6 +317,12 @@ export function AlphaTable({
             )}
           </div>
         )}
+        <AlphaIdActions
+          visibleIds={visibleIds}
+          tickedIds={tickedIds}
+          onSelect={selectIds}
+          disabled={loading ?? false}
+        />
         {!screenTicks && tagging.size > 0 && (
           <TagTicked ids={[...tagging]} onDone={(left) => setTagging(new Set(left))} />
         )}
@@ -330,6 +346,100 @@ export function AlphaTable({
         {flip.dialog}
       </div>
     </AnglesContext.Provider>
+  )
+}
+
+function AlphaIdActions({
+  visibleIds,
+  tickedIds,
+  onSelect,
+  disabled,
+}: {
+  visibleIds: string[]
+  tickedIds: string[]
+  onSelect: (ids: string[]) => void
+  disabled: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const ids = [...new Set(text.split(/[\s,;]+/).filter(Boolean))]
+  const available = new Set(visibleIds)
+  const matched = ids.filter((id) => available.has(id))
+  const missing = ids.filter((id) => !available.has(id))
+  const copy = async (values: string[]) => {
+    try {
+      await navigator.clipboard.writeText(values.join('\n'))
+      toast.success(`Copied ${fmt.int(values.length)} Alpha IDs`)
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={!visibleIds.length}
+        onClick={() => void copy(visibleIds)}
+      >
+        Copy Visible IDs
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={!tickedIds.length}
+        onClick={() => void copy(tickedIds)}
+      >
+        Copy Ticked IDs
+      </Button>
+      <Button size="sm" variant="ghost" disabled={disabled} onClick={() => setOpen(true)}>
+        Tick by IDs
+      </Button>
+      <Dialog
+        open={open}
+        onOpenChange={setOpen}
+        title="Tick Alphas by ID"
+        description="Paste IDs separated by spaces, commas, semicolons or new lines. Only IDs in the current table are matched. Existing ticks are kept."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              disabled={disabled || !matched.length}
+              onClick={() => {
+                onSelect(matched)
+                toast.success(`Ticked ${fmt.int(matched.length)} matching Alpha IDs`)
+                setText(missing.join('\n'))
+                setOpen(false)
+              }}
+            >
+              Tick Matching IDs
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-2">
+          <textarea
+            aria-label="Alpha IDs"
+            className="num min-h-32 w-full rounded-md border border-hairline bg-surface-1 p-2 text-ink"
+            placeholder="Paste Alpha IDs here"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+          />
+          <span className="text-body-compact text-ink-muted">
+            {fmt.int(matched.length)} matched · {fmt.int(missing.length)} not in this table
+          </span>
+          {missing.length > 0 && (
+            <p className="max-h-24 overflow-auto break-all text-body-compact text-ink-subtle">
+              {missing.join(', ')}
+            </p>
+          )}
+        </div>
+      </Dialog>
+    </div>
   )
 }
 
