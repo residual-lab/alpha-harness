@@ -4994,6 +4994,11 @@ export interface components {
         /** Preferences */
         Preferences: {
             /**
+             * Autologout
+             * @default true
+             */
+            autoLogout: boolean;
+            /**
              * Autotag
              * @default false
              */
@@ -6720,6 +6725,8 @@ export interface components {
         You: {
             /** Canruntenatonce */
             canRunTenAtOnce: boolean;
+            /** Detail */
+            detail: string | null;
             /** Email */
             email: string | null;
             /** Fullname */

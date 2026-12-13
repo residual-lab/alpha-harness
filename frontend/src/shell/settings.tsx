@@ -4,6 +4,7 @@ import {
   CheckIcon,
   CpuIcon,
   DownloadIcon,
+  KeyRoundIcon,
   LayersIcon,
   ListChecksIcon,
   LoaderCircleIcon,
@@ -37,12 +38,13 @@ export const useSettings = create<{
 
 export const SETTINGS_SHORTCUT = `${MOD},`
 
-type SectionId = 'simulations' | 'tasks' | 'alphas' | 'updates'
+type SectionId = 'simulations' | 'tasks' | 'alphas' | 'session' | 'updates'
 
 const SECTIONS: { id: SectionId; label: string; icon: LucideIcon }[] = [
   { id: 'simulations', label: 'Simulations', icon: CpuIcon },
   { id: 'tasks', label: 'Tasks', icon: ListChecksIcon },
   { id: 'alphas', label: 'Alphas', icon: LayersIcon },
+  { id: 'session', label: 'BRAIN Session', icon: KeyRoundIcon },
   { id: 'updates', label: 'Updates', icon: RefreshCwIcon },
 ]
 
@@ -120,6 +122,7 @@ const ABOUT: Record<SectionId, string> = {
   tasks: 'What a new task in any lab or tool starts with.',
   alphas:
     'What is kept on this computer as Alphas come back from BRAIN, and which model writes their descriptions.',
+  session: 'What Alpha Harness does once your BRAIN session runs out.',
   updates: 'How Alpha Harness finds and installs new versions.',
 }
 
@@ -145,6 +148,8 @@ function Section({ id }: { id: SectionId }) {
           <TaskRows current={current} change={change} />
         ) : id === 'alphas' ? (
           <AlphaRows current={current} change={change} />
+        ) : id === 'session' ? (
+          <SessionRows current={current} change={change} />
         ) : (
           <UpdateRows current={current} change={change} />
         )}
@@ -570,6 +575,22 @@ function ticked<V extends string, T extends { value: V; label: string }>(items: 
       item.label
     ),
   }))
+}
+
+function SessionRows({ current, change }: Rows) {
+  return (
+    <SettingRow
+      title="Auto sign-out"
+      description="Ten minutes after the BRAIN Session timer reaches zero without a Relogin, every window goes back to the sign-in page. Queued work stays queued and carries on once you sign in again. Off, Alpha Harness stays on the screen you were on until you Relogin or Sign out."
+      control={(labels) => (
+        <Switch
+          checked={current.autoLogout}
+          onChange={(on) => change({ autoLogout: on })}
+          {...labels}
+        />
+      )}
+    />
+  )
 }
 
 function Status({ children }: { children: ReactNode }) {

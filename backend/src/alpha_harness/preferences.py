@@ -36,6 +36,7 @@ class Preferences(Out):
     auto_tag_name: str = Field(
         default="harness", min_length=1, max_length=40, pattern=r"^[A-Za-z0-9_-]+$"
     )
+    auto_logout: bool = True
 
 
 async def load(db: Database) -> Preferences:
@@ -118,6 +119,7 @@ def apply(state: AppState, preferences: Preferences) -> None:
     updates.check_hours = preferences.update_check_hours
     updates.auto_install = preferences.auto_update
     state.autotag.name = preferences.auto_tag_name if preferences.auto_tag else None
+    state.auto_logout = preferences.auto_logout
 
 
 if __name__ == "__main__":

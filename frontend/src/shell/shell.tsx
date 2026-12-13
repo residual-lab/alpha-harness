@@ -13,6 +13,7 @@ import { CommandMenu } from './command-menu'
 import { DesktopNotifications, inDesktop } from './desktop'
 import { Header } from './header'
 import { PauseAlerts } from './pause'
+import { ReloginDialog } from './relogin'
 import { SettingsDialog } from './settings'
 import { SIDEBAR_WIDTH, Sidebar, useSidebarHidden } from './sidebar'
 import { SignIn, Verification } from './sign-in'
@@ -69,8 +70,17 @@ export function Shell() {
     )
   }
 
-  if (query.data.step === 'sign-in') return <SignIn storedEmail={query.data.you.email} />
-  return <Workspace you={query.data.you} />
+  const { you } = query.data
+  return (
+    <>
+      {query.data.step === 'sign-in' ? (
+        <SignIn storedEmail={you.email} detail={you.detail} />
+      ) : (
+        <Workspace you={you} />
+      )}
+      <ReloginDialog storedEmail={you.email} />
+    </>
+  )
 }
 
 function Workspace({ you }: { you: Today['you'] }) {

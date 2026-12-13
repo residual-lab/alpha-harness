@@ -9,6 +9,7 @@ and counts against a lockout budget, so a backend restart must not trigger a new
 
 import asyncio
 import json
+import time
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -16,6 +17,7 @@ import structlog
 from sqlalchemy import select
 
 from .brain.auth import Authenticator, SessionInfo
+from .brain.connection import Link
 from .brain.endpoints import SIMULATION_TYPES
 from .brain.errors import BrainError
 from .db.models import BrainSessionRow, Credential, MetadataCache, utcnow
@@ -30,6 +32,8 @@ log = structlog.get_logger(__name__)
 
 PASSWORD_CONTEXT = "brain-password"  # noqa: S105 - sealing label, not a secret
 COOKIE_CONTEXT = "brain-cookies"
+
+SESSION_ENDED = "Your BRAIN session ran out of time. Sign in again to start a new one."
 
 
 class NoCredentialError(RuntimeError):
@@ -56,11 +60,27 @@ class AuthService:
         self._user_profile: dict[str, Any] | None = None
         self._lock = asyncio.Lock()
         self._unverified: tuple[str, str] | None = None
+        self._ends_at: float | None = None
 
     @property
     def session(self) -> SessionInfo:
         """Last known session state. Cheap; does not hit the network."""
         return self._session
+
+    @property
+    def ends_at(self) -> float | None:
+        """When the last session signed in here runs out, until it is ended or signed out.
+
+        Kept apart from :attr:`session`, which a 401 past that time turns signed out without
+        telling any window (:meth:`status`): the app still shows the person signed in, and
+        :meth:`end_lapsed` is what ends that.
+        """
+        return self._ends_at
+
+    def _become(self, info: SessionInfo) -> None:
+        self._session = info
+        if info.authenticated:
+            self._ends_at = info.expires_at
 
     async def get_user_profile(self) -> dict[str, Any]:
         """Cached user profile from BRAIN /users/{userId}."""
@@ -125,9 +145,9 @@ class AuthService:
         cookies = await self._load_cookies()
         restored = await self.auth.restore(cookies)
         if restored is None or not restored.authenticated:
-            self._session = restored or SessionInfo.anonymous()
+            self._become(restored or SessionInfo.anonymous())
             return self._session
-        self._session = restored
+        self._become(restored)
         await self._save_cookies()
         await self._warm_operators()
         return restored
@@ -139,7 +159,12 @@ class AuthService:
 
         ``silent`` is the app signing in by itself, which a refused login or Sign out turns
         off (:meth:`can_sign_in_silently`); checked here too, under the lock, so a Sign out
-        that lands first wins.
+        that lands first wins. A login that needs an identity check turns it off as well:
+        BRAIN asks for the person's face on every sign-in of such an account, so the app
+        alone can never finish one, and each try spends the lockout budget.
+
+        Signing in while signed in is a Relogin, for a fresh session before this one runs
+        out; one that does not land leaves the running session as it was (:meth:`_settle`).
         """
         async with self._lock:
             if silent and not await self.can_sign_in_silently():
@@ -159,18 +184,21 @@ class AuthService:
             self._user_profile = None
             pending = self._session.inquiry
             info = await self.auth.verify(pending) if pending else None
+            checked = info is not None and info.authenticated
             if info is None or not info.authenticated:
                 info = await self.auth.login(email, password)
-            self._session = info
+            self._settle(info)
             if info.inquiry and supplied:
                 self._unverified = (email, password)
-            elif info.refused and not supplied:
+            elif not supplied and (info.refused or (silent and info.inquiry)):
                 await self._silence()
             if info.authenticated:
                 self._unverified = None
                 if supplied:
                     await self.store_credential(email, password)
                 await self._touch_last_login(email)
+                if checked:
+                    await self._silence()
                 await self._save_cookies()
                 await self.get_user_profile()
                 await self._warm_operators()
@@ -186,19 +214,23 @@ class AuthService:
         Answering before the check is done is the normal case, not a failure: the session
         comes back unauthenticated and still carrying the inquiry, and the caller asks
         again. Nothing here is stored until BRAIN accepts it.
+
+        A sign-in finished this way turns off signing in by itself (:meth:`login`), until the
+        person signs in without a check.
         """
         async with self._lock:
             info = await self.auth.verify(inquiry)
             if info is None:
                 return self._session
             self._user_profile = None
-            self._session = info
+            self._settle(info)
             if info.authenticated:
                 if self._unverified is not None:
                     email, password = self._unverified
                     self._unverified = None
                     await self.store_credential(email, password)
                     await self._touch_last_login(email)
+                await self._silence()
                 await self._save_cookies()
                 await self.get_user_profile()
                 await self._warm_operators()
@@ -214,7 +246,7 @@ class AuthService:
                 fresh.inquiry = self._session.inquiry
                 fresh.verification_url = self._session.verification_url
                 fresh.detail = fresh.detail or self._session.detail
-            self._session = fresh
+            self._become(fresh)
             if self._session.authenticated:
                 await self.get_user_profile()
             return self._session
@@ -226,7 +258,54 @@ class AuthService:
             await self.endpoints.logout()
             await self._clear_cookies()
             self._session = SessionInfo.anonymous()
+            self._ends_at = None
             log.info("brain.session.ended")
+
+    async def end_lapsed(self, after: float = 0.0) -> SessionInfo | None:
+        """Sign out once the last session has been out of time for ``after`` seconds, and
+        return what the session became; ``None`` while that time has not come, or a newer
+        session replaced it. This is the auto sign-out: the window goes back to sign-in
+        instead of showing a session BRAIN no longer takes.
+
+        BRAIN is asked first while the session still looks signed in, in case it gave the
+        session more time; when it cannot be asked, the clock decides. Not a Sign out: a
+        stored login that may sign in by itself still will (:meth:`can_sign_in_silently`).
+        """
+        async with self._lock:
+            ends = self._ends_at
+            if ends is None or time.time() < ends + after:
+                return None
+            if self._session.authenticated:
+                try:
+                    fresh = await self.auth.status()
+                except BrainError as exc:
+                    log.info("brain.session.lapse_unconfirmed", error=str(exc))
+                    fresh = None
+                if fresh is not None and fresh.authenticated and not fresh.lapsed:
+                    fresh.full_name = fresh.full_name or self._session.full_name
+                    self._become(fresh)
+                    return fresh
+            self._user_profile = None
+            self._ends_at = None
+            await self._clear_cookies()
+            self._session = SessionInfo.anonymous(SESSION_ENDED)
+            log.info("brain.session.lapsed", after_seconds=after)
+            return self._session
+
+    def _settle(self, info: SessionInfo) -> None:
+        """Take a sign-in's answer as the session, unless it did not land while the app
+        shows the person signed in.
+
+        A Relogin waiting on an identity check, or one BRAIN refused, must not sign out a
+        session the person is still working in; it stays until a sign-in lands or the auto
+        sign-out ends it (:meth:`end_lapsed`). While that session still has time, the
+        connection goes back to it too, since the 401 that asked for the check moved it
+        (``BrainClient._judge``) and background work would otherwise stand down early.
+        """
+        if info.authenticated or not self._session.authenticated:
+            self._become(info)
+        elif not self._session.lapsed:
+            self.endpoints.client.connection.move(Link.CONNECTED)
 
     async def _warm_operators(self) -> None:
         """Cache the account's own operator list once signed in.
