@@ -55,6 +55,7 @@ SESSION_CHECK_SECONDS = 60.0
 SESSION_WATCH_SECONDS = 60.0
 PROBE_FIRST_SECONDS, PROBE_MAX_SECONDS = 5.0, 60.0
 LOGIN_RETRY_SECONDS = 3600.0
+AUTO_LOGOUT_GRACE_SECONDS = 600.0
 
 
 class AppState:
@@ -123,6 +124,7 @@ class AppState:
         self._last_session_check = float("-inf")
         self._last_login_attempt = float("-inf")
         self._restore_pending = False
+        self.auto_logout = True
 
     async def startup(self) -> None:
         await self.catalog.open()
@@ -199,14 +201,20 @@ class AppState:
             self.tracker.alpha_landed(alpha_id)
 
     async def _watch_session(self) -> None:
-        """Renew the BRAIN session shortly before it expires, so running work keeps going, read
-        the saved one again while startup could not, and bring a closed connection back
-        (:mod:`.brain.connection`): background work stands down until this probe reopens it."""
+        """Renew the BRAIN session shortly before it expires, so running work keeps going; sign
+        out ten minutes after it ran out when it was not renewed and the auto sign-out is on
+        (:attr:`auto_logout`), so every window goes back to sign-in; read the saved one again
+        while startup could not; and bring a closed connection back (:mod:`.brain.connection`):
+        background work stands down until this probe reopens it."""
         backoff = PROBE_FIRST_SECONDS
         while True:
             link = self.client.connection
-            await asyncio.sleep(SESSION_WATCH_SECONDS if link.open else backoff)
+            await asyncio.sleep(self._watch_delay(link, backoff))
             try:
+                if self.auto_logout:
+                    ended = await self.auth.end_lapsed(AUTO_LOGOUT_GRACE_SECONDS)
+                    if ended is not None:
+                        await self.hub.broadcast(TOPIC_SESSION, ended.to_dict())
                 if not link.open:
                     await self._probe(link)
                     backoff = (
@@ -231,6 +239,16 @@ class AppState:
                 log.info("session.watch_unreachable", error=str(exc))
             except Exception:
                 log.exception("session.watch_failed")
+
+    def _watch_delay(self, link: Connection, backoff: float) -> float:
+        """How long the watch sleeps: the probe's backoff while the connection is closed, else
+        a minute, cut short to wake just after the auto sign-out is due."""
+        delay = SESSION_WATCH_SECONDS if link.open else backoff
+        ends = self.auth.ends_at
+        if self.auto_logout and ends is not None:
+            due = ends + AUTO_LOGOUT_GRACE_SECONDS - time.time()
+            delay = min(delay, max(due, 0.0) + 1.0)
+        return delay
 
     async def _probe(self, link: Connection) -> None:
         """One try at reopening the connection, by what closed it. Every answer moves the state

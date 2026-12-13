@@ -61,6 +61,11 @@ class SessionInfo:
             return None
         return max(0, round(self.expires_at - time.time()))
 
+    @property
+    def lapsed(self) -> bool:
+        """Signed in, but past the time BRAIN gave the session: BRAIN no longer takes it."""
+        return self.authenticated and self.expires_at is not None and time.time() >= self.expires_at
+
     def to_dict(self) -> dict[str, Any]:
         return camel_dict(self, exclude=("refused", "expires_at")) | {
             "canMultiSimulate": self.can_multi_simulate,

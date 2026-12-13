@@ -51,6 +51,7 @@ class You(Out):
     permissions: list[str]
     can_run_ten_at_once: bool
     verification_url: str | None
+    detail: str | None
 
 
 class TodaySimulations(Out):
@@ -367,6 +368,7 @@ async def _you(state: State, session: Any, stored_email: str | None) -> dict[str
         "permissions": granted,
         "canRunTenAtOnce": "MULTI_SIMULATION" in granted,
         "verificationUrl": session.verification_url,
+        "detail": None if session.authenticated or session.inquiry else session.detail,
     }
 
 

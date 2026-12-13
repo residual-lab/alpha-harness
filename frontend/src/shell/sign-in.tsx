@@ -1,9 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { RotateCcwIcon, ShieldCheckIcon } from 'lucide-react'
-import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { auth } from '@/api/core'
 import { ApiError, errorMessage } from '@/api/http'
-import { Button, ErrorNotice, Field, Input, Notice } from '@/ui/kit'
+import { Button, ErrorNotice, Field, Input, Notice, Spinner } from '@/ui/kit'
 
 const VERIFY_EVERY_MS = 2_500
 
@@ -18,8 +18,55 @@ class FieldError extends Error {
   }
 }
 
-export function SignIn({ storedEmail }: { storedEmail: string | null }) {
+export function SignIn({
+  storedEmail,
+  detail,
+}: {
+  storedEmail: string | null
+  detail: string | null
+}) {
+  return (
+    <div className="flex min-h-svh flex-col items-center justify-center p-6">
+      <div className="flex w-full max-w-120 flex-col gap-8">
+        <div className="flex items-center gap-3 self-center">
+          <img src="/mark.svg" alt="" className="size-10" />
+          <span className="text-headline font-semibold text-ink">Alpha Harness</span>
+        </div>
+
+        <SignInForm
+          storedEmail={storedEmail}
+          className="panel-highlight flex flex-col gap-5 rounded-lg border border-hairline bg-surface-1 p-10"
+        >
+          <div className="mb-2 flex flex-col gap-2 text-center">
+            <h1 className="text-headline">Sign in to BRAIN</h1>
+            <p className="text-title text-ink-subtle">Use your WorldQuant BRAIN account.</p>
+          </div>
+          {detail && (
+            <Notice tone="warn" title="Signed out">
+              {detail}
+            </Notice>
+          )}
+        </SignInForm>
+      </div>
+    </div>
+  )
+}
+
+export function SignInForm({
+  storedEmail,
+  onSignedIn,
+  autoStart,
+  className,
+  children,
+}: {
+  storedEmail: string | null
+  onSignedIn?: () => void
+  autoStart?: boolean
+  className?: string
+  children?: ReactNode
+}) {
   const queryClient = useQueryClient()
+  const id = useId()
   const [email, setEmail] = useState(storedEmail ?? '')
   const [password, setPassword] = useState('')
   const [shown, setShown] = useState(false)
@@ -45,42 +92,52 @@ export function SignIn({ storedEmail }: { storedEmail: string | null }) {
     onSuccess: () => {
       setPassword('')
       void queryClient.invalidateQueries()
+      onSignedIn?.()
     },
   })
+
+  const start = signIn.mutate
+  const started = useRef(false)
+  useEffect(() => {
+    if (!autoStart || !storedEmail || started.current) return
+    started.current = true
+    start()
+  }, [autoStart, storedEmail, start])
 
   const failed = signIn.error instanceof ApiError ? signIn.error : null
   const verificationUrl =
     typeof failed?.body.verificationUrl === 'string' ? failed.body.verificationUrl : null
   const inquiry = typeof failed?.body['inquiry'] === 'string' ? failed.body['inquiry'] : null
   const missing = signIn.error instanceof FieldError ? signIn.error : null
+  const saved = Boolean(autoStart && storedEmail) && !(signIn.isError && !verificationUrl)
 
   const done = () => {
     setPassword('')
     signIn.reset()
     void queryClient.invalidateQueries()
+    onSignedIn?.()
   }
 
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center p-6">
-      <div className="flex w-full max-w-120 flex-col gap-8">
-        <div className="flex items-center gap-3 self-center">
-          <img src="/mark.svg" alt="" className="size-10" />
-          <span className="text-headline font-semibold text-ink">Alpha Harness</span>
-        </div>
+    <form
+      autoComplete="off"
+      className={className}
+      onSubmit={(event: FormEvent) => {
+        event.preventDefault()
+        signIn.mutate()
+      }}
+    >
+      {children}
 
-        <form
-          autoComplete="off"
-          className="panel-highlight flex flex-col gap-5 rounded-lg border border-hairline bg-surface-1 p-10"
-          onSubmit={(event: FormEvent) => {
-            event.preventDefault()
-            signIn.mutate()
-          }}
-        >
-          <div className="mb-2 flex flex-col gap-2 text-center">
-            <h1 className="text-headline">Sign in to BRAIN</h1>
-            <p className="text-title text-ink-subtle">Use your WorldQuant BRAIN account.</p>
-          </div>
-
+      {saved ? (
+        !(verificationUrl && inquiry) && (
+          <p className="flex items-center gap-2 text-body text-ink-subtle">
+            <Spinner />
+            Signing in as {storedEmail} with the saved password…
+          </p>
+        )
+      ) : (
+        <>
           <Field
             label="Email"
             className={FIELD}
@@ -102,14 +159,14 @@ export function SignIn({ storedEmail }: { storedEmail: string | null }) {
             />
           </Field>
           <Field
-            label={<span id="brain-password-name">Password</span>}
+            label={<span id={`${id}-password-name`}>Password</span>}
             className={FIELD}
             error={missing?.field === 'password' && missing.message}
           >
             <div className="relative">
               <Input
-                id="brain-password"
-                aria-labelledby="brain-password-name"
+                id={`${id}-password`}
+                aria-labelledby={`${id}-password-name`}
                 type={shown ? 'text' : 'password'}
                 autoComplete="current-password"
                 placeholder={
@@ -127,7 +184,7 @@ export function SignIn({ storedEmail }: { storedEmail: string | null }) {
               <button
                 type="button"
                 aria-pressed={shown}
-                aria-controls="brain-password"
+                aria-controls={`${id}-password`}
                 disabled={signIn.isPending}
                 onClick={() => setShown((s) => !s)}
                 className="absolute inset-y-0 right-3 my-auto h-8 rounded-sm px-2 text-body text-ink-subtle transition-colors hover:bg-surface-2 hover:text-ink disabled:text-ink-disabled"
@@ -136,25 +193,31 @@ export function SignIn({ storedEmail }: { storedEmail: string | null }) {
               </button>
             </div>
           </Field>
+        </>
+      )}
 
-          {verificationUrl && inquiry ? (
-            <Verification url={verificationUrl} inquiry={inquiry} onVerified={done} />
-          ) : (
-            signIn.isError &&
-            !missing && <ErrorNotice error={signIn.error} title="Sign-in failed" />
-          )}
+      {verificationUrl && inquiry ? (
+        <Verification
+          url={verificationUrl}
+          inquiry={inquiry}
+          onVerified={done}
+          autoOpen={autoStart}
+        />
+      ) : (
+        signIn.isError && !missing && <ErrorNotice error={signIn.error} title="Sign-in failed" />
+      )}
 
-          <Button
-            type="submit"
-            variant="primary"
-            loading={signIn.isPending}
-            className="mt-1 h-11 text-title"
-          >
-            {signIn.isPending ? 'Signing in…' : 'Sign in'}
-          </Button>
-        </form>
-      </div>
-    </div>
+      {!saved && (
+        <Button
+          type="submit"
+          variant="primary"
+          loading={signIn.isPending}
+          className="mt-1 h-11 text-title"
+        >
+          {signIn.isPending ? 'Signing in…' : 'Sign in'}
+        </Button>
+      )}
+    </form>
   )
 }
 
@@ -162,10 +225,12 @@ export function Verification({
   url,
   inquiry,
   onVerified,
+  autoOpen,
 }: {
   url: string | null
   inquiry: string | null
   onVerified: () => void
+  autoOpen?: boolean | undefined
 }) {
   const [check, setCheck] = useState(url && inquiry ? { url, inquiry } : null)
   const [waiting, setWaiting] = useState(false)
@@ -219,18 +284,26 @@ export function Verification({
     onError: (error) => setProblem(errorMessage(error)),
   })
 
-  const open = () => {
+  const open = (quiet = false) => {
     if (!check) return
     setProblem(null)
     setWaiting(true)
     popup.current = window.open(check.url, 'brain-identity-check', 'width=520,height=760')
     if (!popup.current) {
       setWaiting(false)
-      setProblem(
-        'Your browser blocked the window. Allow pop-ups for this page, or open the check in a new tab.',
-      )
+      if (!quiet)
+        setProblem(
+          'Your browser blocked the window. Allow pop-ups for this page, or open the check in a new tab.',
+        )
     }
   }
+
+  const opened = useRef(false)
+  useEffect(() => {
+    if (!autoOpen || opened.current || !check) return
+    opened.current = true
+    open(true)
+  })
 
   if (!check) {
     return (
@@ -269,7 +342,7 @@ export function Verification({
         </p>
         {problem && <p className="text-status-warning">{problem}</p>}
         <div className="flex flex-wrap items-center gap-3">
-          <Button variant="primary" onClick={open} loading={waiting}>
+          <Button variant="primary" onClick={() => open()} loading={waiting}>
             <ShieldCheckIcon />
             {waiting ? 'Waiting for BRAIN…' : 'Verify identity'}
           </Button>

@@ -14,6 +14,7 @@ import { Tooltip } from '@/ui/overlay'
 import { useCommandMenu } from './command-menu'
 import { inDesktop, MOD, onMac, WindowControls } from './desktop'
 import { pausesOf } from './pause'
+import { ReloginButton } from './relogin'
 import { SidebarToggle } from './sidebar'
 
 export function Header() {
@@ -270,6 +271,7 @@ function Clocks() {
           {fmt.countdown(session)}
         </span>
       </Clock>
+      <ReloginButton session={session} />
       <Clock
         icon={<ZapIcon className="size-3.5 text-primary" aria-hidden />}
         label="Simulations Left Today"
