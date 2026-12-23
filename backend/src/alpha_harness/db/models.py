@@ -211,6 +211,8 @@ class SimulationRecord(Base):
 
     __table_args__ = (
         Index("ix_sim_active", "status", "created_at"),
+        Index("ix_sim_children", "parent_record_id", sqlite_where=parent_record_id.is_not(None)),
+        Index("ix_sim_queue", "status", "task", sqlite_where=status == SimStatus.QUEUED),
         Index("ix_sim_batch_key", "sim_type", "instrument_type", "region", "delay", "language"),
         Index("ix_sim_unexpanded", "is_batch", "children_expanded"),
         Index("ix_sim_finished", "status", "finished_at"),
@@ -251,6 +253,7 @@ class TaskQuota(Base):
     name: Mapped[str] = mapped_column(String(64), primary_key=True)
     max_slots: Mapped[int] = mapped_column(Integer, default=1)
     enabled: Mapped[bool] = mapped_column(default=True)
+    individual: Mapped[bool] = mapped_column(default=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime, default=utcnow, onupdate=utcnow)
 

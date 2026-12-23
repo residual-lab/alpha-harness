@@ -204,7 +204,7 @@ class CatalogSync:
                     finished_at=utcnow(),
                 )
             )
-            return int(result.rowcount or 0)  # pyright: ignore[reportAttributeAccessIssue]  # DML returns a CursorResult; stubs say Result
+            return int(result.rowcount or 0)  # ty: ignore[missing-attribute]  # DML returns a CursorResult; stubs say Result
 
     async def cancel(self, run_id: int) -> bool:
         event = self._cancels.get(run_id)
@@ -653,6 +653,7 @@ def _field_rows(raw: list[BulkField], target: SyncTarget, now: datetime) -> list
             json.dumps(item.themes) if item.themes else None,
             item.date_created,
             item.region_coverage,
+            item.underutilized,
             instrument,
             region,
             delay,
@@ -781,7 +782,7 @@ if __name__ == "__main__":
     from ..db.sqlite import Database as SqliteDatabase
     from ..tasks import TaskRegistry as Registry
 
-    SCOPE_ATTEMPTS = 1  # pyright: ignore[reportConstantRedefinition]
+    SCOPE_ATTEMPTS = 1
     MARKETS = [
         SyncTarget(INSTRUMENT_TYPE, "EUR", 1, "TOP2500"),
         STARTER,

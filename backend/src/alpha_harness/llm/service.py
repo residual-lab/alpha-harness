@@ -431,7 +431,7 @@ if __name__ == "__main__":
     from ..labs.power_pool import parse_alphas
     from ..tools import description, paste_reader
     from .chat import FIELD_PICK_SCHEMA
-    from .chat import _parse as read_picks  # pyright: ignore[reportPrivateUsage]
+    from .chat import _parse as read_picks
     from .registry import ModelInfo as Model
 
     def closed(node: Any) -> bool:

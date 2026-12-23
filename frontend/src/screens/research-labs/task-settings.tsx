@@ -32,25 +32,36 @@ const DECAYS = [0, 3, 5, 7, 10]
 const CORES = Array.from({ length: SIMULATION_SLOTS }, (_, i) => ({ value: i + 1, label: i + 1 }))
 
 export function CoresSetting({
+  label = 'Cores',
+  minimum = 1,
   value,
   onChange,
 }: {
+  label?: string
+  minimum?: number
   value: number
   onChange: (cores: number) => void
 }) {
   return (
-    <Fieldset legend="Cores">
-      <Segmented label="Cores" items={CORES} value={value} onChange={onChange} />
+    <Fieldset legend={label}>
+      <Segmented
+        label={label}
+        items={CORES.filter((item) => item.value >= minimum)}
+        value={value}
+        onChange={onChange}
+      />
     </Fieldset>
   )
 }
 
 export function SimulationsSetting({
+  label = 'Simulations',
   value,
   max,
   placeholder,
   onChange,
 }: {
+  label?: string
   value: number | null
   max: number
   placeholder?: string
@@ -59,7 +70,7 @@ export function SimulationsSetting({
   const over = value !== null && value > max
   return (
     <Field
-      label="Simulations"
+      label={label}
       error={over ? `A task takes at most ${fmt.int(max)} simulations.` : undefined}
     >
       <Input
@@ -240,6 +251,7 @@ function DatasetsSheet({
 
 export function SettingsPanel({
   draft,
+  operators,
   set,
   vector,
   chosenVector,
@@ -250,6 +262,7 @@ export function SettingsPanel({
   error,
 }: {
   draft: LabDraft
+  operators: ReactNode
   suggested?: number | null
   set: (change: Partial<LabDraft>) => void
   vector: string[]
@@ -309,6 +322,7 @@ export function SettingsPanel({
             onChange={(next) => set({ neutralizations: next })}
           />
         )}
+        {operators}
         <Disclosure summary="Advanced" defaultOpen={advanced}>
           <Field
             label="Decays"

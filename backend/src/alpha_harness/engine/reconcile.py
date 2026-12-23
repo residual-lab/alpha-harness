@@ -43,7 +43,7 @@ _EXPRESSION_KEYS = ("regular", "combo", "selection")
 def squash(code: Any) -> str | None:
     """An expression with whitespace collapsed, unwrapped from ``{"code": ...}`` if needed."""
     if isinstance(code, dict):
-        code = code.get("code")  # pyright: ignore[reportUnknownMemberType]
+        code = code.get("code")
     return " ".join(code.split()) if isinstance(code, str) else None
 
 

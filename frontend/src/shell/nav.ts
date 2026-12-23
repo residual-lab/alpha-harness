@@ -16,6 +16,7 @@ import {
 export const POOL_TABS = [
   { tab: 'stored', label: 'Stored' },
   { tab: 'submittable', label: 'Submittable' },
+  { tab: 'datasets', label: 'Datasets Used' },
 ] as const
 
 export const AI_TABS = [

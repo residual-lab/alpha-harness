@@ -19,6 +19,7 @@ import {
   Skeleton,
 } from '@/ui/kit'
 import { Sheet, SheetSteps } from '@/ui/overlay'
+import { DatasetSources } from './dataset-sources'
 import {
   AlphaActionsMenu,
   AstInspector,
@@ -117,6 +118,7 @@ function Body({ alphaId }: { alphaId: string }) {
   return (
     <div className="flex flex-col gap-4">
       <AstInspector expression={d.expression} />
+      <DatasetSources sources={d.datasets} />
       <div className="flex flex-wrap gap-2">
         <Button
           size="sm"

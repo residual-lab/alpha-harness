@@ -1,6 +1,7 @@
 import { Link, useParams } from '@tanstack/react-router'
 import { POOL_TABS } from '@/shell/nav'
 import { Empty, LINK, Page, PageHeader, Panel, TabBar, TabLink } from '@/ui/kit'
+import { DatasetsUsed } from './datasets'
 import { useDetailSheet } from './detail'
 import { Stored } from './stored'
 import { Submittable } from './submittable'
@@ -15,6 +16,8 @@ export function PoolScreen() {
       <Stored onOpen={detail.open} openId={detail.openId} />
     ) : tab === 'submittable' ? (
       <Submittable onOpen={detail.open} />
+    ) : tab === 'datasets' ? (
+      <DatasetsUsed onOpen={detail.open} />
     ) : (
       <Panel>
         <Empty title={`No tab called “${tab}”`}>

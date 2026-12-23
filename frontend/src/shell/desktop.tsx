@@ -5,7 +5,6 @@ import { toast } from 'sonner'
 import type { components } from '@/api/generated'
 import { errorMessage, http } from '@/api/http'
 import { cn } from '@/lib/cn'
-import { useRefetchOn } from '@/lib/ws'
 import { labTasks } from '@/screens/tasks/api'
 import { useUpdateStatus } from './update'
 
@@ -151,7 +150,6 @@ export async function notify(title: string, body: string) {
 
 export function DesktopNotifications() {
   const tasks = useQuery({ queryKey: ['lab-tasks'], queryFn: labTasks.list })
-  useRefetchOn('studies', ['lab-tasks'], 2_000, { exact: true })
   const update = useUpdateStatus()
 
   useEffect(() => {

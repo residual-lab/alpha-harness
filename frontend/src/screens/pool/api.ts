@@ -41,6 +41,9 @@ export type AlphaRow = Schemas['AlphaRow']
 export type AlphaPage = Schemas['AlphaPage']
 export type AlphaSettings = Schemas['AlphaSettings']
 export type AlphaDetail = Omit<Schemas['AlphaDetail'], 'checks'> & { checks: AlphaCheck[] }
+export type DatasetUse = Schemas['DatasetUse']
+export type DatasetSource = Schemas['DatasetSource']
+export type DatasetAlpha = Schemas['DatasetAlpha']
 export type AlphaPnl = Schemas['AlphaPnl']
 export type SubmittableAlpha = Omit<Schemas['SubmittableAlpha'], 'checks'> & {
   checks: AlphaCheck[]
@@ -74,7 +77,12 @@ export const alphaIdOf = (text: string) =>
 export const pool = {
   overview: () => http.get<VaultOverview>('/api/vault'),
   summary: () => http.get<Record<string, number>>('/api/alphas/summary'),
-  sync: () => http.post<Schemas['SyncStarted']>('/api/vault/sync'),
+  sync: () => http.post<Schemas['JobStarted']>('/api/vault/sync'),
+  datasets: () => http.post<Schemas['DatasetUsage']>('/api/vault/datasets'),
+  datasetAlphas: (datasetId: string, offset: number, limit: number) =>
+    http.get<DatasetAlpha[]>(
+      `/api/vault/datasets/alphas${qs({ dataset_id: datasetId, offset, limit })}`,
+    ),
   query: (body: AlphaPageRequest) => http.post<AlphaPage>('/api/vault/alphas/query', body),
   group: (body: AlphaPageRequest) =>
     http.post<Schemas['AlphaGroup']>('/api/vault/alphas/group', body),

@@ -14,6 +14,20 @@ type AddedTask = components['schemas']['AddedTask']
 class NotStarted extends Error {}
 
 export function useAddTask(add: () => Promise<AddedTask>) {
+  return useAddTasks(async (run) => {
+    const task = await add()
+    if (run) {
+      try {
+        await labTasks.run(task.id)
+      } catch (error) {
+        throw new NotStarted(errorMessage(error))
+      }
+    }
+    return [task]
+  })
+}
+
+export function useAddTasks(add: (run: boolean) => Promise<AddedTask[]>) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const openTasks = { label: 'Open Tasks', onClick: () => void navigate({ to: '/tasks' }) }
@@ -22,19 +36,18 @@ export function useAddTask(add: () => Promise<AddedTask>) {
     void queryClient.invalidateQueries({ queryKey: ['today'] })
   }
   return useMutation({
-    mutationFn: async (run: boolean) => {
-      const task = await add()
-      if (run) {
-        try {
-          await labTasks.run(task.id)
-        } catch (error) {
-          throw new NotStarted(errorMessage(error))
-        }
-      }
-      return task
-    },
-    onSuccess: (_task, run) => {
+    mutationFn: add,
+    onSuccess: (tasks, run) => {
       refresh()
+      if (tasks.length > 1) {
+        toast.success(run ? `${tasks.length} tasks queued` : `Added ${tasks.length} tasks`, {
+          description: run
+            ? 'Each template starts as soon as its cores are free. Follow the results in Tasks.'
+            : 'Start the templates from Tasks when you’re ready.',
+          action: openTasks,
+        })
+        return
+      }
       toast.success(run ? 'Task Started' : 'Added to Tasks', {
         description: run
           ? 'It runs as soon as its cores are free. Follow it in Tasks.'
@@ -61,11 +74,13 @@ export function AddTaskButtons({
   disabled,
   blocked,
   describedBy,
+  multiple = false,
 }: {
   add: ReturnType<typeof useAddTask>
   disabled: boolean
   blocked?: string | null | undefined
   describedBy?: string | undefined
+  multiple?: boolean
 }) {
   const running = add.isPending && add.variables
   const adding = add.isPending && !add.variables
@@ -79,7 +94,13 @@ export function AddTaskButtons({
           {why}
         </span>
       )}
-      <Tooltip content="Saves it to Tasks without starting it. Run it from there when you're ready.">
+      <Tooltip
+        content={
+          multiple
+            ? 'Save one task per template without starting them.'
+            : "Saves it to Tasks without starting it. Run it from there when you're ready."
+        }
+      >
         <Button
           disabled={disabled || running}
           loading={adding}
@@ -90,7 +111,13 @@ export function AddTaskButtons({
           Add to Tasks
         </Button>
       </Tooltip>
-      <Tooltip content="Adds it to Tasks and starts it as soon as its cores are free.">
+      <Tooltip
+        content={
+          multiple
+            ? 'Start each template as soon as its cores are free.'
+            : 'Adds it to Tasks and starts it as soon as its cores are free.'
+        }
+      >
         <Button
           variant="primary"
           disabled={disabled || adding}
@@ -99,7 +126,7 @@ export function AddTaskButtons({
           onClick={() => add.mutate(true)}
         >
           <PlayIcon />
-          Run Now
+          {multiple ? 'Run Templates' : 'Run Now'}
         </Button>
       </Tooltip>
     </div>

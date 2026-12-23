@@ -155,8 +155,7 @@ class Authenticator:
         """Close a completed identity verification: ``POST /authentication/persona``.
 
         A POST back to the 401's ``Location``: the inquiry as a query parameter, no body and
-        no captcha. ``None`` means the platform did not accept it and the caller should fall
-        back to a full sign-in.
+        no captcha. ``None`` means the platform did not give a conclusive answer.
         """
         try:
             r = await self.endpoints.client.request(
@@ -170,12 +169,16 @@ class Authenticator:
         except BrainError as exc:
             if exc.detail == INQUIRY_INCOMPLETE_DETAIL:
                 log.info("brain.auth.verification_unfinished", inquiry=inquiry)
+                url = persona_url(self.endpoints.client.base_url, inquiry)
+                self.endpoints.client.connection.move(
+                    Link.VERIFYING, "BRAIN needs to verify your identity.", url=url, inquiry=inquiry
+                )
                 return _verification_pending(
                     inquiry,
-                    persona_url(self.endpoints.client.base_url, inquiry),
+                    url,
                     detail=(
                         "BRAIN has not recorded this identity check as finished. Complete it "
-                        "at the verification link, then sign in here again."
+                        "at the verification link."
                     ),
                 )
             log.warning(
@@ -185,14 +188,13 @@ class Authenticator:
                 detail=exc.detail,
                 body=exc.body,
             )
-            if exc.status == 410:
-                self.endpoints.client.connection.move(
-                    Link.VERIFYING_EXPIRED, "The identity check expired before it was finished."
-                )
+            if exc.status in (400, 401, 403, 404, 410):
+                detail = "This identity check is no longer available. Start a new one."
+                self.endpoints.client.connection.move(Link.VERIFYING_EXPIRED, detail)
                 return SessionInfo(
                     authenticated=False,
                     verification_expired=True,
-                    detail="This identity check expired before it was finished. Start a new one.",
+                    detail=detail,
                 )
             return None
         state = AuthState.model_validate(r.body or {})
@@ -218,11 +220,7 @@ def _verification_pending(inquiry: str, url: str, detail: str | None = None) -> 
         authenticated=False,
         verification_url=url,
         inquiry=inquiry,
-        detail=detail
-        or (
-            "BRAIN requires identity verification. Complete it on the BRAIN website, "
-            "then sign in here again."
-        ),
+        detail=detail or "BRAIN requires identity verification. Complete it on the BRAIN website.",
     )
 
 

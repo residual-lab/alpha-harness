@@ -745,15 +745,18 @@ fn copy_to_log(
     }
 }
 
-fn open(app: &AppHandle, url: Url) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.navigate(url);
-    }
+fn open(app: &AppHandle, url: Url) -> Result<(), String> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or("main window unavailable")?;
+    window.navigate(url).map_err(|error| error.to_string())
 }
 
 fn show_splash(app: &AppHandle) {
-    if let Some(url) = SPLASH.get() {
-        open(app, url.clone());
+    if let Some(url) = SPLASH.get()
+        && let Err(error) = open(app, url.clone())
+    {
+        note(&format!("could not show the startup screen: {error}"));
     }
 }
 
@@ -761,11 +764,9 @@ pub fn remember_splash(url: Url) {
     let _ = SPLASH.set(url);
 }
 
-fn navigate(app: &AppHandle, port: u16) {
-    match Url::parse(&format!("http://127.0.0.1:{port}")) {
-        Ok(url) => open(app, url),
-        Err(error) => note(&format!("could not open the app: {error}")),
-    }
+fn navigate(app: &AppHandle, port: u16) -> Result<(), String> {
+    let url = Url::parse(&format!("http://127.0.0.1:{port}")).map_err(|error| error.to_string())?;
+    open(app, url)
 }
 
 fn served_at(body: &Map<String, Value>) -> Option<(String, u16)> {
@@ -837,25 +838,41 @@ fn start(app: &AppHandle, slot: &str) -> i32 {
         exit();
         let _ = exited.send(());
     });
-    let mut navigated = false;
+    let mut wait = POLL;
+    let mut ready = false;
     let mut told_slow = false;
     let began = Instant::now();
     let _ = app.emit("startup-slow", "");
-    while let Err(RecvTimeoutError::Timeout) =
-        events.recv_timeout(if navigated { Duration::MAX } else { POLL })
-    {
-        if !navigated && !told_slow && began.elapsed() >= SLOW_START {
+    while let Err(RecvTimeoutError::Timeout) = events.recv_timeout(wait) {
+        if !ready && !told_slow && began.elapsed() >= SLOW_START {
             let _ = app.emit("startup-slow", SLOW_START_TEXT);
             told_slow = true;
         }
         if !QUITTING.load(Ordering::SeqCst)
             && let Some((version, port)) = served_at(&read_json(&served))
         {
-            if Some(version) == slot_version(slot) {
+            if !ready && Some(version) == slot_version(slot) {
                 prove(slot);
             }
-            navigate(app, port);
-            navigated = true;
+            if !ready {
+                let _ = app.emit("startup-slow", "");
+            }
+            match navigate(app, port) {
+                Ok(()) => wait = Duration::MAX,
+                Err(error) => {
+                    if !ready {
+                        note(&format!("could not open the app: {error}"));
+                        status(
+                            app,
+                            &format!(
+                                "Retrying the app window. You can also open http://127.0.0.1:{port} in your browser."
+                            ),
+                        );
+                    }
+                    wait = Duration::from_secs(3);
+                }
+            }
+            ready = true;
         }
     }
     let _ = app.emit("startup-slow", "");

@@ -33,6 +33,7 @@ from ..labs.refusals import REFUSED
 from ..tasks import spawn
 from . import reconcile
 from .lifecycle import (
+    LOST,
     SIMULATION_COST,
     Outcome,
     SubmissionFailed,
@@ -40,9 +41,12 @@ from .lifecycle import (
     describe_fields,
     extract_simulation_id,
     finish,
+    isolate_batch,
     read_outcome,
     record_launch,
+    resource_failure,
     serialise,
+    service_failure,
     transition,
 )
 
@@ -57,14 +61,12 @@ log = structlog.get_logger(__name__)
 
 TICK_SECONDS = 1.0
 DEFAULT_POLL_SECONDS = 3.0
+SERVICE_FAILURES = 10
+SERVICE_WAIT_SECONDS, SERVICE_WAIT_MAX = 60.0, 300.0
 PENDING_GRACE_SECONDS = 120.0
 SWEEP_SECONDS = 60.0
 ERROR_RETRY_SECONDS, ERROR_RETRY_MAX = 15.0, 240.0
 LOST_AFTER_SECONDS = 30 * 60
-LOST = (
-    "BRAIN answered every read of this simulation with a server error for 30 minutes while "
-    "answering everything else, so it is no longer waited on."
-)
 STALLED_AFTER_SECONDS = 3 * 60 * 60
 STALLED = (
     "BRAIN showed no progress on this simulation for 3 hours, so it was cancelled and its "
@@ -99,6 +101,9 @@ class SimulationTracker:
         self._errors: dict[str, int] = {}
         self._progress_since: dict[str, tuple[float | None, float]] = {}
         self.sending: set[int] = set()
+        self.service_retry_at = 0.0
+        self._service_failures = 0
+        self._service_wait = SERVICE_WAIT_SECONDS
         self._last_sweep = time.monotonic()
         self._reconcile: asyncio.Task[dict[str, int] | None] | None = None
 
@@ -505,7 +510,25 @@ class SimulationTracker:
                 self._next_poll[platform_id] = now + 10.0
             case "fanout" | "gone" | "finished":
                 self._forget(platform_id)
+                if outcome.kind != "fanout":
+                    self._record_result(outcome)
         return outcome, body
+
+    def _record_result(self, outcome: Outcome) -> None:
+        """Slow new submissions during a BRAIN outage while continuing to read results."""
+        if outcome.alpha_id:
+            self._service_failures = 0
+            self._service_wait = SERVICE_WAIT_SECONDS
+            self.service_retry_at = 0.0
+        elif service_failure(outcome.status, outcome.message):
+            self._service_failures += 1
+            if self._service_failures >= SERVICE_FAILURES and time.time() >= self.service_retry_at:
+                self.service_retry_at = time.time() + self._service_wait
+                log.warning("sim.service_unavailable", retry_seconds=self._service_wait)
+                self._service_wait = min(self._service_wait * 2, SERVICE_WAIT_MAX)
+                self._service_failures = 0
+        else:
+            self._service_failures = 0
 
     def _forget(self, platform_id: str) -> None:
         """Drop what is kept about a simulation that will not be read again."""
@@ -559,9 +582,12 @@ class SimulationTracker:
                 child_ids=list(outcome.children),
                 is_batch=True,
                 platform_status=str(outcome.platform_status) if outcome.platform_status else None,
+                message=outcome.message,
                 progress=1.0,
                 **finished,
             )
+            if won and resource_failure(outcome.message):
+                await isolate_batch(session, record.id)
         log.info("sim.fanned_out", record_id=record.id, children=len(outcome.children))
         return bool(won)
 

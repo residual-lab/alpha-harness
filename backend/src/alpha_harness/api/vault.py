@@ -1,17 +1,17 @@
 """The alpha vault: every alpha you have run, its checks, and its daily returns."""
 
 import itertools
-from datetime import date, timedelta
+from datetime import date
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
-from ..brain.filters import AlphaQuery
 from ..brain.platform import INSTRUMENT_TYPE, PLATFORM_ALPHA_URL
 from ..schemas import Out
 from ..tools import portfolio
 from ..vault import yields
+from ..vault.datasets import DatasetAlpha, DatasetSource, DatasetUsage
 from ..vault.yields import checks_of
 from .deps import State, refuse
 
@@ -146,13 +146,9 @@ class AlphaPage(Out):
     results: list[AlphaRow]
 
 
-class SyncStarted(Out):
-    task_id: str
-    since: str | None
-
-
 class AlphaDetail(Out):
     alpha_id: str
+    datasets: list[DatasetSource]
     expression: str | None
     settings: AlphaSettings
     sharpe: float | None
@@ -344,24 +340,28 @@ async def after_cost(body: AfterCostRequest, state: State) -> AfterCost:
 
 
 @router.post("/sync")
-async def sync_alphas(state: State) -> SyncStarted:
-    """Bring the stored alphas up to date with BRAIN.
-
-    Incremental once the store holds as many alphas as BRAIN reports — only alphas newer
-    than the newest stored, with a day of overlap because the platform's date filter works
-    in whole days. Otherwise everything is listed, which also finishes an interrupted sync.
-    The listing only: metrics, but no daily PnL and no submission checks.
-    """
-    remote = await state.endpoints.list_alphas(AlphaQuery(limit=1, hidden=None))
-    stored = await state.alphas.stored_count()
-    latest = await state.alphas.latest_created()
-    complete = latest is not None and stored >= int(remote["count"])
-    since = latest - timedelta(days=1) if complete and latest else None
+async def sync_alphas(state: State) -> JobStarted:
+    """Start or resume the Alpha listing in the background."""
     try:
-        task_id = await state.backfill.start(since=since)
+        task_id = await state.backfill.start(user_id=state.auth.session.user_id)
     except RuntimeError as exc:
         raise refuse(409, "already_running", str(exc)) from exc
-    return SyncStarted(task_id=task_id, since=since.isoformat() if since else None)
+    return JobStarted(task_id=task_id)
+
+
+@router.post("/datasets")
+async def datasets_used(state: State) -> DatasetUsage:
+    return await state.alphas.datasets.usage()
+
+
+@router.get("/datasets/alphas")
+async def dataset_alphas(
+    state: State,
+    dataset_id: str,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[DatasetAlpha]:
+    return await state.alphas.datasets.alphas(dataset_id, limit, offset)
 
 
 @router.get("/alphas/{alpha_id}/detail")
@@ -376,6 +376,13 @@ async def alpha_detail(alpha_id: str, state: State) -> AlphaDetail:
     return AlphaDetail.model_validate(
         {
             "alphaId": alpha_id,
+            "datasets": await state.alphas.datasets.sources(
+                row.get("expression") if row.get("sim_type") != "SUPER" else None,
+                instrument_type=row.get("instrument_type"),
+                region=row.get("region"),
+                delay=row.get("delay"),
+                universe=row.get("universe"),
+            ),
             "expression": row.get("expression"),
             "sharpe": row.get("sharpe"),
             "settings": {

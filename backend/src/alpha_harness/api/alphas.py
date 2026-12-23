@@ -25,9 +25,11 @@ from ..db.models import BrainCache, Study, utcnow
 from ..labs.fastexpr import ParseError, data_fields, negated, parse, render
 from ..labs.launch import AddedTask, add_study
 from ..labs.params import PASTE_ALPHAS, PasteParams
+from ..labs.scheduler import minimum_cores
 from ..llm.prompts import POWER_POOL_DESCRIPTION
 from ..schemas import Out
 from ..tools import description, paste_alphas, settings_sampler
+from ..vault.datasets import DatasetSource
 from ..vault.yields import checks_of
 from .deps import State, refuse
 
@@ -59,6 +61,7 @@ class AlphaClassification(Out):
 
 class AlphaInfo(Out):
     alpha_id: str
+    datasets: list[DatasetSource]
     type: str | None
     author: str | None
     code: str | None
@@ -198,6 +201,13 @@ async def _info(state: State, alpha_id: str, body: dict[str, Any]) -> AlphaInfo:
         periods["is"]["checks"] = await _is_checks(state, alpha_id, simulated)
     return AlphaInfo(
         alpha_id=alpha_id,
+        datasets=await state.alphas.datasets.sources(
+            code if isinstance(code, str) else None,
+            instrument_type=settings.get("instrumentType"),
+            region=settings.get("region"),
+            delay=settings.get("delay"),
+            universe=settings.get("universe"),
+        ),
         type=body.get("type"),
         author=body.get("author"),
         code=code if isinstance(code, str) else None,
@@ -378,7 +388,12 @@ async def flip_sign(alpha_id: str, state: State) -> AddedTask:
         state,
         now=utcnow(),
         sampler=PASTE_ALPHAS,
-        params=PasteParams(region=request.settings.region, delay=request.settings.delay, markets=1),
+        params=PasteParams(
+            region=request.settings.region,
+            delay=request.settings.delay,
+            markets=1,
+            cores=minimum_cores(request.settings.region),
+        ),
         simulations=1,
         batch_size=MULTI_SIMULATION_SIZE,
         template_source=flipped,

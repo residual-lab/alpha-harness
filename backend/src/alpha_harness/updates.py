@@ -73,8 +73,8 @@ ERROR_FILE = "update-error.json"
 SERVED_FILE = "served.json"
 CHECK_FILE = "update-check.json"
 
-check_hours = 1
-auto_install = True
+check_hours: int = 1
+auto_install: bool = True
 FORCE_GAP_SECONDS = 60.0
 STARTUP_DELAY_SECONDS = (5.0, 30.0)
 WATCH_SECONDS = 60.0

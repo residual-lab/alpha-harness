@@ -220,7 +220,7 @@ if __name__ == "__main__":
                 attempts["n"] += 1
                 if attempts["n"] <= limit:
                     exc = PermissionError(13, "in use")
-                    exc.winerror = SHARING_VIOLATION  # pyright: ignore[reportAttributeAccessIssue]
+                    exc.winerror = SHARING_VIOLATION  # ty: ignore[missing-attribute]
                     raise exc
                 return real_read(self)
 

@@ -1,6 +1,6 @@
 import { keepPreviousData, skipToken, useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { CopyIcon, MaximizeIcon, MinimizeIcon, SparklesIcon } from 'lucide-react'
+import { CopyIcon, LeafIcon, MaximizeIcon, MinimizeIcon, SparklesIcon } from 'lucide-react'
 import { type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
@@ -35,14 +35,13 @@ import { Select, Sheet, SheetSteps } from '@/ui/overlay'
 import { useMediaQuery } from '@/ui/panels'
 import { type Column, DataTable, Pager, type Sort } from '@/ui/table'
 import { AvailabilityFilters } from './availability'
-import { datasetNames } from './dataset-tree'
+import { parseThemes } from './dataset-tree'
 import {
   describeFilter,
   endDatasetPick,
   type FieldFilterState,
   isActive,
   multiplier,
-  parseThemes,
   RELEVANCE,
   STAT,
   sortRows,
@@ -115,7 +114,16 @@ const COLUMNS: Column<DataFieldRow>[] = [
     header: 'Field',
     width: 'minmax(100px,1.5fr)',
     sortable: true,
-    cell: (r) => <Text value={r.field_id} mono className="text-ink" />,
+    cell: (r) => (
+      <span className="flex min-w-0 items-center gap-1">
+        {r.underutilized && (
+          <span title="Underutilized" className="shrink-0 text-pnl-positive-text">
+            <LeafIcon className="size-3.5" aria-label="Underutilized" />
+          </span>
+        )}
+        <Text value={r.field_id} mono className="text-ink" />
+      </span>
+    ),
   },
   {
     key: 'description',
@@ -276,13 +284,14 @@ export function FieldsTab({ scope }: { scope: Scope }) {
   const copy = useMutation({
     mutationFn: () =>
       copyText(
-        () => catalog.outline(scope, { field_ids: [...picked] }),
+        () =>
+          catalog.outline(scope, { field_ids: [...picked], underutilized: !!filter.underutilized }),
         (outline) => outline.text,
       ),
     onSuccess: (outline) =>
       toast.success(`Copied ${fmt.int(picked.size - outline.missing.length)} Data Fields`, {
         description: outline.missing.length
-          ? `Not in this market, so left out: ${outline.missing.join(', ')}`
+          ? `Outside this market or filter, so left out: ${outline.missing.join(', ')}`
           : 'Grouped by Category, Subcategory and Dataset, ready to paste into any LLM.',
       }),
     onError: (e) => toast.error('Could not copy the Data Fields', { description: errorMessage(e) }),
@@ -423,8 +432,8 @@ function PickBar({ matching }: { matching: number | undefined }) {
         <Metric boxed size="sm" label="Matching Fields" value={fmt.int(count ? matching : null)} />
       )}
       <span className="min-w-0 flex-1 text-body-compact text-pretty text-ink-subtle">
-        Tick whole categories, subcategories or datasets in More Filters, or single fields in the
-        table: with fields ticked, the lab uses only those.
+        Choose categories, themes or datasets in More Filters. If you tick individual fields in the
+        table, the lab uses only those fields.
       </span>
       <Button variant="ghost" onClick={() => back(false)}>
         Cancel
@@ -454,7 +463,6 @@ function FieldFilters({ scope }: { scope: Scope }) {
     queryKey: ['catalog', 'datasets', scope, ''],
     queryFn: () => catalog.datasets(scope),
   })
-  const names = useMemo(() => datasetNames(datasets.data ?? []), [datasets.data])
   const categoryNames = useMemo(
     () => new Map((tree.data?.categories ?? []).map((c) => [c.id, c.name ?? c.id])),
     [tree.data],
@@ -580,11 +588,15 @@ function FieldFilters({ scope }: { scope: Scope }) {
           Reset filters
         </Button>
       </div>
-      <AvailabilityFilters scope={scope} counts={facets.data?.availability} />
+      <AvailabilityFilters
+        scope={scope}
+        counts={facets.data?.availability}
+        market={tree.data?.availability}
+      />
       {facets.isError && <ErrorNotice error={facets.error} title="Could not load filter choices" />}
       {stats.isError && <ErrorNotice error={stats.error} title="Could not load field statistics" />}
       {datasets.isError && (
-        <ErrorNotice error={datasets.error} title="Could not load dataset names" />
+        <ErrorNotice error={datasets.error} title="Could not load dataset names and themes" />
       )}
       {tree.isError && (
         <ErrorNotice
@@ -615,8 +627,9 @@ function FieldFilters({ scope }: { scope: Scope }) {
                 <DatasetTree
                   scope={scope}
                   source={tree.data}
-                  counts={facets.data}
-                  names={names}
+                  counts={facets.isPlaceholderData ? undefined : facets.data}
+                  underutilized={!!filter.underutilized}
+                  datasets={datasets.data}
                   value={datasetIds}
                   onChange={setDatasetIds}
                 />
@@ -857,6 +870,10 @@ function MonthRange({
   )
 }
 
+function utilization(tag: boolean | null) {
+  return tag == null ? 'Unknown' : tag ? 'Yes' : 'No'
+}
+
 const AVAILABILITY_COLUMNS: Column<FieldAvailabilityRow>[] = [
   {
     key: 'region',
@@ -885,11 +902,17 @@ const AVAILABILITY_COLUMNS: Column<FieldAvailabilityRow>[] = [
   },
   {
     key: 'alpha_count',
-    header: 'Alpha Count',
-    width: '112px',
+    header: 'Alphas',
+    width: '80px',
     align: 'right',
     sortable: true,
     cell: (r) => fmt.int(r.alpha_count),
+  },
+  {
+    key: 'underutilized',
+    header: 'Underutilized',
+    width: '108px',
+    cell: (r) => utilization(r.underutilized),
   },
 ]
 
@@ -925,7 +948,7 @@ function FieldSheet({
     [availability.data, availabilitySort],
   )
   const d = detail.data
-  const themes = parseThemes(d?.themes ?? null)
+  const themes = parseThemes(d?.themes ?? null).map((theme) => theme.name)
   const picking = useDatasetPick((s) => s.active)
   const [chosen, choose] = useDatasetChoice()
   const dataset = d?.dataset_id
@@ -967,6 +990,7 @@ function FieldSheet({
                 ['Type', d.field_type ?? DASH],
                 ['Instrument Coverage', fmt.pct(d.coverage)],
                 ['Date Coverage', fmt.pct(d.date_coverage)],
+                ['Underutilized', utilization(d.underutilized)],
                 ['Alpha Count', fmt.int(d.alpha_count)],
                 ['User Count', fmt.int(d.user_count)],
                 ['Pyramid Theme Multiplier', multiplier(d.pyramid_multiplier)],

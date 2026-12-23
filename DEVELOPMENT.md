@@ -7,7 +7,7 @@ Commands for working on Alpha Harness. Run them from the repository root unless 
 ```bash
 cd backend && uv sync          # Python 3.14 and every backend dependency
 cd ../frontend && pnpm install # frontend dependencies
-lefthook install               # git hooks (pre-commit: ruff, biome, pyrefly)
+lefthook install               # git hooks (pre-commit: ruff, biome, ty)
 ```
 
 You also need [`rustup`](https://rustup.rs). `lefthook run check` rebuilds the FastExpr wasm to prove the committed copy is fresh, and the desktop app is Rust.
@@ -32,7 +32,7 @@ cd backend && uvx -c dist/constraints.txt --from dist/alpha_harness-*.whl alpha-
 | Command                 | What it does                                                    |
 | ----------------------- | --------------------------------------------------------------- |
 | `lefthook run format`   | Fixes and formats everything, and regenerates `frontend/src/api/generated.ts` |
-| `lefthook run check`    | Lint, types (pyrefly, basedpyright, tsc), API contract, wasm, DESIGN.md |
+| `lefthook run check`    | Lint, types (ty, tsc), API contract, wasm, DESIGN.md |
 | `lefthook run build`    | Vite build + `backend/dist/constraints.txt`                     |
 | `lefthook run gate`     | check → build. **Run this before tagging a release.**    |
 

@@ -82,7 +82,7 @@ MUTATION_RATE = 0.05
 PATIENCE = 1_000
 MAX_EXAMINED = 200
 STALLED = "Stopped early: no new best Train Fitness in the last 1,000 simulations."
-NOT_SWAPPED = frozenset({"ts_step"})
+NOT_SWAPPED = frozenset({"days_from_last_change", "hump", "ts_step"})
 NOT_SWAPPED_CATEGORIES = frozenset({"Vector", "Special", "Reduce"})
 
 

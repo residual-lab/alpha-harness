@@ -17,11 +17,13 @@ import msgspec
 import structlog
 from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import case, func, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from ..brain.errors import BrainError, BrainRateLimited
 from ..brain.platform import (
+    MULTI_SIMULATION_SIZE,
     POWER_POOL_CORRELATION_CEILING,
     POWER_POOL_ESCAPE,
     REGION_AGNOSTIC_REGION,
@@ -34,18 +36,20 @@ from ..db.models import (
     SimulationRecord,
     Study,
     StudyStatus,
+    TaskQuota,
     Trial,
     TrialState,
     utcnow,
 )
 from ..db.sqlite import loads
-from ..engine.slots import POSITIONAL_NOTE
+from ..engine.lifecycle import SLOT_COST, resource_failure, simulation_error
 from ..labs import scheduler, search
 from ..labs.objectives import FAILURE, OBJECTIVES, StudyNotFoundError
 from ..labs.params import (
     CORRELATION_BREAKER,
     FIELDS_SAMPLER,
     LLM_REMIX_LAB,
+    SEARCH_SAMPLER,
     SETTINGS_SAMPLER,
     SUPER_LAB,
     TASK_SAMPLERS,
@@ -55,7 +59,7 @@ from ..labs.params import (
 from ..labs.study import ranked
 from ..schemas import Out
 from ..tasks import Task
-from ..tools import power_pool
+from ..tools import fields_sampler, power_pool
 from ..vault.yields import checks_of, clean, gating_results, is_submitted
 from .deps import State, refuse
 
@@ -87,7 +91,7 @@ MAX_REASONS = 3
 
 
 def _reason(message: str | None) -> str:
-    return (message or "").replace(POSITIONAL_NOTE, "").strip() or "BRAIN gave no reason."
+    return simulation_error(message) or "BRAIN gave no reason."
 
 
 class LabTask(Out):
@@ -126,6 +130,7 @@ class LabTask(Out):
     queued: int
     running: int
     failed: int
+    resource_retries: int
     failures: list[Failure]
     best: float | None
     objective_label: str
@@ -260,14 +265,14 @@ async def _progress(state: Any, rows: list[Study]) -> dict[int, dict[str, Any]]:
     slow the list down with every day the task runs. A settled task is counted once.
     """
     out: dict[int, dict[str, Any]] = {}
-    ids: list[int] = []
+    ids: set[int] = set()
     for row in rows:
         kept = _SETTLED_PROGRESS.get(row.id)
         if kept is not None and kept[0] == _settled_key(row):
             out[row.id] = kept[1]
         else:
             out[row.id] = {"states": {}, "free": 0, "fullRuns": 0, "best": None, "failures": {}}
-            ids.append(row.id)
+            ids.add(row.id)
     if not ids:
         return out
     value = Trial.score
@@ -310,6 +315,33 @@ async def _progress(state: Any, rows: list[Study]) -> dict[int, dict[str, Any]]:
         for study_id, message, n in failures.all():
             found = out[study_id]["failures"]
             found[_reason(message)] = found.get(_reason(message), 0) + int(n)
+        for row in rows:
+            if (
+                row.id in ids
+                and row.sampler == FIELDS_SAMPLER
+                and row.status == StudyStatus.FAILED
+                and any(map(resource_failure, out[row.id]["failures"]))
+            ):
+                out[row.id]["retries"] = len(await fields_sampler.resource_retries(session, row))
+        running = {r.task: r.id for r in rows if r.status == StudyStatus.RUNNING}
+        if running:
+            for task in await session.scalars(
+                select(TaskQuota.name).where(
+                    TaskQuota.name.in_(running), TaskQuota.individual.is_(True)
+                )
+            ):
+                out[running[task]]["individual"] = True
+        if running and not state.engine.lend_idle_cores:
+            queued = await session.execute(
+                select(SimulationRecord.task, func.min(SLOT_COST))
+                .where(
+                    SimulationRecord.task.in_(running),
+                    SimulationRecord.status == SimStatus.QUEUED,
+                )
+                .group_by(SimulationRecord.task)
+            )
+            for task, cost in queued:
+                out[running[task]]["minimum"] = cost
     for row in rows:
         states = out.get(row.id, {}).get("states", {})
         out_on_brain = states.get(TrialState.QUEUED, 0) + states.get(TrialState.RUNNING, 0)
@@ -333,14 +365,13 @@ def _fields(space: Any) -> int:
     return sum(len(v.get("fields") or {}) for v in variables if isinstance(v, dict))
 
 
-def _setup(row: Study) -> dict[str, Any]:
+def _setup(sampler: str, source: str, params: dict[str, Any]) -> dict[str, Any]:
     """What a task's entry reads from its parameters and source."""
-    params = row.sampler_params or {}
     space = params.get("space")
     searched = space.get("decays") if isinstance(space, dict) else None
     decays = params.get("decays") or (searched if searched and len(searched) > 1 else [])
     return {
-        "template": row.template_source if row.sampler == TEMPLATE_SAMPLER else None,
+        "template": source if sampler == TEMPLATE_SAMPLER else None,
         "stopping": bool(params.get("stopping")),
         "region": params.get("region"),
         "delay": params.get("delay"),
@@ -357,8 +388,8 @@ def _setup(row: Study) -> dict[str, Any]:
         "truncationAgent": bool(params.get("truncationAgent")),
         "nanHandling": params.get("nanHandling"),
         "testPeriod": params.get("testPeriod"),
-        "expression": row.template_source if row.sampler in ONE_EXPRESSION else None,
-        "cores": scheduler.cores_of(row),
+        "expression": source if sampler in ONE_EXPRESSION else None,
+        "cores": params.get("cores") or 1,
         "datasetIds": params.get("datasetIds") or [],
         "fields": _fields(params.get("space")),
         "llmModels": (params.get("llm") or {}).get("byModel") or {},
@@ -373,10 +404,31 @@ _SETUPS: dict[int, tuple[Any, dict[str, Any]]] = {}
 async def _setups(state: Any, rows: list[Study]) -> dict[int, dict[str, Any]]:
     """Each of ``rows``' :func:`_setup`. A task deleted since they were read may be missing."""
     changed = [r.id for r in rows if r.id not in _SETUPS or _SETUPS[r.id][0] != r.updated_at]
+    if not changed:
+        return {r.id: _SETUPS[r.id][1] for r in rows}
+    source = case(
+        (Study.sampler.in_(ONE_EXPRESSION | {TEMPLATE_SAMPLER}), Study.template_source),
+        else_="",
+    )
+
+    def decode(batch: list[Any]) -> dict[int, tuple[Any, dict[str, Any]]]:
+        return {
+            task_id: (updated, _setup(sampler, text, loads(raw) or {}))
+            for task_id, updated, sampler, text, raw in batch
+        }
+
     async with state.db.session() as session:
-        for chunk in itertools.batched(changed, TRIAL_CHUNK, strict=False):
-            for row in await session.scalars(select(Study).where(Study.id.in_(chunk))):
-                _SETUPS[row.id] = (row.updated_at, _setup(row))
+        for chunk in itertools.batched(changed, 32, strict=False):
+            batch = await session.execute(
+                select(
+                    Study.id,
+                    Study.updated_at,
+                    Study.sampler,
+                    source,
+                    scheduler.raw_json(Study.sampler_params),
+                ).where(Study.id.in_(chunk))
+            )
+            _SETUPS.update(await asyncio.to_thread(decode, list(batch)))
     return {r.id: _SETUPS[r.id][1] for r in rows if r.id in _SETUPS}
 
 
@@ -386,8 +438,31 @@ def _task(row: Study, progress: dict[str, Any], setup: dict[str, Any] | None = N
     told = states.get(TrialState.COMPLETE, 0) + states.get(TrialState.FAIL, 0)
     template = row.sampler == TEMPLATE_SAMPLER
     objective = OBJECTIVES.get((row.objectives or ["sharpe"])[0], OBJECTIVES["sharpe"])
+    if setup is None:
+        setup = _setup(row.sampler, row.template_source, row.sampler_params or {})
+    message = row.message
+    retries = progress.get("retries", 0)
+    if progress.get("individual") and not message:
+        message = (
+            "BRAIN reported excessive resource use in a batch. "
+            "This task is sending the remaining simulations individually."
+        )
+    if row.status == StudyStatus.FAILED and any(map(resource_failure, progress["failures"])):
+        if retries:
+            message = (
+                f"BRAIN reported excessive resource use. Retry up to {retries} simulations "
+                "individually within the remaining task target."
+            )
+        elif message and message.startswith("None of its"):
+            message = (
+                "No Alpha scored. BRAIN reported excessive resource use. "
+                "Try a simpler expression or shorter lookbacks."
+            )
+    minimum = progress.get("minimum", 1)
+    if minimum > int(setup["cores"]):
+        message = f"Edit this task to give its queued simulations at least {minimum} cores."
     return LabTask.model_validate(
-        (_setup(row) if setup is None else setup)
+        setup
         | {
             "id": row.id,
             "name": row.label,
@@ -395,7 +470,7 @@ def _task(row: Study, progress: dict[str, Any], setup: dict[str, Any] | None = N
             "labName": TASK_SAMPLERS.get(row.sampler, row.sampler),
             "templateName": row.template_name if template else None,
             "status": row.status,
-            "message": row.message,
+            "message": message,
             "target": row.max_trials,
             "simulated": told - progress["free"] - progress["fullRuns"],
             "cached": progress["free"],
@@ -403,6 +478,7 @@ def _task(row: Study, progress: dict[str, Any], setup: dict[str, Any] | None = N
             "queued": states.get(TrialState.QUEUED, 0),
             "running": states.get(TrialState.RUNNING, 0),
             "failed": states.get(TrialState.FAIL, 0),
+            "resourceRetries": retries,
             "failures": [
                 {"reason": reason, "count": n}
                 for reason, n in sorted(progress["failures"].items(), key=lambda kv: -kv[1])[
@@ -435,7 +511,44 @@ async def list_tasks(state: State) -> LabTasks:
     )
 
 
-async def queue_tasks(state: Any, ids: list[int]) -> None:
+async def _prepare_run(session: AsyncSession, row: Study, retry_resources: int) -> None:
+    sweep = row.status == StudyStatus.FAILED and row.sampler == FIELDS_SAMPLER
+    if retry_resources:
+        candidates = await fields_sampler.resource_retries(session, row) if sweep else []
+        if len(candidates) != retry_resources:
+            raise refuse(409, "retry_changed", "Refresh Tasks to check what can retry.")
+        await fields_sampler.retry_individually(session, row, candidates)
+    if row.status not in (StudyStatus.FAILED, StudyStatus.PAUSED):
+        return
+    reasons = await session.scalars(
+        select(Trial.message)
+        .where(Trial.study_id == row.id, Trial.state == TrialState.FAIL)
+        .distinct()
+    )
+    if any(map(resource_failure, reasons)):
+        if sweep and not retry_resources:
+            unfinished = await session.scalar(
+                select(Trial.id)
+                .where(Trial.study_id == row.id, Trial.state != TrialState.FAIL)
+                .limit(1)
+            )
+            if unfinished is None:
+                raise refuse(
+                    409,
+                    "sweep_exhausted",
+                    "No variants remain. Use Retry individually if available or "
+                    "start a new sweep with a simpler Alpha.",
+                )
+        quota = await session.get(TaskQuota, row.task)
+        if quota is None:
+            quota = TaskQuota(name=row.task, max_slots=0)
+            session.add(quota)
+        quota.individual = True
+    row.message = None
+    row.finished_at = None
+
+
+async def queue_tasks(state: Any, ids: list[int], *, retry_resources: int = 0) -> None:
     """Hand tasks to the scheduler. Each starts as soon as its cores fit."""
     queued_at = utcnow().isoformat()
     async with contextlib.AsyncExitStack() as stack:
@@ -445,11 +558,14 @@ async def queue_tasks(state: Any, ids: list[int]) -> None:
             for task_id in ids:
                 row = await session.get(Study, task_id)
                 if row is not None and row.status in RUNNABLE:
-                    if row.status in (StudyStatus.FAILED, StudyStatus.PAUSED):
-                        row.message = None
-                        row.finished_at = None
+                    await _prepare_run(session, row, retry_resources)
                     row.status = StudyStatus.QUEUED
                     params = task_params(row)
+                    if row.sampler == TEMPLATE_SAMPLER and not state.engine.lend_idle_cores:
+                        minimum = scheduler.minimum_cores(params.region)
+                        if params.cores < minimum:
+                            params.cores = minimum
+                            row.batch_size = minimum * MULTI_SIMULATION_SIZE
                     params.queued_at = queued_at
                     row.sampler_params = params.dump()
             await session.commit()
@@ -702,12 +818,16 @@ async def power_pool_order(body: AlphaIds, state: State) -> SubmissionOrder:
 
 
 @router.post("/{task_id}/run")
-async def run(task_id: int, state: State) -> LabTask:
+async def run(
+    task_id: int,
+    state: State,
+    retry_resources: Annotated[int, Query(alias="retryResources", ge=0)] = 0,
+) -> LabTask:
     """Run a task, resume a paused one, or retry a failed one. It starts once its cores fit."""
     row = await _one(state, task_id)
     if row.status not in RUNNABLE:
         raise refuse(409, "not_runnable", "Only a task not started, paused or failed can run.")
-    await queue_tasks(state, [task_id])
+    await queue_tasks(state, [task_id], retry_resources=retry_resources)
     return await _payload(state, task_id)
 
 
@@ -742,6 +862,14 @@ async def change(task_id: int, body: TaskChange, state: State) -> LabTask:
     row = await _one(state, task_id)
     if row.status in FINISHED:
         raise refuse(409, "finished", "A finished task can't change.")
+    if (
+        body.cores
+        and row.sampler in (SEARCH_SAMPLER, TEMPLATE_SAMPLER)
+        and not state.engine.lend_idle_cores
+    ):
+        minimum = scheduler.minimum_cores(task_params(row).region)
+        if body.cores < minimum:
+            raise refuse(422, "too_few_cores", f"This task needs at least {minimum} cores.")
     if body.cores and row.sampler == SUPER_LAB and body.cores > SUPER_ALPHA_SLOTS:
         raise refuse(
             422,
@@ -807,8 +935,12 @@ async def top(
     limit: Annotated[int, Query(ge=1, le=5000)] = 20,
 ) -> Response:
     """The task's best Alphas on what it searches for. Seeds are not among them."""
-    await _one(state, task_id)
     async with state.db.session() as session:
+        exists = await session.scalar(
+            select(Study.id).where(Study.id == task_id, Study.sampler.in_(TASK_SAMPLERS))
+        )
+        if exists is None:
+            raise StudyNotFoundError(task_id)
         best = list(
             (
                 await session.scalars(
@@ -827,8 +959,12 @@ async def top(
     current = {a: checks_of(r.get("checks")) for a, r in stored.items() if r.get("checks")}
     current |= await state.alphas.family_checks(stored)
     prod = await _prod_correlations(state, list(stored), current)
-    rows = [r | _from_vault(r["alphaId"], stored, prod) for r in ranked(best, current)]
-    return Response(msgspec.json.encode(rows), media_type="application/json")
+
+    def encode() -> bytes:
+        rows = [r | _from_vault(r["alphaId"], stored, prod) for r in ranked(best, current)]
+        return msgspec.json.encode(rows)
+
+    return Response(await asyncio.to_thread(encode), media_type="application/json")
 
 
 def _from_vault(

@@ -100,6 +100,7 @@ class EngineStatus(Out):
     connection: Connection
     busy_elsewhere: bool
     busy_until: datetime | None
+    service_retry_at: datetime | None
     awake: Literal["idle", "held", "unavailable"]
     quick_allowed: bool
     last_pause: Pause | None

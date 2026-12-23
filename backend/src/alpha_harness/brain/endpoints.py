@@ -248,13 +248,20 @@ class BrainEndpoints:
         r = await self.client.request("PATCH", f"/alphas/{alpha_id}", json_body=properties)
         return r.body if isinstance(r.body, dict) else {}
 
-    async def list_alphas(self, query: AlphaQuery) -> dict[str, Any]:
+    async def list_alphas(
+        self, query: AlphaQuery, *, read_timeout: float | None = None
+    ) -> dict[str, Any]:
         """One page of your alphas, with the total match count."""
-        r = await self.client.request("GET", query.path(), version=V_ALPHA_LIST)
+        r = await self.client.request(
+            "GET", query.path(), version=V_ALPHA_LIST, read_timeout=read_timeout
+        )
         body = r.body if isinstance(r.body, dict) else {}
+        count = body.get("count")
+        if not isinstance(body.get("results"), list) or not isinstance(count, int) or count < 0:
+            raise BrainServiceUnavailable("BRAIN did not return the requested Alpha list.")
         return {
-            "count": int(body.get("count") or 0),
-            "results": body.get("results") or [],
+            "count": count,
+            "results": body["results"],
             "limit": query.limit,
             "offset": query.offset,
         }

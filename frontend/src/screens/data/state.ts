@@ -152,6 +152,7 @@ export function describeFilter(filter: FieldFilterState, region: string): string
     filter.region_agnostic && 'Region Agnostic',
     filter.region_exclusive && `${regionLabel(region)} Exclusive`,
     filter.fast_d1 && 'Fast D1',
+    filter.underutilized && 'Underutilized',
     filter.category_ids?.length &&
       `${fmt.int(filter.category_ids.length)} ${filter.category_ids.length === 1 ? 'Category' : 'Categories'}`,
     filter.field_types?.length && filter.field_types.join(', '),
@@ -199,21 +200,4 @@ export function sortRows<T>(rows: T[], sort: Sort): T[] {
             : 0
     return sort.desc ? -c : c
   })
-}
-
-export function parseThemes(raw: string | null): string[] {
-  if (!raw) return []
-  try {
-    const list: unknown = JSON.parse(raw)
-    if (!Array.isArray(list)) return []
-    return list.map((t) =>
-      typeof t === 'string'
-        ? t
-        : ((t as { name?: string; id?: string })?.name ??
-          (t as { id?: string })?.id ??
-          JSON.stringify(t)),
-    )
-  } catch {
-    return [raw]
-  }
 }

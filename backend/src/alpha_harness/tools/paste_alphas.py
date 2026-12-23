@@ -26,7 +26,7 @@ from ..brain.platform import (
 )
 from ..brain.schemas import SimulationRequest, SimulationSettings
 from ..brain.settings_schema import chosen_labels, resolve_options, valid_values
-from ..engine.packer import key_of
+from ..engine.packer import BatchKey, key_of
 from ..labs import fastexpr
 from ..labs.search import DECAYS
 
@@ -524,24 +524,12 @@ async def plan(
                 "verbatim": bool(draft.get("verbatim", True)),
             }
         )
-    queued = ordered(requests)
-    return {"alphas": alphas, "requests": queued, "batches": len(_chunks(queued))}
+    chunks = _ordered_chunks(requests)
+    queued = [request for chunk in chunks for request in chunk]
+    return {"alphas": alphas, "requests": queued, "batches": len(chunks)}
 
 
-def _chunks(requests: list[SimulationRequest]) -> list[tuple[SimulationRequest, ...]]:
-    """The Multi-Simulations these requests fill: every child shares BRAIN's batch key."""
-    groups: dict[Any, list[SimulationRequest]] = {}
-    for request in requests:
-        key = key_of(request.model_dump(by_alias=True, exclude_none=True))
-        groups.setdefault(key, []).append(request)
-    return [
-        chunk
-        for key, members in groups.items()
-        for chunk in batched(members, key.max_batch, strict=False)
-    ]
-
-
-def ordered(requests: list[SimulationRequest]) -> list[SimulationRequest]:
+def _ordered_chunks(requests: list[SimulationRequest]) -> list[tuple[SimulationRequest, ...]]:
     """The order to send them in for the soonest finish.
 
     Batched by BRAIN's batch key so every Multi-Simulation is as full as it can be, then the
@@ -551,15 +539,16 @@ def ordered(requests: list[SimulationRequest]) -> list[SimulationRequest]:
     window's full ones in two.
     """
 
-    def cost(chunk: tuple[SimulationRequest, ...]) -> int:
-        return key_of(chunk[0].model_dump(by_alias=True, exclude_none=True)).cost
-
-    def full(chunk: tuple[SimulationRequest, ...]) -> bool:
-        key = key_of(chunk[0].model_dump(by_alias=True, exclude_none=True))
-        return len(chunk) == key.max_batch
-
-    chunks = sorted(_chunks(requests), key=lambda c: (not full(c), -cost(c), -len(c)))
-    return [request for chunk in chunks for request in chunk]
+    groups: dict[BatchKey, list[SimulationRequest]] = {}
+    for request in requests:
+        groups.setdefault(key_of(request), []).append(request)
+    chunks = [
+        (key, chunk)
+        for key, members in groups.items()
+        for chunk in batched(members, key.max_batch, strict=False)
+    ]
+    chunks.sort(key=lambda pair: (len(pair[1]) < pair[0].max_batch, -pair[0].cost, -len(pair[1])))
+    return [chunk for _, chunk in chunks]
 
 
 if __name__ == "__main__":

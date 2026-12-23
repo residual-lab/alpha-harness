@@ -23,17 +23,19 @@ import asyncio
 import re
 from contextlib import suppress
 from dataclasses import dataclass
-from itertools import product, zip_longest
-from typing import Any, Literal
+from itertools import batched, product, zip_longest
+from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import func, select
+from sqlalchemy.orm import aliased
 
 from ..brain.platform import FAST_D1_MARKET, FAST_D1_SUFFIX
-from ..brain.schemas import SimulationRequest, SimulationSettings
+from ..brain.schemas import SimulationRequest, SimulationSettings, SimulationStatus
 from ..brain.settings_schema import chosen_labels
 from ..catalog import search
 from ..catalog.queries import SCORED_SOURCE, CatalogQueries, Tuple4
-from ..db.models import Trial, TrialState
+from ..db.models import SimStatus, SimulationRecord, Study, Trial, TrialState
+from ..engine.lifecycle import resource_failure
 from ..labs import scheduler
 from ..labs.fastexpr import (
     Node,
@@ -51,6 +53,9 @@ from ..vault.store import same_family
 from ..vault.yields import verdict
 from .correlation_breaker import held_settings
 from .field_buckets import FieldText, split
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 Mode = Literal["sweep", "similar", "buckets"]
 SWEEP: Mode = "sweep"
@@ -492,6 +497,82 @@ def winner(trial: Trial) -> bool:
     if trial.state != TrialState.COMPLETE or result.get("quick"):
         return False
     return verdict(list(result.get("checks") or [])) in ("submittable", "pending")
+
+
+async def resource_retries(session: AsyncSession, row: Study) -> list[int]:
+    """One optional second pass for a sweep that exhausted its seeds without a score."""
+    total, other = (
+        await session.execute(
+            select(
+                func.count(),
+                func.count().filter(
+                    (Trial.state != TrialState.FAIL)
+                    | Trial.params["retryOf"].as_integer().is_not(None)
+                ),
+            ).where(Trial.study_id == row.id)
+        )
+    ).one()
+    remaining = row.max_trials - total
+    if other or remaining <= 0:
+        return []
+    parent = aliased(SimulationRecord)
+    records = await session.execute(
+        select(
+            Trial.id,
+            Trial.message,
+            SimulationRecord.status,
+            SimulationRecord.platform_status,
+            parent.platform_status,
+        )
+        .join(SimulationRecord, Trial.simulation_record_id == SimulationRecord.id)
+        .join(parent, SimulationRecord.parent_record_id == parent.id)
+        .where(
+            Trial.study_id == row.id,
+            SimulationRecord.alpha_id.is_(None),
+            SimulationRecord.submitted_at.is_not(None),
+            parent.is_batch.is_(True),
+        )
+        .order_by(Trial.number)
+    )
+    limited: list[int] = []
+    cancelled: list[int] = []
+    for trial_id, message, status, platform, batch in records:
+        if status == SimStatus.CANCELLED:
+            if SimulationStatus.CANCELLED not in (platform, batch):
+                continue
+        elif status not in (SimStatus.ERROR, SimStatus.FAILED, SimStatus.TIMEOUT):
+            continue
+        if resource_failure(message):
+            limited.append(trial_id)
+        elif status == SimStatus.CANCELLED:
+            cancelled.append(trial_id)
+    return (limited + cancelled)[:remaining] if limited else []
+
+
+async def retry_individually(session: AsyncSession, row: Study, ids: list[int]) -> None:
+    """Keep the original failures and count each new attempt against the task target."""
+    last = await session.scalar(select(func.max(Trial.number)).where(Trial.study_id == row.id))
+    number = int(last or 0)
+    for group in batched(ids, 500, strict=False):
+        trials = await session.scalars(
+            select(Trial)
+            .where(Trial.study_id == row.id, Trial.id.in_(group))
+            .order_by(Trial.number)
+        )
+        for trial in trials:
+            number += 1
+            session.add(
+                Trial(
+                    study_id=row.id,
+                    number=number,
+                    params={**trial.params, "retryOf": trial.number},
+                    expression=trial.expression,
+                    settings=trial.settings,
+                    generation=trial.generation,
+                    state=TrialState.PRUNED,
+                    message=scheduler.PENDING_SEND,
+                )
+            )
 
 
 async def expand(optimizer: Any, row: Any) -> int:

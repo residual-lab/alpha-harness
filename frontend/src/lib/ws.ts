@@ -111,15 +111,20 @@ export function useRefetchOn(
   useEffect(() => {
     const unsubscribe = telemetry.subscribe(topic, () => {
       const fire = () => {
+        const { queryKey: key, exact: only, minGapMs } = latest.current
+        if (only && queryClient.isFetching({ queryKey: key, exact: true })) {
+          pending.current = setTimeout(fire, minGapMs)
+          return
+        }
         last.current = Date.now()
         pending.current = null
-        const { queryKey: key, exact: only } = latest.current
         void queryClient.invalidateQueries({ queryKey: key, exact: only })
       }
+      if (pending.current) return
       const gap = latest.current.minGapMs
       const since = Date.now() - last.current
       if (since >= gap) fire()
-      else if (!pending.current) pending.current = setTimeout(fire, gap - since)
+      else pending.current = setTimeout(fire, gap - since)
     })
     return () => {
       unsubscribe()

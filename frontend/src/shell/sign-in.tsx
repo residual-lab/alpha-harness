@@ -1,8 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { RotateCcwIcon, ShieldCheckIcon } from 'lucide-react'
-import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { auth } from '@/api/core'
 import { ApiError, errorMessage } from '@/api/http'
+import type { EngineStatus } from '@/api/types'
 import { Button, ErrorNotice, Field, Input, Notice } from '@/ui/kit'
 
 const VERIFY_EVERY_MS = 2_500
@@ -18,7 +19,13 @@ class FieldError extends Error {
   }
 }
 
-export function SignIn({ storedEmail }: { storedEmail: string | null }) {
+export function SignIn({
+  storedEmail,
+  connection,
+}: {
+  storedEmail: string | null
+  connection: EngineStatus['connection']
+}) {
   const queryClient = useQueryClient()
   const [email, setEmail] = useState(storedEmail ?? '')
   const [password, setPassword] = useState('')
@@ -32,12 +39,10 @@ export function SignIn({ storedEmail }: { storedEmail: string | null }) {
       if (!trimmed && !storedEmail) throw new FieldError('email', 'Enter your BRAIN account email.')
       if (!password && !reuseStored) throw new FieldError('password', 'Enter your password.')
       const session = reuseStored ? await auth.login() : await auth.login(trimmed, password)
-      if (!session.authenticated) {
+      if (!session.authenticated && !(session.verificationUrl && session.inquiry)) {
         throw new ApiError(401, {
-          code: session.verificationUrl ? 'verification_required' : 'not_authenticated',
+          code: 'not_authenticated',
           message: session.detail || 'That email and password were not accepted.',
-          ...(session.verificationUrl ? { verificationUrl: session.verificationUrl } : {}),
-          ...(session.inquiry ? { inquiry: session.inquiry } : {}),
         })
       }
       return session
@@ -48,10 +53,12 @@ export function SignIn({ storedEmail }: { storedEmail: string | null }) {
     },
   })
 
-  const failed = signIn.error instanceof ApiError ? signIn.error : null
-  const verificationUrl =
-    typeof failed?.body.verificationUrl === 'string' ? failed.body.verificationUrl : null
-  const inquiry = typeof failed?.body['inquiry'] === 'string' ? failed.body['inquiry'] : null
+  const expired = connection.state === 'VERIFYING_EXPIRED'
+  const current = connection.state === 'CONNECTED' ? signIn.data : connection
+  const verificationUrl = current?.verificationUrl ?? null
+  const inquiry = current?.inquiry ?? null
+  const verifying = Boolean(verificationUrl && inquiry) || expired
+  const locked = (verifying && !expired) || signIn.isPending
   const missing = signIn.error instanceof FieldError ? signIn.error : null
 
   const done = () => {
@@ -73,7 +80,7 @@ export function SignIn({ storedEmail }: { storedEmail: string | null }) {
           className="panel-highlight flex flex-col gap-5 rounded-lg border border-hairline bg-surface-1 p-10"
           onSubmit={(event: FormEvent) => {
             event.preventDefault()
-            signIn.mutate()
+            if (!locked) signIn.mutate()
           }}
         >
           <div className="mb-2 flex flex-col gap-2 text-center">
@@ -92,7 +99,7 @@ export function SignIn({ storedEmail }: { storedEmail: string | null }) {
               placeholder="you@example.com"
               required={!storedEmail}
               value={email}
-              disabled={signIn.isPending}
+              disabled={locked}
               aria-invalid={missing?.field === 'email'}
               className={INPUT}
               onChange={(event) => {
@@ -116,7 +123,7 @@ export function SignIn({ storedEmail }: { storedEmail: string | null }) {
                   storedEmail ? 'Leave blank to use the saved password' : 'Your BRAIN password'
                 }
                 value={password}
-                disabled={signIn.isPending}
+                disabled={locked}
                 aria-invalid={missing?.field === 'password'}
                 className={`${INPUT} pr-18`}
                 onChange={(event) => {
@@ -128,7 +135,7 @@ export function SignIn({ storedEmail }: { storedEmail: string | null }) {
                 type="button"
                 aria-pressed={shown}
                 aria-controls="brain-password"
-                disabled={signIn.isPending}
+                disabled={locked}
                 onClick={() => setShown((s) => !s)}
                 className="absolute inset-y-0 right-3 my-auto h-8 rounded-sm px-2 text-body text-ink-subtle transition-colors hover:bg-surface-2 hover:text-ink disabled:text-ink-disabled"
               >
@@ -137,15 +144,21 @@ export function SignIn({ storedEmail }: { storedEmail: string | null }) {
             </div>
           </Field>
 
-          {verificationUrl && inquiry ? (
-            <Verification url={verificationUrl} inquiry={inquiry} onVerified={done} />
-          ) : (
-            signIn.isError &&
-            !missing && <ErrorNotice error={signIn.error} title="Sign-in failed" />
+          {verifying && (
+            <Verification
+              url={verificationUrl}
+              inquiry={inquiry}
+              onVerified={done}
+              onExpired={signIn.reset}
+            />
+          )}
+          {signIn.isError && !missing && (
+            <ErrorNotice error={signIn.error} title="Sign-in failed" />
           )}
 
           <Button
             type="submit"
+            disabled={locked}
             variant="primary"
             loading={signIn.isPending}
             className="mt-1 h-11 text-title"
@@ -162,10 +175,12 @@ export function Verification({
   url,
   inquiry,
   onVerified,
+  onExpired,
 }: {
   url: string | null
   inquiry: string | null
   onVerified: () => void
+  onExpired?: () => void
 }) {
   const [check, setCheck] = useState(url && inquiry ? { url, inquiry } : null)
   const [waiting, setWaiting] = useState(false)
@@ -173,40 +188,53 @@ export function Verification({
   const popup = useRef<Window | null>(null)
 
   useEffect(() => {
+    setWaiting(false)
+    setProblem(null)
     setCheck((held) =>
       url && inquiry ? (held?.inquiry === inquiry ? held : { url, inquiry }) : null,
     )
   }, [url, inquiry])
 
+  const verified = useEffectEvent(onVerified)
+  const lapsed = useEffectEvent(() => onExpired?.())
   const pending = check?.inquiry
   useEffect(() => {
     if (!waiting || !pending) return
     let stopped = false
-    const stop = () => {
-      stopped = true
-      clearInterval(timer)
-    }
-    const timer = setInterval(async () => {
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async () => {
       try {
         const session = await auth.verify(pending)
         if (stopped) return
         if (session.authenticated) {
-          stop()
           popup.current?.close()
-          onVerified()
-        } else if (session.verificationExpired) {
-          stop()
+          verified()
+          return
+        }
+        if (session.verificationExpired) {
           setWaiting(false)
           setCheck(null)
+          lapsed()
+          return
         }
+        if (session.inquiry && session.inquiry !== pending && session.verificationUrl) {
+          setWaiting(false)
+          setCheck({ inquiry: session.inquiry, url: session.verificationUrl })
+          return
+        }
+        timer = setTimeout(poll, VERIFY_EVERY_MS)
       } catch (error) {
-        stop()
+        if (stopped) return
         setWaiting(false)
         setProblem(error instanceof ApiError ? error.message : 'The check could not be read.')
       }
-    }, VERIFY_EVERY_MS)
-    return stop
-  }, [waiting, pending, onVerified])
+    }
+    timer = setTimeout(poll, VERIFY_EVERY_MS)
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [waiting, pending])
 
   const newCheck = useMutation({
     mutationFn: auth.newCheck,
@@ -234,7 +262,7 @@ export function Verification({
 
   if (!check) {
     return (
-      <Notice tone="warn" title="BRAIN's identity check expired">
+      <Notice tone="warn" title="BRAIN needs a new identity check">
         <div className="flex flex-col gap-3">
           <p>
             It closed before it was finished. A new one opens the same way, with no password to

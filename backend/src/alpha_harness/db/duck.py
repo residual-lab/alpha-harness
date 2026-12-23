@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS data_set (
 ALTER TABLE data_field ADD COLUMN IF NOT EXISTS region_coverage INTEGER;
 ALTER TABLE data_field ADD COLUMN IF NOT EXISTS date_coverage DOUBLE;
 ALTER TABLE data_field ADD COLUMN IF NOT EXISTS date_created DATE;
+ALTER TABLE data_field ADD COLUMN IF NOT EXISTS underutilized BOOLEAN;
 
 -- Every alpha ever simulated, and its daily profit-and-loss series. Here rather than in
 -- SQLite because pairwise correlation over ~2,500 daily values per alpha is a columnar
@@ -160,6 +161,18 @@ ALTER TABLE alpha ADD COLUMN IF NOT EXISTS after_cost_5bps DOUBLE;
 ALTER TABLE alpha ADD COLUMN IF NOT EXISTS pnl_absent_at TIMESTAMP;
 DROP TABLE IF EXISTS k_ratio_2003;
 
+CREATE TABLE IF NOT EXISTS alpha_import (
+    user_id        VARCHAR PRIMARY KEY,
+    since_time     TIMESTAMP,
+    before_time    TIMESTAMP NOT NULL,
+    newest_time    TIMESTAMP NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS expression_fields (
+    expression VARCHAR PRIMARY KEY,
+    field_ids  VARCHAR[]
+);
+
 -- One row per alpha per trading day. ~2,500 rows per alpha.
 CREATE TABLE IF NOT EXISTS alpha_pnl (
     alpha_id          VARCHAR NOT NULL,
@@ -209,6 +222,7 @@ FIELD_COLUMNS = (
     "themes",
     "date_created",
     "region_coverage",
+    "underutilized",
     "instrument_type",
     "region",
     "delay",
@@ -294,15 +308,18 @@ TRAIN_COLUMNS = (
 PNL_COLUMNS = ("alpha_id", "date", "pnl", "turnover")
 
 _KEYS = {
+    "expression_fields": ("expression",),
     "data_set": ("dataset_id", "instrument_type", "region", "delay", "universe"),
     "alpha": ("alpha_id",),
     "alpha_pnl": ("alpha_id", "date"),
 }
 
 _ARROW: dict[str, pa.DataType] = {
+    "VARCHAR[]": pa.list_(pa.string()),
     "VARCHAR": pa.string(),
     "DOUBLE": pa.float64(),
     "INTEGER": pa.int32(),
+    "BOOLEAN": pa.bool_(),
     "DATE": pa.date32(),
     "TIMESTAMP": pa.timestamp("us", tz="UTC"),
 }

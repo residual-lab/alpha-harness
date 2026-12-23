@@ -24,7 +24,8 @@ export const TOP_LIMIT = 5000
 export const labTasks = {
   list: () => http.get<LabTasks>(B),
   runAll: () => http.post<LabTasks>(`${B}/run-all`),
-  run: (id: number) => http.post<LabTask>(`${B}/${id}/run`),
+  run: (id: number, retryResources?: number) =>
+    http.post<LabTask>(`${B}/${id}/run${qs({ retryResources })}`),
   pause: (id: number) => http.post<LabTask>(`${B}/${id}/pause`),
   stop: (id: number) => http.post<LabTask>(`${B}/${id}/stop`),
   rename: (id: number, name: string) => http.put<LabTask>(`${B}/${id}/name`, { name }),

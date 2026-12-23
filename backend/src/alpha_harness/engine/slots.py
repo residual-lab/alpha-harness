@@ -15,12 +15,13 @@ import contextlib
 import dataclasses
 import itertools
 import time
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import structlog
 from pydantic import ValidationError
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, insert, select, update
 
 from ..brain.connection import Link, background
 from ..brain.errors import (
@@ -38,6 +39,10 @@ from ..labs import refusals
 from ..tasks import spawn
 from .awake import StayAwake
 from .lifecycle import (
+    CANCELLED_BATCH,
+    EMPTY_BATCH,
+    MISSING_CHILD,
+    POSITIONAL_NOTE,
     SLOT_COST,
     Outcome,
     SubmissionFailed,
@@ -46,9 +51,11 @@ from .lifecycle import (
     extract_simulation_id,
     finish,
     hash_payload,
-    new_record,
     record_launch,
+    record_values,
     request_hash,
+    resource_failure,
+    simulation_hash,
     transition,
 )
 from .packer import Batch, WorkItem, allocate_slots, demand_by_task, key_of, match_children, pack
@@ -56,13 +63,14 @@ from .packer import Batch, WorkItem, allocate_slots, demand_by_task, key_of, mat
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from ..brain.endpoints import BrainEndpoints
     from ..db.sqlite import Database
     from .tracker import SimulationTracker
 
 log = structlog.get_logger(__name__)
 
-POSITIONAL_NOTE = "Matched to this request by submission order."
 FAILED_BATCH_RESENDS = 1
 
 TICK_SECONDS = 2.0
@@ -89,6 +97,29 @@ def _settings_of(payload: Any) -> dict[str, Any]:
     """A stored request's settings block, or an empty one when it has none."""
     found: Any = payload.get("settings") if isinstance(payload, dict) else None
     return found if isinstance(found, dict) else {}
+
+
+async def _insert_records(
+    session: AsyncSession, rows: list[dict[str, Any]]
+) -> dict[tuple[str, str | None], list[int]]:
+    """Match ids by request and reused Alpha since SQLite can return rows in any order.
+
+    Each reused result gets a row of its own. Pop the oldest id first for repeated requests.
+    """
+    if not rows:
+        return {}
+    result = await session.execute(
+        insert(SimulationRecord)
+        .returning(SimulationRecord.request_hash, SimulationRecord.alpha_id, SimulationRecord.id)
+        .execution_options(render_nulls=True, insertmanyvalues_page_size=ENQUEUE_CHUNK),
+        rows,
+    )
+    inserted: dict[tuple[str, str | None], list[int]] = defaultdict(list)
+    for digest, alpha_id, record_id in result.tuples():
+        inserted[digest, alpha_id].append(record_id)
+    for ids in inserted.values():
+        ids.sort(reverse=True)
+    return inserted
 
 
 class BatchEngine:
@@ -118,7 +149,8 @@ class BatchEngine:
         self._busy_until = 0.0
         self._busy_refusals = 0
         self._enqueue_lock = asyncio.Lock()
-        self._expansion: asyncio.Task[None] | None = None
+        self._expansions: dict[int, asyncio.Task[None]] = {}
+        self._expanded_to = 0
         self._child_results: dict[str, tuple[dict[str, Any], Outcome]] = {}
         self.max_batch = MULTI_SIMULATION_SIZE
         self._batch_refused = False
@@ -138,6 +170,10 @@ class BatchEngine:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
             self._task = None
+        for expansion in self._expansions.values():
+            expansion.cancel()
+        await asyncio.gather(*self._expansions.values(), return_exceptions=True)
+        self._expansions.clear()
         self._awake.release()
         log.info("engine.stopped")
 
@@ -159,6 +195,7 @@ class BatchEngine:
         batches BRAIN already refused.
         """
         allowed = "MULTI_SIMULATION" in permissions and not self._batch_refused
+        self._session_lost = False
         self.max_batch = MULTI_SIMULATION_SIZE if allowed else 1
         self.quick_allowed = "QUICK_MODE" in permissions
 
@@ -191,22 +228,28 @@ class BatchEngine:
         queued: list[int] = []
         skipped: list[dict[str, Any]] = []
         outcomes: list[dict[str, Any]] = []
-        moded = [self._moded(request) for request in requests]
+        prepared: list[tuple[dict[str, Any], str, str | None]] = []
+        looked_up: set[str] = set()
+        for request in requests:
+            sent = self._moded(request)
+            payload = sent.to_wire()
+            digest = simulation_hash(payload)
+            full = request_hash(request) if sent is not request else None
+            prepared.append((payload, digest, full))
+            looked_up.add(digest)
+            if full is not None:
+                looked_up.add(full)
 
         async with self._enqueue_lock, self.db.session() as session:
-            hashes = [request_hash(request) for request in moded]
-            fulls = [
-                request_hash(asked) if sent is not asked else None
-                for sent, asked in zip(moded, requests, strict=True)
-            ]
             known: dict[str, str] = {}
-            in_flight: dict[str, int | SimulationRecord] = {}
-            looked_up = set(hashes) | {full for full in fulls if full}
+            in_flight: dict[str, int] = {}
             for chunk in itertools.batched(looked_up, ENQUEUE_CHUNK, strict=False):
-                for entry in await session.scalars(
-                    select(DedupEntry).where(DedupEntry.request_hash.in_(chunk))
-                ):
-                    known[entry.request_hash] = entry.alpha_id
+                matches = await session.execute(
+                    select(DedupEntry.request_hash, DedupEntry.alpha_id).where(
+                        DedupEntry.request_hash.in_(chunk)
+                    )
+                )
+                known.update(matches.tuples().all())
                 for digest, record_id in (
                     await session.execute(
                         select(SimulationRecord.request_hash, SimulationRecord.id).where(
@@ -217,34 +260,32 @@ class BatchEngine:
                 ).tuples():
                     in_flight.setdefault(digest, record_id)
 
-            plan: list[tuple[int, str, SimStatus, str | None, int | SimulationRecord]] = []
-            for index, (request, digest, full) in enumerate(zip(moded, hashes, fulls, strict=True)):
-                if full in known or digest in known:
-                    alpha_id = known[full] if full in known else known[digest]
-                    record = new_record(
-                        request,
-                        task=task,
-                        status=SimStatus.SKIPPED,
-                        alpha_id=alpha_id,
-                        message="Identical alpha already simulated; reused the existing result.",
-                        finished_at=utcnow(),
-                    )
-                    session.add(record)
-                    plan.append((index, digest, SimStatus.SKIPPED, alpha_id, record))
-                elif digest in in_flight:
-                    plan.append((index, digest, SimStatus.SKIPPED, None, in_flight[digest]))
-                else:
-                    record = new_record(request, task=task, status=SimStatus.QUEUED)
-                    session.add(record)
-                    in_flight[digest] = record
-                    plan.append((index, digest, SimStatus.QUEUED, None, record))
-            await session.flush()
+            pending = set(in_flight)
+            rows: list[dict[str, Any]] = []
+            plan: list[tuple[str, str | None]] = []
+            for payload, digest, full in prepared:
+                alpha_id = known[full] if full in known else known.get(digest)
+                plan.append((digest, alpha_id))
+                if alpha_id is None:
+                    if digest in pending:
+                        continue
+                    pending.add(digest)
+                rows.append(record_values(payload, digest, task=task, alpha_id=alpha_id))
 
-            for index, digest, status, alpha_id, row in plan:
-                record_id = row if isinstance(row, int) else row.id
-                if status == SimStatus.QUEUED:
-                    queued.append(record_id)
+            inserted = await _insert_records(session, rows)
+            for index, (digest, alpha_id) in enumerate(plan):
+                if alpha_id is not None:
+                    record_id = inserted[digest, alpha_id].pop()
+                    status = SimStatus.SKIPPED
+                elif digest in in_flight:
+                    record_id = in_flight[digest]
+                    status = SimStatus.SKIPPED
                 else:
+                    record_id = inserted[digest, None].pop()
+                    in_flight[digest] = record_id
+                    status = SimStatus.QUEUED
+                    queued.append(record_id)
+                if status == SimStatus.SKIPPED:
                     skipped.append({"alphaId": alpha_id, "hash": digest})
                 outcomes.append(
                     {
@@ -279,7 +320,7 @@ class BatchEngine:
             if task is not None:
                 statement = statement.where(SimulationRecord.task == task)
             result = await session.execute(statement)
-            dropped = result.rowcount or 0  # pyright: ignore[reportAttributeAccessIssue]  # DML returns a CursorResult; stubs say Result
+            dropped = result.rowcount or 0  # ty: ignore[missing-attribute]  # DML returns a CursorResult; stubs say Result
 
         if dropped:
             log.info("engine.queue_dropped", task=task, count=dropped)
@@ -315,7 +356,7 @@ class BatchEngine:
                     message="The task that queued this no longer exists, so it was not sent.",
                 )
             )
-            dropped = result.rowcount or 0  # pyright: ignore[reportAttributeAccessIssue]
+            dropped = result.rowcount or 0  # ty: ignore[missing-attribute]
         if dropped:
             log.warning("engine.orphans_disowned", count=dropped)
             await self.tracker.notify()
@@ -412,13 +453,18 @@ class BatchEngine:
             "slotsUsed": used,
             "slotsFree": max(0, self.slots - used),
             "queued": queued,
-            "queuedTotal": sum(queued.values()),
+            "queuedTotal": waiting,
             "inFlight": in_flight,
             "quotas": await self.quotas(),
             "dailyLimitHit": self._daily_limit_hit,
             "sessionLost": self._session_lost
             or link.state in (Link.VERIFYING, Link.VERIFYING_EXPIRED, Link.SIGNED_OUT),
             "connection": link.to_dict(),
+            "serviceRetryAt": (
+                datetime.fromtimestamp(self.tracker.service_retry_at, UTC)
+                if time.time() < self.tracker.service_retry_at
+                else None
+            ),
             "busyElsewhere": time.time() < self._busy_until,
             "busyUntil": (
                 datetime.fromtimestamp(self._busy_until, UTC)
@@ -461,10 +507,8 @@ class BatchEngine:
         claims, and every write is a compare-and-set. A failed read-back is retried on a
         later round.
         """
-        submitted = await self._fill_slots()
-        if self._expansion is None or self._expansion.done():
-            self._expansion = spawn(self._expand_finished_batches(), name="batch-expand")
-        return submitted
+        await self._expand_finished_batches()
+        return await self._fill_slots()
 
     async def _fill_slots(self) -> int:
         reset = self._limit_resets_at
@@ -490,40 +534,16 @@ class BatchEngine:
             if free <= 0:
                 return 0
 
-            window = free * self.max_batch
-            position = (
-                select(
-                    SimulationRecord.id,
-                    func.row_number()
-                    .over(partition_by=SimulationRecord.task, order_by=SimulationRecord.id)
-                    .label("position"),
-                )
-                .where(SimulationRecord.status == SimStatus.QUEUED)
-                .subquery()
-            )
-            queued = (
-                await session.scalars(
-                    select(SimulationRecord)
-                    .join(position, position.c.id == SimulationRecord.id)
-                    .where(position.c.position <= window)
-                    .order_by(SimulationRecord.id)
-                )
-            ).all()
-            if not queued:
-                return 0
+            items = await self._queued_items(session, free * self.max_batch)
 
-            items = [
-                WorkItem(
-                    record_id=r.id,
-                    key=key_of(r.payload or {}),
-                    task=r.task,
-                    payload=r.payload or {},
-                )
-                for r in queued
-            ]
-
+        if not items:
+            return 0
         quotas = await self.quotas()
+        items = [item for item in items if quotas.get(item.task, 1) > 0]
         demand = demand_by_task(items, self.max_batch)
+        costs: dict[str, int] = {}
+        for item in items:
+            costs[item.task] = min(costs.get(item.task, item.key.cost), item.key.cost)
         ceilings = {
             i.task: SUPER_ALPHA_SLOTS for i in items if i.key.sim_type == SimulationType.SUPER
         }
@@ -534,6 +554,7 @@ class BatchEngine:
             in_flight=in_flight,
             lend=self.lend_idle_cores,
             ceilings=ceilings,
+            costs=costs,
         )
         if not allocation:
             return 0
@@ -556,6 +577,48 @@ class BatchEngine:
             await self.tracker.notify()
         return submitted
 
+    async def _queued_items(self, session: AsyncSession, window: int) -> list[WorkItem]:
+        """Read only the oldest window per task, validating before deriving the batch key."""
+        queued = SimulationRecord.status == SimStatus.QUEUED
+        tasks = select(SimulationRecord.task).where(queued).distinct().subquery()
+        oldest = (
+            select(SimulationRecord.id)
+            .where(queued, SimulationRecord.task == tasks.c.task)
+            .order_by(SimulationRecord.id)
+            .limit(window)
+            .correlate(tasks)
+        )
+        rows = await session.execute(
+            select(
+                SimulationRecord.id,
+                SimulationRecord.task,
+                SimulationRecord.payload,
+                TaskQuota.individual,
+            )
+            .select_from(tasks)
+            .join(SimulationRecord, SimulationRecord.id.in_(oldest))
+            .outerjoin(TaskQuota, TaskQuota.name == tasks.c.task)
+            .order_by(SimulationRecord.id)
+        )
+        items: list[WorkItem] = []
+        for record_id, task, payload, individual in rows.tuples():
+            try:
+                request = SimulationRequest.model_validate(payload)
+            except ValidationError as exc:
+                await transition(
+                    session,
+                    record_id,
+                    from_=[SimStatus.QUEUED],
+                    status=SimStatus.REJECTED,
+                    finished_at=utcnow(),
+                    message=f"The stored request is no longer valid: {exc}"[:500],
+                )
+                log.warning("engine.invalid_payload", record_id=record_id)
+                continue
+            key = key_of(request, individual=bool(individual))
+            items.append(WorkItem(record_id, key, task, request))
+        return items
+
     async def _submit(self, batch: Batch) -> bool:
         """Send one batch, keeping the id-before-request discipline.
 
@@ -563,42 +626,13 @@ class BatchEngine:
         implementation of "record the id atomically". A real batch creates a parent row
         first — the parent is the only cancellable handle.
         """
-        items = await self._reject_invalid(batch.items)
-        if not items:
-            return False
-        if len(items) == 1:
-            return await self._submit_single(items[0])
-        return await self._submit_batch(dataclasses.replace(batch, items=tuple(items)))
-
-    async def _reject_invalid(self, items: tuple[WorkItem, ...]) -> list[WorkItem]:
-        """Reject rows whose stored payload no longer validates, and return the rest.
-
-        Such a row can never be sent; left queued, its error would escape every round and
-        every batch sorted after it would wait behind it forever.
-        """
-        valid: list[WorkItem] = []
-        for item in items:
-            try:
-                SimulationRequest.model_validate(item.payload)
-            except ValidationError as exc:
-                async with self.db.session() as session:
-                    await transition(
-                        session,
-                        item.record_id,
-                        from_=[SimStatus.QUEUED],
-                        status=SimStatus.REJECTED,
-                        finished_at=utcnow(),
-                        message=f"The stored request is no longer valid: {exc}"[:500],
-                    )
-                log.warning("engine.invalid_payload", record_id=item.record_id)
-                continue
-            valid.append(item)
-        return valid
+        if len(batch.items) == 1:
+            return await self._submit_single(batch.items[0])
+        return await self._submit_batch(batch)
 
     async def _submit_single(self, item: WorkItem) -> bool:
-        request = SimulationRequest.model_validate(item.payload)
         try:
-            await self.tracker.submit(request, item.record_id)
+            await self.tracker.submit(item.request, item.record_id)
             self._sent()
             return True
         except SubmissionFailed as exc:
@@ -611,7 +645,9 @@ class BatchEngine:
                 if CONCURRENT_LIMIT in str(exc):
                     self._on_busy_elsewhere()
                 if isinstance(exc.cause, BrainValidationError):
-                    learned = refusals.from_fields(exc.cause.fields, _settings_of(item.payload))
+                    learned = refusals.from_fields(
+                        exc.cause.fields, item.request.to_wire()["settings"]
+                    )
                     await self.hold_back(item.task, learned)
             return False
         except Exception as exc:  # noqa: BLE001
@@ -619,9 +655,6 @@ class BatchEngine:
             return False
 
     async def _submit_batch(self, batch: Batch) -> bool:
-        first = batch.items[0].payload
-        settings = first.get("settings") or {}
-
         async with self.db.session() as session:
             parent = SimulationRecord(
                 request_hash="",
@@ -632,7 +665,7 @@ class BatchEngine:
                 region=batch.key.region,
                 delay=batch.key.delay,
                 language=batch.key.language,
-                universe=settings.get("universe"),
+                universe=batch.items[0].request.settings.universe,
                 task=batch.task,
                 status=SimStatus.PENDING,
                 is_batch=True,
@@ -654,9 +687,6 @@ class BatchEngine:
             )
             items = [i for i in batch.items if i.record_id in claimed]
             record_ids = [i.record_id for i in items]
-            parent.request_hash = hash_payload([i.payload for i in items])
-            parent.payload = {"children": [i.payload for i in items]}
-            parent.expression = f"{len(items)} simulations"
             if len(items) < 2:
                 await transition(
                     session,
@@ -668,7 +698,12 @@ class BatchEngine:
                 await session.delete(parent)
                 return False
 
-        requests = [SimulationRequest.model_validate(i.payload) for i in items]
+            requests = [i.request for i in items]
+            payloads = [request.to_wire() for request in requests]
+            parent.request_hash = hash_payload(payloads)
+            parent.payload = {"children": payloads}
+            parent.expression = f"{len(items)} simulations"
+
         self.tracker.sending.add(parent_id)
         try:
             response = await self.endpoints.create_simulation(requests)
@@ -760,30 +795,31 @@ class BatchEngine:
         that repeat it in the same market (:mod:`..labs.refusals`).
         """
         record_ids = [i.record_id for i in items]
+        learned: dict[str, set[refusals.Refusal]] = defaultdict(set)
         entries = exc.body if isinstance(exc.body, list) else None
         if entries is None or len(entries) != len(record_ids) or not any(entries):
             reason = describe_fields(exc.fields, exc.message)
             await self._fail_batch(
                 parent_id, record_ids, f"{refusals.REFUSED} — {reason}", requeue=False
             )
-            learned = {
-                r for i in items for r in refusals.from_fields(exc.fields, _settings_of(i.payload))
-            }
+            for item in items:
+                learned[item.task].update(
+                    refusals.from_fields(exc.fields, item.request.to_wire()["settings"])
+                )
         else:
-            fine = [rid for rid, entry in zip(record_ids, entries, strict=True) if not entry]
-            await self._fail_batch(parent_id, fine, exc.message, requeue=True)
-            learned: set[refusals.Refusal] = set()
+            rejected: dict[int, str] = {}
             for item, entry in zip(items, entries, strict=True):
                 if entry:
                     reason = describe_fields(entry, exc.message)
-                    await self._fail_batch(
-                        parent_id,
-                        [item.record_id],
-                        f"{refusals.REFUSED} — {reason}",
-                        requeue=False,
+                    rejected[item.record_id] = f"{refusals.REFUSED} — {reason}"
+                    learned[item.task].update(
+                        refusals.from_fields(entry, item.request.to_wire()["settings"])
                     )
-                    learned |= refusals.from_fields(entry, _settings_of(item.payload))
-        await self.hold_back(items[0].task, learned)
+            await self._fail_batch(
+                parent_id, record_ids, exc.message, requeue=True, rejected=rejected
+            )
+        for task, refused in learned.items():
+            await self.hold_back(task, refused)
 
     async def hold_back(self, task: str, learned: set[refusals.Refusal]) -> int:
         """Reject the task's queued simulations that repeat a refusal BRAIN just made, so a
@@ -829,6 +865,7 @@ class BatchEngine:
         *,
         requeue: bool,
         status: SimStatus = SimStatus.REJECTED,
+        rejected: dict[int, str] | None = None,
     ) -> None:
         """Mark a batch that never started.
 
@@ -839,6 +876,17 @@ class BatchEngine:
             parent = await session.get(SimulationRecord, parent_id)
             if parent is not None and parent.status == SimStatus.CANCELLED:
                 requeue, status, message = False, SimStatus.CANCELLED, parent.message or message
+            elif rejected:
+                for record_id, reason in rejected.items():
+                    await transition(
+                        session,
+                        record_id,
+                        from_=[SimStatus.PENDING],
+                        status=SimStatus.REJECTED,
+                        parent_record_id=None,
+                        message=reason,
+                        finished_at=utcnow(),
+                    )
             child_status = SimStatus.QUEUED if requeue else status
             values: dict[str, Any] = {"status": child_status, "parent_record_id": None}
             if not requeue:
@@ -868,7 +916,9 @@ class BatchEngine:
     def _may_send(self) -> bool:
         """Whether new simulations may go out: BRAIN reachable with a working session, and not
         busy with simulations started elsewhere. In-flight ones are polled either way."""
-        return self.endpoints.client.connection.open and time.time() >= self._busy_until
+        return self.endpoints.client.connection.open and time.time() >= max(
+            self._busy_until, self.tracker.service_retry_at
+        )
 
     def _on_busy_elsewhere(self) -> None:
         self._busy_refusals += 1
@@ -914,13 +964,20 @@ class BatchEngine:
 
         Two kinds of parent qualify: one still RUNNING whose read listed its children, and
         one that ended — failed and cancelled included, or their children would stay RUNNING
-        forever. Selected from disk, so a restart picks up where the last process stopped.
+        forever. Selected from disk, so a restart picks up where the last process stopped, and
+        in rotation, so batches that cannot settle yet never keep newer ones from being read.
         """
+        self._expansions = {key: task for key, task in self._expansions.items() if not task.done()}
+        available = self.slots - len(self._expansions)
+        if available <= 0:
+            return
         async with self.db.session() as session:
-            candidates = (
+            parents = (
                 await session.scalars(
-                    select(SimulationRecord).where(
+                    select(SimulationRecord)
+                    .where(
                         SimulationRecord.is_batch.is_(True),
+                        SimulationRecord.id.not_in(self._expansions.keys()),
                         SimulationRecord.status.in_(
                             [
                                 SimStatus.RUNNING,
@@ -933,13 +990,17 @@ class BatchEngine:
                             ]
                         ),
                         SimulationRecord.children_expanded.is_(False),
+                        (SimulationRecord.status != SimStatus.RUNNING)
+                        | (func.json_array_length(SimulationRecord.child_ids) > 0),
                     )
+                    .order_by(SimulationRecord.id <= self._expanded_to, SimulationRecord.id)
+                    .limit(available)
                 )
             ).all()
-        parents = [p for p in candidates if p.status != SimStatus.RUNNING or p.child_ids]
-
+        if parents:
+            self._expanded_to = parents[-1].id
         for parent in parents:
-            await self._expand(parent)
+            self._expansions[parent.id] = spawn(self._expand(parent), name=f"batch-{parent.id}")
 
     async def _expand(self, parent: SimulationRecord) -> None:
         child_ids: list[str] = list(parent.child_ids or [])
@@ -953,19 +1014,14 @@ class BatchEngine:
             )
 
         if not child_ids:
-            ended_badly = parent.status not in (SimStatus.COMPLETE, SimStatus.WARNING)
+            cancelled = parent.status == SimStatus.CANCELLED
+            reason = parent.message or (CANCELLED_BATCH if cancelled else EMPTY_BATCH)
             await self._finish_children(
                 records,
                 {},
                 {},
-                fallback_message=(
-                    parent.message or f"The batch ended {parent.status} before it ran."
-                )
-                if ended_badly
-                else "The batch finished but BRAIN listed no child simulations.",
-                child_status=SimStatus.CANCELLED
-                if parent.status == SimStatus.CANCELLED
-                else SimStatus.ERROR,
+                fallback_message=reason,
+                child_status=SimStatus.CANCELLED if cancelled else SimStatus.ERROR,
             )
             await self._mark_expanded(parent.id)
             return
@@ -987,15 +1043,28 @@ class BatchEngine:
         resolved = match_children(
             {r.id: r.payload or {} for r in open_rows}, bodies, positional=settled
         )
+        resource = parent.message if resource_failure(parent.message) else None
         if not settled:
             if resolved:
                 await self._finish_children(
-                    [r for r in open_rows if r.id in resolved], resolved, outcomes
+                    [r for r in open_rows if r.id in resolved],
+                    resolved,
+                    outcomes,
+                    fallback_message=resource,
                 )
                 await self.tracker.notify()
             return
 
-        if not attributed and all(outcomes[c].status == SimStatus.FAILED for c in child_ids):
+        if (
+            not attributed
+            and not resource
+            and all(
+                outcomes[c].status == SimStatus.FAILED
+                and not outcomes[c].alpha_id
+                and not resource_failure(outcomes[c].message)
+                for c in child_ids
+            )
+        ):
             again = [r.id for r in open_rows if r.orphan_requeues < FAILED_BATCH_RESENDS]
             async with self.db.session() as session:
                 await transition(
@@ -1013,7 +1082,7 @@ class BatchEngine:
                 )
             log.warning("engine.failed_batch_resent", parent=parent.id, requests=len(again))
             open_rows = [r for r in open_rows if r.id not in again]
-        await self._finish_children(open_rows, resolved, outcomes)
+        await self._finish_children(open_rows, resolved, outcomes, fallback_message=resource)
         async with self.db.session() as session:
             await transition(
                 session,
@@ -1082,15 +1151,17 @@ class BatchEngine:
             for record in records:
                 found = resolved.get(record.id)
                 if found is None:
-                    message = (
-                        fallback_message or "BRAIN did not report a result for this simulation."
-                    )
+                    message = fallback_message or MISSING_CHILD
                     await finish(
                         session, record, Outcome("finished", child_status, message=message)
                     )
                     continue
 
                 outcome = outcomes[found["platform_id"]]
+                if outcome.status == SimStatus.CANCELLED and not outcome.message:
+                    outcome = dataclasses.replace(
+                        outcome, message=fallback_message or "BRAIN cancelled this simulation."
+                    )
                 if found.get("positional"):
                     joined = f"{outcome.message or ''} {POSITIONAL_NOTE}".strip()
                     outcome = dataclasses.replace(outcome, message=joined)

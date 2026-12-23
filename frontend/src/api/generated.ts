@@ -2007,6 +2007,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/template-lab/batch/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Batch */
+        post: operations["preview_batch_api_template_lab_batch_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/template-lab/batch/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Batch */
+        post: operations["add_batch_api_template_lab_batch_tasks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/template-lab/options": {
         parameters: {
             query?: never;
@@ -2555,6 +2589,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vault/datasets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Datasets Used */
+        post: operations["datasets_used_api_vault_datasets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vault/datasets/alphas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Dataset Alphas */
+        get: operations["dataset_alphas_api_vault_datasets_alphas_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vault/download-pnl": {
         parameters: {
             query?: never;
@@ -2630,12 +2698,7 @@ export interface paths {
         put?: never;
         /**
          * Sync Alphas
-         * @description Bring the stored alphas up to date with BRAIN.
-         *
-         *     Incremental once the store holds as many alphas as BRAIN reports — only alphas newer
-         *     than the newest stored, with a day of overlap because the platform's date filter works
-         *     in whole days. Otherwise everything is listed, which also finishes an interrupted sync.
-         *     The listing only: metrics, but no daily PnL and no submission checks.
+         * @description Start or resume the Alpha listing in the background.
          */
         post: operations["sync_alphas_api_vault_sync_post"];
         delete?: never;
@@ -2719,6 +2782,8 @@ export interface components {
             checks: {
                 [key: string]: unknown;
             }[];
+            /** Datasets */
+            datasets: components["schemas"]["DatasetSource"][];
             /** Expression */
             expression: string | null;
             settings: components["schemas"]["AlphaSettings"];
@@ -2768,6 +2833,8 @@ export interface components {
             color: string | null;
             /** Combo */
             combo: string | null;
+            /** Datasets */
+            datasets: components["schemas"]["DatasetSource"][];
             /** Datecreated */
             dateCreated: string | null;
             /** Datemodified */
@@ -3077,6 +3144,10 @@ export interface components {
             region_agnostic: number;
             /** Region Exclusive */
             region_exclusive: number;
+            /** Underutilized */
+            underutilized: number;
+            /** Utilization Known */
+            utilization_known: number;
         };
         /** BackgroundTask */
         BackgroundTask: {
@@ -3570,6 +3641,8 @@ export interface components {
             synced_at: string | null;
             /** Themes */
             themes: string | null;
+            /** Underutilized */
+            underutilized: boolean | null;
             /** Universe */
             universe: string;
             /** User Count */
@@ -3605,8 +3678,30 @@ export interface components {
             subcategory_name: string | null;
             /** Themes */
             themes: string | null;
+            /** Underutilized */
+            underutilized: boolean | null;
             /** User Count */
             user_count: number | null;
+        };
+        /** DatasetAlpha */
+        DatasetAlpha: {
+            /** Alphaid */
+            alphaId: string;
+            /**
+             * Datecreated
+             * Format: date-time
+             */
+            dateCreated: string;
+            /** Delay */
+            delay: number | null;
+            /** Fields */
+            fields: string[];
+            /** Region */
+            region: string | null;
+            /** Submitted */
+            submitted: boolean;
+            /** Universe */
+            universe: string | null;
         };
         /** DatasetFacet */
         DatasetFacet: {
@@ -3643,10 +3738,48 @@ export interface components {
             subcategory_id: string | null;
             /** Subcategory Name */
             subcategory_name: string | null;
+            /** Themes */
+            themes: string | null;
             /** User Count */
             user_count: number | null;
             /** Value Score */
             value_score: number | null;
+        };
+        /** DatasetSource */
+        DatasetSource: {
+            /** Datasetid */
+            datasetId: string | null;
+            /** Fields */
+            fields: string[];
+            /** Name */
+            name: string | null;
+        };
+        /** DatasetUsage */
+        DatasetUsage: {
+            /** Datasets */
+            datasets: components["schemas"]["DatasetUse"][];
+            /** Remaining */
+            remaining: number;
+            /** Unmatched */
+            unmatched: number;
+        };
+        /** DatasetUse */
+        DatasetUse: {
+            /** Alphas */
+            alphas: number;
+            /** Datasetid */
+            datasetId: string;
+            /** Fields */
+            fields: number;
+            /**
+             * Lastused
+             * Format: date-time
+             */
+            lastUsed: string;
+            /** Name */
+            name: string | null;
+            /** Submitted */
+            submitted: number;
         };
         /** DropResult */
         DropResult: {
@@ -3691,6 +3824,8 @@ export interface components {
             quotas: {
                 [key: string]: number;
             };
+            /** Serviceretryat */
+            serviceRetryAt: string | null;
             /** Sessionlost */
             sessionLost: boolean;
             /** Slots */
@@ -3801,6 +3936,8 @@ export interface components {
             instrument_type: string;
             /** Region */
             region: string;
+            /** Underutilized */
+            underutilized: boolean | null;
             /** Universe */
             universe: string;
         };
@@ -3891,6 +4028,11 @@ export interface components {
              * @default true
              */
             sort_desc: boolean;
+            /**
+             * Underutilized
+             * @default false
+             */
+            underutilized: boolean;
             /** User Count Max */
             user_count_max?: number | null;
             /** User Count Min */
@@ -4252,6 +4394,8 @@ export interface components {
                     [key: string]: number;
                 };
             };
+            /** Resourceretries */
+            resourceRetries: number;
             /** Running */
             running: number;
             /** Seeds */
@@ -4465,10 +4609,18 @@ export interface components {
         };
         /** Options */
         Options: {
+            /** Additional */
+            additional: string[];
+            /** Crosssectional */
+            crossSectional: string[];
             /** Decays */
             decays: number[];
+            /** Group */
+            group: string[];
             /** Maxsimulations */
             maxSimulations: number;
+            /** Timeseries */
+            timeSeries: string[];
             /** Vector */
             vector: string[];
         };
@@ -4481,6 +4633,11 @@ export interface components {
             dataset_ids?: string[];
             /** Field Ids */
             field_ids?: string[];
+            /**
+             * Underutilized
+             * @default false
+             */
+            underutilized: boolean;
         };
         /**
          * OwnRecipe
@@ -5543,6 +5700,8 @@ export interface components {
              * @default false
              */
             only_universe: boolean;
+            /** Operators */
+            operators?: string[] | null;
             /** Region */
             region: string;
             /**
@@ -6121,13 +6280,6 @@ export interface components {
             /** Universe */
             universe: string;
         };
-        /** SyncStarted */
-        SyncStarted: {
-            /** Since */
-            since: string | null;
-            /** Taskid */
-            taskId: string;
-        };
         /**
          * SyncStatus
          * @enum {string}
@@ -6285,6 +6437,67 @@ export interface components {
             running: number;
             /** Tasks */
             tasks: components["schemas"]["BackgroundTask"][];
+        };
+        /** TemplateBatch */
+        TemplateBatch: {
+            /**
+             * Cores
+             * @default 8
+             */
+            cores: number;
+            /**
+             * Decay
+             * @default 0
+             */
+            decay: number;
+            /** Delay */
+            delay: number;
+            /** Investability */
+            investability?: ("none" | "max_trade" | "max_position")[];
+            /**
+             * Nan Handling
+             * @default ON
+             * @enum {string}
+             */
+            nan_handling: "ON" | "OFF";
+            /** Neutralizations */
+            neutralizations?: string[];
+            /**
+             * Pasteurization
+             * @default ON
+             * @enum {string}
+             */
+            pasteurization: "ON" | "OFF";
+            /** Region */
+            region: string;
+            /**
+             * Run
+             * @default false
+             */
+            run: boolean;
+            /**
+             * Simulations
+             * @default 0
+             */
+            simulations: number;
+            /** Templates */
+            templates: string[];
+            /**
+             * Test Period
+             * @default P2Y0M0D
+             */
+            test_period: string;
+            /**
+             * Truncation
+             * @default 0.08
+             */
+            truncation: number;
+            /** Universes */
+            universes?: string[];
+            /** Variables */
+            variables?: {
+                [key: string]: components["schemas"]["FieldsVariable"] | components["schemas"]["ValuesVariable"];
+            };
         };
         /** TemplateBody */
         TemplateBody: {
@@ -8474,7 +8687,9 @@ export interface operations {
     };
     run_api_lab_tasks__task_id__run_post: {
         parameters: {
-            query?: never;
+            query?: {
+                retryResources?: number;
+            };
             header?: never;
             path: {
                 task_id: number;
@@ -9706,6 +9921,72 @@ export interface operations {
             };
         };
     };
+    preview_batch_api_template_lab_batch_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplateBatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateLabPreview"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_batch_api_template_lab_batch_tasks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplateBatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddedTask"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     options_api_template_lab_options_get: {
         parameters: {
             query?: {
@@ -10602,6 +10883,59 @@ export interface operations {
             };
         };
     };
+    datasets_used_api_vault_datasets_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetUsage"];
+                };
+            };
+        };
+    };
+    dataset_alphas_api_vault_datasets_alphas_get: {
+        parameters: {
+            query: {
+                dataset_id: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetAlpha"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     download_pnl_api_vault_download_pnl_post: {
         parameters: {
             query?: never;
@@ -10720,7 +11054,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SyncStarted"];
+                    "application/json": components["schemas"]["JobStarted"];
                 };
             };
         };

@@ -11,10 +11,10 @@ pre-commit:
       glob: "backend/pyproject.toml"
       run: uv run pyproject-fmt pyproject.toml || uv run pyproject-fmt --check pyproject.toml
       stage_fixed: true
-    - name: pyrefly
+    - name: ty
       root: backend/
       glob: "*.py"
-      run: uv run pyrefly check
+      run: uv run ty check
     - name: biome
       root: frontend/
       glob: "*.{ts,tsx,css,json}"
@@ -54,7 +54,7 @@ check:
       root: backend/
       run: >-
         uv run ruff check . && uv run ruff format --check . && uv run pyproject-fmt --check pyproject.toml
-        && uv run pyrefly check && uv run basedpyright
+        && uv run ty check
     - name: frontend
       root: frontend/
       run: pnpm check

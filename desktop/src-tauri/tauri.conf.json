@@ -37,7 +37,7 @@
       "deb"
     ],
     "category": "Finance",
-    "shortDescription": "Alpha generation for WorldQuant BRAIN",
+    "shortDescription": "Alpha Research for WorldQuant BRAIN",
     "externalBin": [
       "binaries/alpha-harness-uv"
     ],

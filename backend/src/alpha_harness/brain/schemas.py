@@ -382,6 +382,7 @@ class BulkField(msgspec.Struct, rename="camel"):
     themes: list[Any] | None = None
     date_created: date | None = None
     region_coverage: int | None = None
+    underutilized: bool | None = None
     dataset: FieldRef | None = None
     category: FieldRef | None = None
     subcategory: FieldRef | None = None

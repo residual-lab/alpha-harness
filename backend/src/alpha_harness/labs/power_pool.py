@@ -116,11 +116,12 @@ async def context_for(
     narrow: FieldFilter | None = None,
 ) -> Context | None:
     marks = ", ".join("?" for _ in universes)
-    extra = (*DATA_FIELDS, *GROUPING_FIELDS)
+    tagged = narrow is not None and narrow.underutilized
+    extra = GROUPING_FIELDS if tagged else (*DATA_FIELDS, *GROUPING_FIELDS)
     rows = await catalog.query(
         f"""
         SELECT field_id, dataset_id, field_type, universe, coverage, description,
-               region_coverage FROM data_field
+               region_coverage, underutilized FROM data_field
         WHERE instrument_type = 'EQUITY' AND region = ? AND delay = ? AND universe IN ({marks})
           AND field_type IN ('MATRIX', 'VECTOR', 'GROUP')
           AND (dataset_id = ? OR field_id IN ({", ".join("?" for _ in extra)}))
@@ -139,6 +140,8 @@ async def context_for(
     rank = {u: i for i, u in enumerate(universes)}
     for r in rows:
         field_id = str(r["field_id"])
+        if tagged and not r["underutilized"] and field_id not in GROUPING_FIELDS:
+            continue
         held.setdefault(field_id, set()).add(str(r["universe"]))
         best = info.get(field_id)
         if best is None or rank[str(r["universe"])] < rank[str(best["universe"])]:

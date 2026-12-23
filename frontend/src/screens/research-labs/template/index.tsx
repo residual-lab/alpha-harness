@@ -4,15 +4,16 @@ import { CopyPlusIcon, EllipsisIcon, RotateCcwIcon, SaveIcon } from 'lucide-reac
 import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { catalog } from '@/api/catalog'
-import { DEFAULT_TRUNCATION, MAX_DECAY } from '@/api/platform'
+import { DEFAULT_TRUNCATION, MAX_DECAY, RA_SLOTS, SIMULATION_SLOTS } from '@/api/platform'
 import type { Scope } from '@/api/types'
 import { fingerprint } from '@/lib/fingerprint'
 import { DASH, fmt } from '@/lib/format'
-import { useCores } from '@/lib/preferences'
+import { coreCost } from '@/lib/matrix'
+import { useCores, usePreferences } from '@/lib/preferences'
 import { isRegionAgnostic, regionLabel, useScope, useScopeOptions } from '@/lib/scope'
 import { useDatasetPick } from '@/screens/data/dataset-pick'
 import { startDatasetPick } from '@/screens/data/state'
-import { AddTaskButtons, useAddTask } from '@/screens/research-labs/add-task'
+import { AddTaskButtons, useAddTask, useAddTasks } from '@/screens/research-labs/add-task'
 import { MAX_SIMULATIONS, simulationsValid, useLabPreview } from '@/screens/research-labs/lab-task'
 import { NeutralizationPicker } from '@/screens/research-labs/neutralization'
 import {
@@ -45,10 +46,12 @@ import {
   INVESTABILITY_LABELS,
   type Investability,
   type Sizing,
-  type TemplateLabRequest,
+  type TemplateBatch,
+  type TemplateSettings,
   templateLab,
   type VariableDef,
 } from './api'
+import { BatchEditor, batchProblem, splitTemplates, variableInfos } from './batch'
 import { TemplateBlocks } from './blocks'
 import { TemplateEditor } from './editor'
 import { Facts, GALLERY, galleryKey, savedKey, TemplatesPanel } from './gallery'
@@ -122,18 +125,22 @@ export function TemplateLabScreen() {
   })
   const presets = useMemo(() => options.data?.presets ?? {}, [options.data])
 
-  const names = useMemo(() => namesIn(draft.text), [draft.text])
+  const { multiple, batchText, text } = draft
+  const variables = multiple ? draft.batchVariables : draft.variables
+  const texts = useMemo(
+    () => (multiple ? splitTemplates(batchText) : [text]),
+    [multiple, batchText, text],
+  )
+  const names = useMemo(() => [...new Set(texts.flatMap(namesIn))], [texts])
+  const batchError = multiple ? batchProblem(texts, names.length) : null
   const defs = useMemo(
     () =>
       Object.fromEntries(
-        names.map((n) => [n, draft.variables[n] ?? defaultOf(n, presets, datasets.data ?? [])]),
+        names.map((n) => [n, variables[n] ?? defaultOf(n, presets, datasets.data ?? [])]),
       ) as Record<string, VariableDef | null>,
-    [names, draft.variables, presets, datasets.data],
+    [names, variables, presets, datasets.data],
   )
-  const given = useMemo(
-    () => new Set(names.filter((n) => draft.variables[n])),
-    [names, draft.variables],
-  )
+  const given = useMemo(() => new Set(names.filter((n) => variables[n])), [names, variables])
   const list = templates.data?.templates
   const cards = useMemo(() => {
     const found: { key: string; sizing: Sizing }[] = []
@@ -159,7 +166,11 @@ export function TemplateLabScreen() {
         delay: draft.delay,
         templates: cards.map((c) => c.sizing),
       }),
-    enabled: options.isSuccess && known !== undefined && (scope === null || datasets.isFetched),
+    enabled:
+      !multiple &&
+      options.isSuccess &&
+      known !== undefined &&
+      (scope === null || datasets.isFetched),
   })
   const cardInfo = useMemo(
     () =>
@@ -174,43 +185,46 @@ export function TemplateLabScreen() {
 
   useEffect(() => {
     const pick = useDatasetPick.getState().take('/labs/template')
-    const { picking, variables } = useTemplateLab.getState()
+    const state = useTemplateLab.getState()
+    const { picking } = state
     if (!pick || !picking) {
       if (picking) useTemplateLab.setState({ picking: null })
       return
     }
-    const before = variables[picking]
+    const before = (state.multiple ? state.batchVariables : state.variables)[picking]
     useTemplateLab.setState({
       region: pick.scope.region,
       delay: pick.scope.delay,
       picking: null,
-      dirty: true,
-      variables: {
-        ...variables,
-        [picking]: {
-          kind: 'fields',
-          dataset_ids: pick.ids,
-          filter: pick.extra ?? null,
-          vector_operators: before?.kind === 'fields' ? (before.vector_operators ?? []) : [],
-        },
-      },
+    })
+    state.define(picking, {
+      kind: 'fields',
+      dataset_ids: pick.ids,
+      filter: pick.extra ?? null,
+      vector_operators: before?.kind === 'fields' ? (before.vector_operators ?? []) : [],
     })
   }, [])
 
   const moreFilters = (name: string, variable: FieldsVariable) => {
     if (!scope) return
-    set({ picking: name, variables: { ...draft.variables, [name]: variable }, dirty: true })
+    draft.define(name, variable)
+    set({ picking: name })
     startDatasetPick(scope, variable.dataset_ids, '/labs/template', variable.filter ?? null)
     setDataScope(scope)
     void navigate({ to: '/data' })
   }
 
-  const cores = useCores(draft.cores)
+  const preferred = useCores(draft.cores)
+  const lending = usePreferences().data?.lendIdleCores
+  const cost = isRegionAgnostic(draft) ? RA_SLOTS : coreCost(draft)
+  const minimum = !multiple && lending ? 1 : cost
+  const count = texts.length
+  const auto = Math.min(preferred, Math.floor(SIMULATION_SLOTS / Math.max(2, count)))
+  const cores = Math.max(minimum, multiple ? (draft.batchCores ?? auto) : preferred)
   const truncation = truncationOf(draft.truncation)
-  const body: TemplateLabRequest = {
+  const body: TemplateSettings = {
     region: draft.region,
     delay: draft.delay,
-    template: draft.text,
     variables: Object.fromEntries(names.flatMap((n) => (defs[n] ? [[n, defs[n]] as const] : []))),
     universes: draft.universes,
     neutralizations: draft.neutralizations,
@@ -221,43 +235,69 @@ export function TemplateLabScreen() {
     nan_handling: draft.nanHandling,
     test_period: testPeriodOf(draft.testYears, draft.testMonths),
     cores,
-    template_name: '',
   }
-  const previewed = (sent: TemplateLabRequest, signal: AbortSignal) =>
-    templateLab.preview(sent, signal).then((plan) => ({ ...plan, text: sent.template }))
-  const { preview, current: planned } = useLabPreview('template-lab', body, previewed, {
-    enabled: options.isSuccess && known !== undefined && (scope === null || datasets.isFetched),
-    wait: 400,
-  })
-  const plan = preview.data
-  const infos = useMemo(() => new Map(plan?.variables.map((v) => [v.name, v])), [plan])
+  const previewed = async (sent: TemplateBatch, signal: AbortSignal) => {
+    if (sent.templates.length > 1) return templateLab.previewBatch(sent, signal)
+    const { templates: sources, ...settings } = sent
+    return [
+      await templateLab.preview(
+        { ...settings, template: sources[0] ?? '', template_name: '' },
+        signal,
+      ),
+    ]
+  }
+  const { preview, current: planned } = useLabPreview(
+    'template-lab',
+    batchError ? { ...body, templates: [], variables: {} } : { ...body, templates: texts },
+    previewed,
+    {
+      enabled: options.isSuccess && known !== undefined && (scope === null || datasets.isFetched),
+      wait: 400,
+    },
+  )
+  const plans = preview.data
+  const plan = plans?.[0]
+  const infos = useMemo(() => variableInfos(plans), [plans])
   const reference = useMemo(() => options.data?.reference ?? [], [options.data])
   const placed = useMemo(
     () =>
-      plan?.text === draft.text
+      planned && plan && !multiple
         ? [
             ...plan.templateProblems,
             ...plan.variables.flatMap((v) => v.problems.map((p) => `$${v.name}: ${p}`)),
           ]
         : [],
-    [plan, draft.text],
+    [plan, planned, multiple],
   )
 
   const maxSimulations = options.data?.maxSimulations ?? MAX_SIMULATIONS
   const saved = draft.templateId
+  const common = (key: 'settingsProblems' | 'warnings') =>
+    plan?.[key].filter((message) => plans?.every((item) => item[key].includes(message))) ?? []
+  const sharedProblems = common('settingsProblems')
+  const sharedWarnings = common('warnings')
+  const blockingProblem = () => {
+    if (batchError) return batchError
+    if (sharedProblems.length) return sharedProblems[0]
+    const invalid = plans?.findIndex((item) => item.problems.length > 0) ?? -1
+    if (invalid >= 0) return multiple ? `Check template ${invalid + 1}.` : plan?.problems[0]
+    if (truncation === null) return 'Set a valid Truncation.'
+    if (draft.simulations === null) return 'Enter the simulations to run.'
+    if (draft.simulations < count) {
+      return multiple
+        ? 'Allow at least one simulation per template.'
+        : 'Enter at least one simulation.'
+    }
+    return null
+  }
+  const blocked = blockingProblem()
   const ready =
-    plan !== undefined &&
+    !blocked &&
     planned &&
-    plan.problems.length === 0 &&
-    truncation !== null &&
+    preview.isSuccess &&
+    !preview.isPlaceholderData &&
+    plans?.length === count &&
     simulationsValid(draft.simulations, maxSimulations)
-  const blocked =
-    plan?.problems[0] ??
-    (truncation === null
-      ? 'Set a valid Truncation.'
-      : draft.simulations === null
-        ? 'Enter the simulations to run.'
-        : null)
   const toSave = () => ({
     text: draft.text,
     variables: Object.fromEntries(
@@ -268,9 +308,13 @@ export function TemplateLabScreen() {
     ),
   })
 
-  const add = useAddTask(() =>
+  const batchAdd = useAddTasks((run) =>
+    templateLab.addBatch({ ...body, templates: texts, simulations: draft.simulations ?? 0, run }),
+  )
+  const singleAdd = useAddTask(() =>
     templateLab.addTask({
       ...body,
+      template: draft.text,
       template_name: draft.name || 'New Template',
       simulations: draft.simulations ?? 0,
     }),
@@ -349,7 +393,14 @@ export function TemplateLabScreen() {
       <PageHeader
         sticky
         title="Template Lab"
-        actions={<AddTaskButtons add={add} disabled={!ready} blocked={blocked} />}
+        actions={
+          <AddTaskButtons
+            multiple={multiple}
+            add={multiple ? batchAdd : singleAdd}
+            disabled={!ready || singleAdd.isPending || batchAdd.isPending}
+            blocked={blocked}
+          />
+        }
       />
       {options.isError && (
         <ErrorNotice error={options.error} title="Could not read your operators" />
@@ -366,7 +417,21 @@ export function TemplateLabScreen() {
         />
       )}
 
-      <Panel title="Market" description="The Region and Delay every Alpha in the task runs in.">
+      <Panel
+        title="Market"
+        description="The Region and Delay every Alpha runs in."
+        actions={
+          <Segmented
+            label="Template mode"
+            items={[
+              { value: 'single', label: 'Single Template' },
+              { value: 'multiple', label: 'Multiple Templates' },
+            ]}
+            value={multiple ? 'multiple' : 'single'}
+            onChange={(mode) => set({ multiple: mode === 'multiple' })}
+          />
+        }
+      >
         <div className="flex flex-col gap-3">
           <ScopePicker
             parts={['region', 'delay']}
@@ -401,117 +466,136 @@ export function TemplateLabScreen() {
         </div>
       </Panel>
 
-      <TemplatesPanel
-        saved={list ?? []}
-        savedState={{
-          pending: templates.isPending,
-          error: templates.isError ? templates.error : null,
-        }}
-        selected={draft.templateId}
-        dirty={draft.dirty}
-        cards={cardInfo}
-        onOpenText={(text) => openTemplate({ ...BLANK, text })}
-        onOpenSaved={(t) =>
-          openTemplate({ id: t.id, name: t.name, text: t.text, variables: t.variables })
-        }
-        onNew={() => openTemplate(BLANK)}
-        writing={draft.text.trim() !== ''}
-      />
+      {multiple ? (
+        <BatchEditor
+          value={batchText}
+          onChange={(batchText) => set({ batchText })}
+          texts={texts}
+          problem={batchError}
+          sharedProblems={sharedProblems}
+          sharedWarnings={sharedWarnings}
+          plans={planned ? plans : undefined}
+          simulations={draft.simulations}
+        />
+      ) : (
+        <>
+          <TemplatesPanel
+            saved={list ?? []}
+            savedState={{
+              pending: templates.isPending,
+              error: templates.isError ? templates.error : null,
+            }}
+            selected={draft.templateId}
+            dirty={draft.dirty}
+            cards={cardInfo}
+            onOpenText={(text) => openTemplate({ ...BLANK, text })}
+            onOpenSaved={(t) =>
+              openTemplate({ id: t.id, name: t.name, text: t.text, variables: t.variables })
+            }
+            onNew={() => openTemplate(BLANK)}
+            writing={draft.text.trim() !== ''}
+          />
 
-      <Panel
-        title={draft.name || 'New Template'}
-        actions={
-          <>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={!draft.dirty}
-              title="Back to how it was when opened or last saved"
-              onClick={() =>
-                openTemplate({ id: draft.templateId, name: draft.name, ...draft.opened })
-              }
-            >
-              <RotateCcwIcon />
-              Reset
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setNaming('save-as')}>
-              <CopyPlusIcon />
-              Save As
-            </Button>
-            {saved !== null && (
+          <Panel
+            title={draft.name || 'New Template'}
+            actions={
               <>
                 <Button
                   size="sm"
                   variant="ghost"
                   disabled={!draft.dirty}
-                  loading={save.isPending}
-                  onClick={() => save.mutate(saved)}
-                >
-                  <SaveIcon />
-                  Save
-                </Button>
-                <Menu
-                  trigger={
-                    <Button size="icon-sm" variant="ghost" aria-label="More template actions">
-                      <EllipsisIcon />
-                    </Button>
+                  title="Back to how it was when opened or last saved"
+                  onClick={() =>
+                    openTemplate({ id: draft.templateId, name: draft.name, ...draft.opened })
                   }
-                  items={[
-                    { label: 'Rename', onClick: () => setNaming('rename') },
-                    { label: 'Delete', danger: true, onClick: () => setDeleting(true) },
-                  ]}
-                />
+                >
+                  <RotateCcwIcon />
+                  Reset
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setNaming('save-as')}>
+                  <CopyPlusIcon />
+                  Save As
+                </Button>
+                {saved !== null && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={!draft.dirty}
+                      loading={save.isPending}
+                      onClick={() => save.mutate(saved)}
+                    >
+                      <SaveIcon />
+                      Save
+                    </Button>
+                    <Menu
+                      trigger={
+                        <Button size="icon-sm" variant="ghost" aria-label="More template actions">
+                          <EllipsisIcon />
+                        </Button>
+                      }
+                      items={[
+                        { label: 'Rename', onClick: () => setNaming('rename') },
+                        { label: 'Delete', danger: true, onClick: () => setDeleting(true) },
+                      ]}
+                    />
+                  </>
+                )}
               </>
-            )}
-          </>
-        }
-        description={
-          <>
-            A Fast Expression with <code className="num">$name</code> wherever the search chooses.
-            Lines <code className="num">name = …;</code> name its steps and the last line is the
-            Alpha; <code className="num">$name(…)</code> chooses an operator.
-          </>
-        }
-      >
-        <div className="flex flex-col gap-3">
-          <Segmented
-            label="Edit the template as"
-            items={[
-              { value: 'code', label: 'Code' },
-              { value: 'blocks', label: 'Blocks' },
-            ]}
-            value={draft.view}
-            onChange={(view) => set({ view })}
-          />
-          {draft.view === 'blocks' ? (
-            <TemplateBlocks
-              text={draft.text}
-              onChange={draft.write}
-              reference={reference}
-              variables={[
-                ...new Set([...names, ...Object.keys(presets), ...Object.keys(draft.variables)]),
-              ]}
-              scope={scope}
-              onCode={() => set({ view: 'code' })}
-            />
-          ) : (
-            <TemplateEditor
-              value={draft.text}
-              onChange={draft.write}
-              reference={reference}
-              presets={presets}
-              variables={defs}
-              infos={infos}
-              problems={placed}
-            />
-          )}
-          {draft.text.trim() && <Facts stats={plan?.stats} />}
-          {plan?.text === draft.text &&
-            plan.templateProblems.map((problem) => (
-              <Notice key={problem} tone="error" title={problem} />
-            ))}
-        </div>
-      </Panel>
+            }
+            description={
+              <>
+                A Fast Expression with <code className="num">$name</code> wherever the search
+                chooses. Lines <code className="num">name = …;</code> name its steps and the last
+                line is the Alpha; <code className="num">$name(…)</code> chooses an operator.
+              </>
+            }
+          >
+            <div className="flex flex-col gap-3">
+              <Segmented
+                label="Edit the template as"
+                items={[
+                  { value: 'code', label: 'Code' },
+                  { value: 'blocks', label: 'Blocks' },
+                ]}
+                value={draft.view}
+                onChange={(view) => set({ view })}
+              />
+              {draft.view === 'blocks' ? (
+                <TemplateBlocks
+                  text={draft.text}
+                  onChange={draft.write}
+                  reference={reference}
+                  variables={[
+                    ...new Set([
+                      ...names,
+                      ...Object.keys(presets),
+                      ...Object.keys(draft.variables),
+                    ]),
+                  ]}
+                  scope={scope}
+                  onCode={() => set({ view: 'code' })}
+                />
+              ) : (
+                <TemplateEditor
+                  value={draft.text}
+                  onChange={draft.write}
+                  reference={reference}
+                  presets={presets}
+                  variables={defs}
+                  infos={infos}
+                  problems={placed}
+                />
+              )}
+              {draft.text.trim() && <Facts stats={plan?.stats} />}
+              {planned &&
+                plan?.templateProblems.map((problem) => (
+                  <Notice key={problem} tone="error" title={problem} />
+                ))}
+            </div>
+          </Panel>
+        </>
+      )}
 
       <VariablesPanel
         names={names}
@@ -600,17 +684,34 @@ export function TemplateLabScreen() {
             testMonths={draft.testMonths}
             setTestMonths={(testMonths) => set({ testMonths })}
           />
-          {plan?.settingsProblems.map((problem) => (
+          {sharedProblems.map((problem) => (
             <Notice key={problem} tone="error" title={problem} />
           ))}
         </div>
       </Panel>
 
-      <Panel title="Cores & Simulations">
+      <Panel
+        title="Cores & Simulations"
+        description={
+          multiple ? (
+            <>
+              The first templates get any extra simulations after an even split.
+              {count >= 2 &&
+                ` Up to ${Math.min(count, Math.floor(SIMULATION_SLOTS / cores))} of ${count} templates can run at once. Others wait for free cores.`}
+            </>
+          ) : undefined
+        }
+      >
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-start gap-x-8 gap-y-4">
-            <CoresSetting value={cores} onChange={(next) => set({ cores: next })} />
+            <CoresSetting
+              label={multiple ? 'Cores per template' : 'Cores'}
+              minimum={minimum}
+              value={cores}
+              onChange={(next) => set(multiple ? { batchCores: next } : { cores: next })}
+            />
             <SimulationsSetting
+              label={multiple ? 'Total simulations' : 'Simulations'}
               value={draft.simulations}
               max={maxSimulations}
               onChange={(next) => set({ simulations: next })}
@@ -618,19 +719,23 @@ export function TemplateLabScreen() {
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
             <Metric boxed label="Market" value={`${regionLabel(draft.region)} · D${draft.delay}`} />
-            <Metric
-              boxed
-              label="Search Space"
-              value={plan?.combinations ? fmt.int(plan.combinations) : DASH}
-              hint="Different simulations the template and settings allow"
-            />
+            {multiple ? (
+              <Metric boxed label="Templates" value={fmt.int(count)} />
+            ) : (
+              <Metric
+                boxed
+                label="Search Space"
+                value={plan?.combinations ? fmt.int(plan.combinations) : DASH}
+                hint="Different simulations the template and settings allow"
+              />
+            )}
             <Metric boxed label="Variables" value={fmt.int(names.length)} />
           </div>
           {preview.isError && <ErrorNotice error={preview.error} title="Could not plan the task" />}
-          {plan?.warnings.map((m) => (
+          {sharedWarnings.map((m) => (
             <Notice key={m} tone="warn" title={m} />
           ))}
-          {plan && plan.sample.length > 0 && (
+          {!multiple && plan && plan.sample.length > 0 && (
             <Disclosure summary="Sample Alphas">
               <ul className="flex flex-col gap-2">
                 {plan.sample.map((s, i) => (

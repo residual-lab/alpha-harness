@@ -1,12 +1,13 @@
 """Template Lab: typed templates with ``$variables``, and the tasks that search them for Sharpe.
 
 Templates the user saves live in the ``template`` table under the ``template-lab`` origin. A
-task freezes its template, its variables' choices and its market when it is added and, like
-every lab's task, only runs from the Tasks tab.
+task freezes its template, its variables' choices and its market when it is added.
 """
 
 import asyncio
 import contextlib
+from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter
@@ -26,7 +27,7 @@ from ..brain.platform import (
 from ..brain.schemas import region_label
 from ..catalog.queries import FieldFilter, Tuple4
 from ..db.models import Template, utcnow
-from ..labs import search, template
+from ..labs import scheduler, search, template
 from ..labs.fastexpr import Node, OperatorInfo, ParseError, operator_table
 from ..labs.launch import (
     NO_NEUTRALIZATION,
@@ -37,13 +38,14 @@ from ..labs.launch import (
     OperatorsRead,
     SampleAlpha,
     account_operators,
-    add_study,
     choices,
     field_counts,
     legal_choices,
     operators_read,
     preview_samples,
     startup_trials,
+    store_studies,
+    study_row,
     synced_universes,
 )
 from ..labs.params import TEMPLATE_SAMPLER, TemplateParams
@@ -83,10 +85,9 @@ class TemplateBody(BaseModel):
     variables: dict[str, Variable] = Field(default_factory=dict, max_length=64)
 
 
-class TemplateTask(BaseModel):
+class TemplateSettings(BaseModel):
     region: str
     delay: int = Field(ge=0, le=1)
-    template: str = Field(default="", max_length=template.MAX_TEXT)
     variables: dict[str, Variable] = Field(default_factory=dict, max_length=64)
     universes: list[str] = Field(default_factory=list, max_length=20)
     neutralizations: list[str] = Field(default_factory=list, max_length=20)
@@ -100,7 +101,18 @@ class TemplateTask(BaseModel):
     test_period: str = Field(default=TEST_PERIOD, pattern=TEST_PERIOD_PATTERN)
     cores: int = Field(default=search.MAX_CORES, ge=1, le=search.MAX_CORES)
     simulations: int = Field(default=0, ge=0, le=search.MAX_SIMULATIONS)
+
+
+class TemplateTask(TemplateSettings):
+    template: str = Field(default="", max_length=template.MAX_TEXT)
     template_name: str = Field(default="Template", max_length=128)
+
+
+class TemplateBatch(TemplateSettings):
+    templates: list[Annotated[str, Field(max_length=template.MAX_TEXT)]] = Field(
+        min_length=2, max_length=20
+    )
+    run: bool = False
 
 
 class OperatorDoc(Out):
@@ -489,39 +501,66 @@ async def _held(state: Any, names: set[str], region: str, delay: int) -> dict[st
     return held
 
 
-async def _plan(body: TemplateTask, state: Any) -> dict[str, Any]:
-    """Everything a task would search, checked, without queueing anything."""
-    template_problems: list[str] = []
-    settings_problems: list[str] = []
-    warnings: list[str] = []
-    market = f"{region_label(body.region)} delay {body.delay}"
+@dataclass
+class _Market:
+    operators: set[str]
+    table: dict[str, OperatorInfo]
+    vector: set[str]
+    offered: list[str]
+    neutralizations: list[str]
+    problems: list[str]
+    pools: dict[tuple[str, tuple[str, ...]], search.Pool] = field(default_factory=dict)
 
+
+async def _shared(body: TemplateSettings, state: Any) -> _Market:
     operators = await account_operators(state, refresh=False)
-    if not operators:
-        settings_problems.append(OPERATORS_UNREAD)
-    table = operator_table(operators)
-    vector = set(search.catalogue(operators).vector)
-
-    tree = None
-    if not body.template.strip():
-        template_problems.append("Write a template.")
-    else:
-        try:
-            tree = template.program(body.template)
-        except ParseError as exc:
-            template_problems.append(f"The template can't be read: {exc}")
-
+    problems = [] if operators else [OPERATORS_UNREAD]
     schema = await state.metadata.cached_settings_schema()
     if not schema:
-        settings_problems.append("BRAIN's settings list is not loaded. Sign in again.")
+        problems.append("BRAIN's settings list is not loaded. Sign in again.")
     legal = legal_choices(schema, body.region, body.delay)
     offered = await synced_universes(state, legal, body.region, body.delay, None)
     if schema and not offered:
-        settings_problems.append(f"No {market} market is downloaded. Sync it in BRAIN › Sync.")
+        market = f"{region_label(body.region)} delay {body.delay}"
+        problems.append(f"No {market} market is downloaded. Sync it in BRAIN › Sync.")
+    minimum = scheduler.minimum_cores(body.region)
+    if body.cores < minimum:
+        if isinstance(body, TemplateBatch):
+            problems.append(f"Choose at least {minimum} cores per template.")
+        elif not state.engine.lend_idle_cores:
+            problems.append(f"Choose at least {minimum} cores for {region_label(body.region)}.")
+    return _Market(
+        operators={str(o.get("name")) for o in operators},
+        table=operator_table(operators),
+        vector=set(search.catalogue(operators).vector),
+        offered=offered,
+        neutralizations=choices(legal, "neutralization"),
+        problems=problems,
+    )
+
+
+async def _plan(
+    body: TemplateSettings, text: str, state: Any, shared: _Market, *, samples: bool
+) -> dict[str, Any]:
+    template_problems: list[str] = []
+    settings_problems = shared.problems.copy()
+    warnings: list[str] = []
+    market = f"{region_label(body.region)} delay {body.delay}"
+    table, vector, offered = shared.table, shared.vector, shared.offered
+
+    tree = None
+    if not text.strip():
+        template_problems.append("Write a template.")
+    else:
+        try:
+            tree = template.program(text)
+        except ParseError as exc:
+            template_problems.append(f"The template can't be read: {exc}")
+
     universes = [u for u in offered if u in body.universes]
     if not universes:
         settings_problems.append("Choose at least one Universe.")
-    neutralizations = [n for n in choices(legal, "neutralization") if n in body.neutralizations]
+    neutralizations = [n for n in shared.neutralizations if n in body.neutralizations]
     if not neutralizations:
         settings_problems.append(NO_NEUTRALIZATION)
     position = template.takes_max_position(body.region)
@@ -599,15 +638,18 @@ async def _plan(body: TemplateTask, state: Any) -> dict[str, Any]:
                 continue
             if not searched:
                 continue
-            pool = await search.field_pool(
-                state.queries,
-                region=body.region,
-                delay=body.delay,
-                universes=searched,
-                dataset_ids=definition.dataset_ids,
-                allow_vector="VECTOR" in types,
-                narrow=narrow.model_copy(update={"field_types": types}),
-            )
+            key = (name, tuple(types))
+            if key not in shared.pools:
+                shared.pools[key] = await search.field_pool(
+                    state.queries,
+                    region=body.region,
+                    delay=body.delay,
+                    universes=searched,
+                    dataset_ids=definition.dataset_ids,
+                    allow_vector="VECTOR" in types,
+                    narrow=narrow.model_copy(update={"field_types": types}),
+                )
+            pool = shared.pools[key]
             pools[name] = pool
             info["fields"] = field_counts(pool.fields)
             if not pool.fields:
@@ -630,13 +672,12 @@ async def _plan(body: TemplateTask, state: Any) -> dict[str, Any]:
             return template_problems
         return next(i for i in infos if i["name"] == reader)["problems"]
 
-    operator_names = {str(o.get("name")) for o in operators}
     misplaced: dict[str | None, list[str]] = {}
     for name, readers in reads.items() if searched else ():
         if held.get(name):
             continue
         for reader in readers:
-            if name in operator_names:
+            if name in shared.operators:
                 misplaced.setdefault(reader, []).append(name)
             else:
                 problems_of(reader).append(f"{name} is not a data field in {market}.")
@@ -675,7 +716,7 @@ async def _plan(body: TemplateTask, state: Any) -> dict[str, Any]:
     run = TemplateParams(
         region=body.region,
         delay=body.delay,
-        template=body.template,
+        template=text,
         space=space,
         decay=body.decay,
         truncation=body.truncation,
@@ -684,16 +725,13 @@ async def _plan(body: TemplateTask, state: Any) -> dict[str, Any]:
         test_period=body.test_period,
     )
     sample: list[SampleAlpha] = []
-    if not problems:
+    if samples and not problems:
         picks = template.field_choices(space)
         sample = preview_samples(
             lambda rng: template.draw(search.RandomTrial(rng), run, picks)[1], tries=25
         )
-    own = StatsItem(text=body.template, variables=given)
     return {
-        "stats": (await _stats(state, [own], body.region, body.delay))[0]
-        if tree is not None
-        else None,
+        "stats": None,
         "variables": infos,
         "universes": offered,
         "investability": investable,
@@ -705,43 +743,107 @@ async def _plan(body: TemplateTask, state: Any) -> dict[str, Any]:
         "warnings": warnings,
         "run": run,
         "datasetIds": sorted(
-            {d for v in given.values() if isinstance(v, FieldsVariable) for d in v.dataset_ids}
+            {
+                d
+                for name in used
+                if isinstance(v := given.get(name), FieldsVariable)
+                for d in v.dataset_ids
+            }
         ),
     }
+
+
+async def _plans(
+    body: TemplateTask | TemplateBatch, state: Any, *, samples: bool
+) -> list[dict[str, Any]]:
+    shared = await _shared(body, state)
+    texts = body.templates if isinstance(body, TemplateBatch) else [body.template]
+    plans: list[dict[str, Any]] = []
+    seen: dict[str, int] = {}
+    for i, text in enumerate(texts, 1):
+        plan = await _plan(body, text, state, shared, samples=samples)
+        first = seen.setdefault(text.strip(), i)
+        if first != i:
+            plan["problems"].insert(0, f"Duplicates template {first}.")
+        plans.append(plan)
+    return plans
 
 
 @router.post("/preview")
 async def preview(body: TemplateTask, state: State) -> TemplateLabPreview:
     """What a task would search. Free; queues nothing."""
-    return TemplateLabPreview.model_validate(await _plan(body, state))
+    plan = (await _plans(body, state, samples=True))[0]
+    if body.template.strip():
+        item = StatsItem(text=body.template, variables=body.variables)
+        plan["stats"] = (await _stats(state, [item], body.region, body.delay))[0]
+    return TemplateLabPreview.model_validate(plan)
+
+
+@router.post("/batch/preview")
+async def preview_batch(body: TemplateBatch, state: State) -> list[TemplateLabPreview]:
+    plans = await _plans(body, state, samples=True)
+    return [TemplateLabPreview.model_validate(p) for p in plans]
+
+
+async def _add(body: TemplateTask | TemplateBatch, state: Any) -> list[AddedTask]:
+    if body.simulations < 1:
+        raise refuse(422, "no_simulations", NO_SIMULATIONS)
+    if isinstance(body, TemplateBatch) and body.simulations < len(body.templates):
+        raise refuse(422, "no_simulations", "Allow at least one simulation per template.")
+    plans = await _plans(body, state, samples=False)
+    start = isinstance(body, TemplateBatch) and body.run
+    now = utcnow()
+    per_round = body.cores * 10
+    share, extra = divmod(body.simulations, len(plans))
+    rows = []
+    for index, plan in enumerate(plans):
+        name = (
+            f"Template {index + 1}"
+            if isinstance(body, TemplateBatch)
+            else body.template_name.strip() or "Template"
+        )
+        if plan["problems"]:
+            problem = plan["problems"][0]
+            raise refuse(
+                422, "template_blocked", f"{name} — {problem}" if len(plans) > 1 else problem
+            )
+        run: TemplateParams = plan["run"]
+        if isinstance(body, TemplateBatch):
+            expression = " ".join(run.template.split())
+            name = (
+                f"{name} · {expression}"
+                if len(expression) <= 48
+                else f"{name} · {expression[:47]}…"
+            )
+        size = share + int(index < extra)
+        _, covered = template.coverage(run.space)
+        run.cores = body.cores
+        run.dataset_ids = plan["datasetIds"]
+        run.n_startup_trials = startup_trials(len(covered), size, per_round)
+        if start:
+            run.queued_at = now.isoformat()
+        rows.append(
+            study_row(
+                now=now + timedelta(microseconds=index),
+                sampler=TEMPLATE_SAMPLER,
+                params=run,
+                simulations=size,
+                batch_size=per_round,
+                template_source=run.template.strip(),
+                template_name=name,
+                objective="sharpe" if body.test_period == "P0Y0M0D" else None,
+                run=start,
+            )
+        )
+    return await store_studies(state, rows)
 
 
 @router.post("/tasks", status_code=201)
 async def add_task(body: TemplateTask, state: State) -> AddedTask:
     """Add the template's search to Tasks, not started. It spends nothing until run there."""
-    if body.simulations < 1:
-        raise refuse(422, "no_simulations", NO_SIMULATIONS)
-    plan = await _plan(body, state)
-    if plan["problems"]:
-        raise refuse(422, "template_blocked", plan["problems"][0])
+    return (await _add(body, state))[0]
 
-    run: TemplateParams = plan["run"]
-    per_round, size = body.cores * 10, body.simulations
-    _, covered = template.coverage(run.space)
-    return await add_study(
-        state,
-        now=utcnow(),
-        sampler=TEMPLATE_SAMPLER,
-        params=run.model_copy(
-            update={
-                "cores": body.cores,
-                "dataset_ids": plan["datasetIds"],
-                "n_startup_trials": startup_trials(len(covered), size, per_round),
-            }
-        ),
-        simulations=size,
-        batch_size=per_round,
-        template_source=body.template.strip(),
-        template_name=body.template_name.strip() or "Template",
-        objective="sharpe" if body.test_period == "P0Y0M0D" else None,
-    )
+
+@router.post("/batch/tasks", status_code=201)
+async def add_batch(body: TemplateBatch, state: State) -> list[AddedTask]:
+    return await _add(body, state)

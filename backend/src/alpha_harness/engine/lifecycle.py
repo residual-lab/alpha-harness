@@ -18,12 +18,20 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
 
-from sqlalchemy import case, update
+from sqlalchemy import case, select, update
 
 from ..brain.errors import BrainError
 from ..brain.platform import GLB_REGION, GLB_SLOTS, RA_CHILDREN, RA_SLOTS
 from ..brain.schemas import FULL_MODE, SimulationRequest, SimulationStatus, SimulationType
-from ..db.models import ACTIVE, DedupEntry, QuotaSnapshot, SimStatus, SimulationRecord, utcnow
+from ..db.models import (
+    ACTIVE,
+    DedupEntry,
+    QuotaSnapshot,
+    SimStatus,
+    SimulationRecord,
+    TaskQuota,
+    utcnow,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -48,6 +56,16 @@ _STATUS_MAP = {
     SimulationStatus.CANCELLED: SimStatus.CANCELLED,
 }
 _RUNNING = (SimulationStatus.WAITING, SimulationStatus.SIMULATING)
+POSITIONAL_NOTE = "Matched to this request by submission order."
+MISSING = "BRAIN no longer has this simulation."
+MISSING_CHILD = "BRAIN did not report a result for this simulation."
+EMPTY_BATCH = "The batch finished but BRAIN listed no child simulations."
+CANCELLED_BATCH = "The batch was cancelled without individual results."
+RESOURCE_LIMIT = re.compile(r"\b(?:took|used) too (?:much|many) resources?\b", re.IGNORECASE)
+LOST = (
+    "BRAIN answered every read of this simulation with a server error for 30 minutes while "
+    "answering everything else, so it is no longer waited on."
+)
 SILENT = {
     SimulationStatus.FAIL: "WorldQuant BRAIN is experiencing some difficulties. Please "
     "contact support if this problem persists.",
@@ -55,6 +73,40 @@ SILENT = {
     "problem persists.",
     SimulationStatus.TIMEOUT: "Simulation timed out.",
 }
+
+
+def simulation_error(message: str | None) -> str:
+    reason = (message or "").strip().removesuffix(POSITIONAL_NOTE).strip()
+    if reason == "The batch ended CANCELLED before it ran.":
+        return CANCELLED_BATCH
+    return reason
+
+
+def resource_failure(message: str | None) -> bool:
+    return bool(message and RESOURCE_LIMIT.search(message))
+
+
+async def isolate_batch(session: Any, parent_id: int) -> None:
+    """Keep subsequent requests for the affected tasks out of shared batches."""
+    tasks = select(SimulationRecord.task).where(SimulationRecord.parent_record_id == parent_id)
+    await session.execute(
+        update(TaskQuota).where(TaskQuota.name.in_(tasks)).values(individual=True)
+    )
+
+
+def service_failure(status: str, message: str | None) -> bool:
+    reason = simulation_error(message)
+    if resource_failure(reason):
+        return False
+    return status == SimStatus.FAILED or (
+        status == SimStatus.ERROR
+        and (
+            not reason
+            or reason in (MISSING, MISSING_CHILD, EMPTY_BATCH, LOST)
+            or reason in SILENT.values()
+            or reason.startswith("WorldQuant BRAIN is experiencing some difficulties")
+        )
+    )
 
 
 def _canonical_json(payload: Any) -> str:
@@ -72,12 +124,17 @@ def hash_payload(payload: Any) -> str:
 
 
 def request_hash(request: SimulationRequest) -> str:
+    return simulation_hash(request.to_wire())
+
+
+def simulation_hash(payload: dict[str, Any]) -> str:
     """What an identical request shares. ``FULL`` is BRAIN's default, so naming it changes
     nothing: a Full re-run matches every Alpha simulated before modes were sent."""
-    payload = request.to_wire()
     settings = payload.get("settings")
     if isinstance(settings, dict) and settings.get("simulationMode") == FULL_MODE:
+        settings = settings.copy()
         del settings["simulationMode"]
+        payload = {**payload, "settings": settings}
     return hash_payload(payload)
 
 
@@ -136,33 +193,48 @@ async def finish(
         finished_at=utcnow(),
         **values,
     )
-    if not won or alpha_id is None:
+    if not won:
+        return None
+    if alpha_id is None and resource_failure(outcome.message):
+        if record.is_batch:
+            await isolate_batch(session, record.id)
+        elif record.parent_record_id is not None:
+            await session.execute(
+                update(TaskQuota)
+                .where(TaskQuota.name == record.task, TaskQuota.individual.is_(False))
+                .values(individual=True)
+            )
+    if alpha_id is None:
         return None
     if not record.is_batch:
         await remember(session, record, alpha_id)
     return alpha_id
 
 
-def new_record(
-    request: SimulationRequest, *, task: str, status: SimStatus, **extra: Any
-) -> SimulationRecord:
-    """A row describing ``request``, before anything is sent for it."""
-    payload = request.to_wire()
-    settings = request.settings
-    return SimulationRecord(
-        request_hash=request_hash(request),
-        payload=payload,
-        expression=request.regular or request.combo or request.selection,
-        sim_type=str(request.type),
-        instrument_type=settings.instrument_type,
-        region=settings.region,
-        delay=settings.delay,
-        language=settings.language,
-        universe=settings.universe,
-        task=task,
-        status=status,
-        **extra,
-    )
+def record_values(
+    payload: dict[str, Any], digest: str, *, task: str, alpha_id: str | None
+) -> dict[str, Any]:
+    """Insert values for a queued request or a result reused from the dedup table."""
+    settings = payload["settings"]
+    reused = alpha_id is not None
+    return {
+        "request_hash": digest,
+        "payload": payload,
+        "expression": payload.get("regular") or payload.get("combo") or payload.get("selection"),
+        "sim_type": str(payload["type"]),
+        "instrument_type": settings["instrumentType"],
+        "region": settings["region"],
+        "delay": settings["delay"],
+        "language": settings["language"],
+        "universe": settings["universe"],
+        "task": task,
+        "status": SimStatus.SKIPPED if reused else SimStatus.QUEUED,
+        "alpha_id": alpha_id,
+        "message": "Identical alpha already simulated; reused the existing result."
+        if reused
+        else None,
+        "finished_at": utcnow() if reused else None,
+    }
 
 
 async def record_launch(
@@ -287,7 +359,7 @@ def read_outcome(status_code: int, body: Any, retry_after: float | None) -> Outc
     if status_code == 401:
         return Outcome("unauthorized", delay=retry_after)
     if status_code == 404:
-        return Outcome("gone", SimStatus.ERROR, message="BRAIN no longer has this simulation.")
+        return Outcome("gone", SimStatus.ERROR, message=MISSING)
     data: dict[str, Any] = body if isinstance(body, dict) else {}
     if status_code >= 400:
         return Outcome("retry", delay=retry_after, message=_text(data, "detail"))
@@ -308,11 +380,13 @@ def read_outcome(status_code: int, body: Any, retry_after: float | None) -> Outc
     if data.get("status") and platform is None:
         unknown = f"Unrecognised status {data['status']!r}"
         return Outcome("retry", delay=retry_after, message=unknown)
+    message = _text(data, "message") or _text(data, "detail") or _text(data, "details")
     children = tuple(str(c) for c in data.get("children") or ())
     if children:
-        return Outcome("fanout", platform_status=platform, children=children, progress=1.0)
+        return Outcome(
+            "fanout", platform_status=platform, children=children, progress=1.0, message=message
+        )
 
-    message = _text(data, "message") or _text(data, "detail") or _text(data, "details")
     alpha_id = data.get("alpha") if isinstance(data.get("alpha"), str) else None
     location = data.get("location")
     if isinstance(location, str) and location and not message and platform != "COMPLETE":

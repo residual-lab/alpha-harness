@@ -32,6 +32,10 @@ router = APIRouter(prefix="/api/search-lab", tags=["search-lab"])
 
 
 class Options(Out):
+    cross_sectional: list[str]
+    time_series: list[str]
+    group: list[str]
+    additional: list[str]
     vector: list[str]
     decays: list[int]
     max_simulations: int
@@ -48,9 +52,13 @@ class Preview(Out):
 
 @router.get("/options")
 async def options(state: State) -> Options:
-    operators = await account_operators(state, refresh=False)
+    cat = search.catalogue(await account_operators(state, refresh=False))
     return Options(
-        vector=list(search.catalogue(operators).vector),
+        cross_sectional=list(cat.cs),
+        time_series=list(cat.ts),
+        group=list(cat.group),
+        additional=list(cat.additional),
+        vector=list(cat.vector),
         decays=list(search.DECAYS),
         max_simulations=search.MAX_SIMULATIONS,
     )
@@ -60,14 +68,24 @@ async def _plan(body: SearchRequest, state: Any) -> dict[str, Any]:
     """Everything a task would search, checked, without queueing anything."""
     market = await market_for(body, state)
     problems, pool = market["problems"], market["pool"]
-    cat = search.catalogue(market["operators"])
+    cat: search.Catalogue = market["catalogue"]
+    first: list[dict[str, str]] = []
+    if body.operators is not None:
+        cat = cat.selected(body.operators)
+        missing = sorted(set(body.operators).difference(cat.cs, cat.ts, cat.group))
+        if missing:
+            problems.append(f"Remove {', '.join(missing)} or restore automatic operator selection.")
+        elif not body.operators:
+            problems.append("Choose at least one operator or restore the defaults.")
+        first = search.operator_pass(cat, body.operators)
     shapes = search.families(cat)
-    if market["operators"] and not shapes:
+    if market["operators"] and not shapes and body.operators is None:
         problems.append("None of your operators fit a search shape.")
 
     space = {
         "fields": pool.fields,
         "families": list(shapes),
+        "operator_pass": first,
         "cs": list(cat.cs),
         "ts": list(cat.ts),
         "group": list(cat.group),
@@ -85,9 +103,10 @@ async def _plan(body: SearchRequest, state: Any) -> dict[str, Any]:
     if not problems:
         run = SearchParams(region=body.region, delay=body.delay, space=space)
         choices = search.field_choices(space)
+        order = iter(first)
         sample = preview_samples(
             lambda rng: search.request_for(
-                search.suggest(search.RandomTrial(rng), space, choices), run
+                search.suggest(search.RandomTrial(rng, next(order, None)), space, choices), run
             ),
             tries=5,
         )
