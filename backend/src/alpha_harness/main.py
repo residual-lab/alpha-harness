@@ -32,6 +32,7 @@ from .api import (
     catalog,
     chat,
     competitions,
+    consultant,
     diagnostics,
     ga,
     lab_tasks,
@@ -202,6 +203,7 @@ def create_app() -> FastAPI:
     app.include_router(super_lab.router)
     app.include_router(chat.router)
     app.include_router(competitions.router)
+    app.include_router(consultant.router)
     app.include_router(spc.router)
     app.include_router(update.router)
     app.include_router(diagnostics.router)

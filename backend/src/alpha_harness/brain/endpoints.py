@@ -377,6 +377,16 @@ class BrainEndpoints:
         items = r.body.get("pyramids") if isinstance(r.body, dict) else None
         return items if isinstance(items, list) else []
 
+    async def consultant(self) -> dict[str, Any]:
+        """BRAIN's own ``/users/self/consultant``: the value factor and the day's Osmosis rank."""
+        body = (await self.client.request_retrying("GET", "/users/self/consultant")).body
+        return body if isinstance(body, dict) else {}
+
+    async def consultant_summary(self) -> dict[str, Any]:
+        """The Genius page's figures by quarter, plus the Osmosis points allocated per market."""
+        body = (await self.client.request_retrying("GET", "/users/self/consultant/summary")).body
+        return body if isinstance(body, dict) else {}
+
     async def quarters(self) -> list[dict[str, str]]:
         """``{name, startDate, endDate}`` for each quarter BRAIN's Genius page offers, newest
         first. ``name`` reads ``2026-Q4``; both dates are inclusive."""
