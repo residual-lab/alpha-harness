@@ -13,7 +13,13 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from .altcha import Challenge
-from .errors import BrainError, BrainServiceUnavailable, BrainVerificationRequired
+from .client import DEFAULT_VERSION
+from .errors import (
+    BrainError,
+    BrainNotFound,
+    BrainServiceUnavailable,
+    BrainVerificationRequired,
+)
 from .platform import ALL_FIELDS_CEILING, ALL_FIELDS_PAGE
 from .schemas import (
     BULK_FIELDS,
@@ -37,6 +43,7 @@ V_SETTINGS_SCHEMA = "4.0"
 V_FIELDS_ALL = "3.0"
 V_ALPHA_LIST = "4.0"
 V_ALPHA_SUMMARY = "4.0"
+V_BASE_PAYMENT = "3.0"
 
 SUBMISSIONS_PATH = "/users/self/activities/submissions"
 
@@ -248,6 +255,22 @@ class BrainEndpoints:
         r = await self.client.request("PATCH", f"/alphas/{alpha_id}", json_body=properties)
         return r.body if isinstance(r.body, dict) else {}
 
+    async def start_submission(self, alpha_id: str) -> None:
+        """Submit an Alpha. Irreversible, so it is sent once and never retried."""
+        await self.client.request("POST", f"/alphas/{alpha_id}/submit")
+
+    async def submission(self, alpha_id: str) -> dict[str, Any]:
+        """Wait for a started submission to settle, and return the checks BRAIN sent, if any.
+
+        Neither answer proves it went in: BRAIN ends a successful one with a 404 or with a 200
+        carrying the checks, so the caller reads the Alpha's status.
+        """
+        try:
+            r = await self.client.poll(f"/alphas/{alpha_id}/submit")
+        except BrainNotFound:
+            return {}
+        return r.body if isinstance(r.body, dict) else {}
+
     async def list_alphas(self, query: AlphaQuery) -> dict[str, Any]:
         """One page of your alphas, with the total match count."""
         r = await self.client.request("GET", query.path(), version=V_ALPHA_LIST)
@@ -386,6 +409,27 @@ class BrainEndpoints:
         """The Genius page's figures by quarter, plus the Osmosis points allocated per market."""
         body = (await self.client.request_retrying("GET", "/users/self/consultant/summary")).body
         return body if isinstance(body, dict) else {}
+
+    async def messages(self, limit: int) -> dict[str, Any]:
+        """BRAIN's notifications, newest first, their bodies in HTML: ``{count, results}``."""
+        r = await self.client.request_retrying(
+            "GET", "/users/self/messages", params={"order": "-dateCreated", "limit": limit}
+        )
+        return r.body if isinstance(r.body, dict) else {}
+
+    async def streak(self) -> dict[str, Any]:
+        """The simulation streak, its last days and this quarter's streak freeze."""
+        body = (await self.client.request_retrying("GET", "/users/self/streak")).body
+        return body if isinstance(body, dict) else {}
+
+    async def activity(self, name: str) -> dict[str, Any]:
+        """One daily record from the Performance page: totals by period, and dated rows laid
+        out by the ``schema`` beside them."""
+        version = V_BASE_PAYMENT if name == "base-payment" else DEFAULT_VERSION
+        r = await self.client.request_retrying(
+            "GET", f"/users/self/activities/{name}", version=version
+        )
+        return r.body if isinstance(r.body, dict) else {}
 
     async def quarters(self) -> list[dict[str, str]]:
         """``{name, startDate, endDate}`` for each quarter BRAIN's Genius page offers, newest

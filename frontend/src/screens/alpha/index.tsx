@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useCanGoBack, useParams, useRouter } from '@tanstack/react-router'
-import { ArrowLeftIcon, ExternalLinkIcon } from 'lucide-react'
+import { ArrowLeftIcon } from 'lucide-react'
 import { useState } from 'react'
 import { DetailSheet } from '@/screens/pool/detail'
 import {
@@ -24,6 +24,7 @@ import {
 } from './panels'
 import { PropertiesPanel } from './properties'
 import { SettingsList } from './settings-list'
+import { SubmitAlpha } from './submit'
 
 const BACK =
   'inline-flex w-fit items-center gap-1 px-1 text-body-compact text-ink-subtle hover:text-ink'
@@ -183,19 +184,8 @@ function Header({
                 disabled={!unsubmitted || failing || quick}
               />
             )}
-            {unsubmitted && !failing && !quick && !hidingTest ? (
-              <Button
-                size="sm"
-                variant="primary"
-                title="Submitting is permanent, so it happens on BRAIN: this opens the Alpha there"
-                render={<a href={a.brainUrl} target="_blank" rel="noopener noreferrer" />}
-              >
-                <ExternalLinkIcon aria-hidden />
-                Submit on BRAIN
-              </Button>
-            ) : (
-              <OpenInBrain url={a.brainUrl} />
-            )}
+            {unsubmitted && !failing && !quick && !hidingTest && <SubmitAlpha alpha={a} />}
+            <OpenInBrain url={a.brainUrl} />
           </>
         )}
         <AlphaActionsMenu

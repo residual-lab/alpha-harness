@@ -233,6 +233,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/alphas/{alpha_id}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Submission
+         * @description Follow a submission already started, and say whether the Alpha is in. Never submits.
+         */
+        get: operations["submission_api_alphas__alpha_id__submit_get"];
+        put?: never;
+        /**
+         * Submit Alpha
+         * @description Submit one Alpha to BRAIN and wait for the outcome. **Irreversible**, and counts toward
+         *     the daily cap.
+         *
+         *     ``submitted`` is read from the Alpha afterwards; ``failedChecks`` says why BRAIN refused.
+         *     On an error or timeout, ask ``GET`` on this path before submitting again.
+         */
+        post: operations["submit_alpha_api_alphas__alpha_id__submit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/brain-window": {
         parameters: {
             query?: never;
@@ -828,6 +856,63 @@ export interface paths {
          * @description ``leaderboard`` holds ``valueFactor``, ``weightFactor`` and ``dailyOsmosisRank``.
          */
         get: operations["consultant_api_consultant_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/consultant/activities/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Activity
+         * @description Simulations, submissions or pay: totals by period and one row per day that had any.
+         */
+        get: operations["activity_api_consultant_activities__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/consultant/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Messages
+         * @description BRAIN's notifications, newest first. Reading them here does not mark them read.
+         */
+        get: operations["messages_api_consultant_messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/consultant/streak": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Streak */
+        get: operations["streak_api_consultant_streak_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2776,6 +2861,44 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** Activity */
+        Activity: {
+            /** Currency */
+            currency: string | null;
+            current?: components["schemas"]["ActivityPeriod"] | null;
+            previous?: components["schemas"]["ActivityPeriod"] | null;
+            /** Rows */
+            rows: components["schemas"]["ActivityRow"][];
+            total?: components["schemas"]["ActivityPeriod"] | null;
+            yesterday?: components["schemas"]["ActivityPeriod"] | null;
+            ytd?: components["schemas"]["ActivityPeriod"] | null;
+        };
+        /** ActivityPeriod */
+        ActivityPeriod: {
+            /** End */
+            end: string;
+            /** Regularalpha */
+            regularAlpha?: number | null;
+            /** Start */
+            start: string;
+            /** Superalpha */
+            superAlpha?: number | null;
+            /** Value */
+            value: number;
+        };
+        /** ActivityRow */
+        ActivityRow: {
+            /** Date */
+            date: string;
+            /** Regularalpha */
+            regularAlpha?: number | null;
+            /** Superalpha */
+            superAlpha?: number | null;
+            /** Type */
+            type?: string | null;
+            /** Value */
+            value: number;
+        };
         /** AddKey */
         AddKey: {
             /**
@@ -4492,6 +4615,31 @@ export interface components {
             /** Universe */
             universe: string;
         };
+        /** Message */
+        Message: {
+            /** Datecreated */
+            dateCreated: string;
+            /** Description */
+            description?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Read
+             * @default true
+             */
+            read: boolean;
+            /** Title */
+            title: string;
+            /** Type */
+            type?: string | null;
+        };
+        /** Messages */
+        Messages: {
+            /** Count */
+            count: number;
+            /** Results */
+            results: components["schemas"]["Message"][];
+        };
         /**
          * ModelInfo
          * @description One model and the limits its user gave it. Each key gets these limits in full.
@@ -6027,6 +6175,26 @@ export interface components {
             /** Templates */
             templates?: components["schemas"]["StatsItem"][];
         };
+        /** Streak */
+        Streak: {
+            /** Active */
+            active: number;
+            /** Activetoday */
+            activeToday: boolean;
+            freeze?: components["schemas"]["StreakFreeze"] | null;
+            /** Max */
+            max: number;
+        };
+        /** StreakFreeze */
+        StreakFreeze: {
+            /**
+             * Eligible
+             * @default false
+             */
+            eligible: boolean;
+            /** Useddate */
+            usedDate?: string | null;
+        };
         /**
          * StudyStatus
          * @enum {string}
@@ -6079,6 +6247,25 @@ export interface components {
             sharpe: number | null;
             /** Verdict */
             verdict: string;
+        };
+        /** SubmitResult */
+        SubmitResult: {
+            /** Alphaid */
+            alphaId: string;
+            /** Datesubmitted */
+            dateSubmitted: string | null;
+            /** Failedchecks */
+            failedChecks: {
+                [key: string]: unknown;
+            }[];
+            /** Stage */
+            stage: string | null;
+            /** Status */
+            status: string | null;
+            /** Submitted */
+            submitted: boolean;
+            /** Submittedregions */
+            submittedRegions: string[];
         };
         /** SubmittableAlpha */
         SubmittableAlpha: {
@@ -7274,6 +7461,68 @@ export interface operations {
             };
         };
     };
+    submission_api_alphas__alpha_id__submit_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alpha_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmitResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_alpha_api_alphas__alpha_id__submit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alpha_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmitResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     brain_window_api_auth_brain_window_post: {
         parameters: {
             query?: never;
@@ -8137,6 +8386,88 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    activity_api_consultant_activities__name__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: "simulations" | "submissions" | "base-payment" | "other-payment";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Activity"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    messages_api_consultant_messages_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Messages"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    streak_api_consultant_streak_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Streak"];
                 };
             };
         };

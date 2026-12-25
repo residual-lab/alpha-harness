@@ -1,10 +1,9 @@
-"""The alpha pool on BRAIN: summary, the Alpha page, check, correlate, edit properties, tag
-several at once, flip one's sign.
+"""The alpha pool on BRAIN: summary, the Alpha page, check, submit, correlate, edit properties,
+tag several at once, flip one's sign.
 
-**There is no submit endpoint, deliberately.** Submitting an alpha is irreversible, so the
-guard against doing it by accident is that no route, service or client wrapper for it
-exists. Correlations are slow, rate-limited jobs, so their answers are kept in
-``brain_cache`` until the user refreshes.
+Submitting an Alpha is irreversible, so it takes one named Alpha per call, nothing in the app
+calls it on its own, and there is no bulk route. Correlations are slow, rate-limited jobs, so
+their answers are kept in ``brain_cache`` until the user refreshes.
 """
 
 import asyncio
@@ -12,14 +11,15 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
+import structlog
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field, RootModel
 from sqlalchemy import delete, update
 
 from .. import preferences
-from ..brain.errors import BrainBusy, BrainError
+from ..brain.errors import BrainBusy, BrainError, BrainForbidden
 from ..brain.platform import MULTI_SIMULATION_SIZE, PLATFORM_ALPHA_URL
-from ..brain.schemas import FULL_MODE
+from ..brain.schemas import FULL_MODE, Alpha
 from ..brain.settings_schema import chosen_labels
 from ..db.models import BrainCache, Study, utcnow
 from ..labs.fastexpr import ParseError, data_fields, negated, parse, render
@@ -33,6 +33,9 @@ from .deps import State, refuse
 
 router = APIRouter(prefix="/api/alphas", tags=["alphas"])
 
+log = structlog.get_logger(__name__)
+
+AlphaId = Annotated[str, Field(pattern=r"^[A-Za-z0-9]{1,64}$")]
 CorrelationKind = Literal["self", "prod", "power-pool"]
 Refresh = Annotated[bool, Query(description="Ask BRAIN again instead of reading the cache.")]
 CachedOnly = Annotated[
@@ -107,15 +110,24 @@ class AlphaProperties(BaseModel):
 
 
 class TagRequest(BaseModel):
-    alpha_ids: list[Annotated[str, Field(pattern=r"^[A-Za-z0-9]{1,64}$")]] = Field(
-        min_length=1, max_length=MAX_TAGGED
-    )
+    alpha_ids: list[AlphaId] = Field(min_length=1, max_length=MAX_TAGGED)
     tags: list[str] = Field(min_length=1, max_length=20)
 
 
 class TagResult(Out):
     tagged: list[str]
     failed: dict[str, str]
+
+
+class SubmitResult(Out):
+    alpha_id: str
+    submitted: bool
+    status: str | None
+    stage: str | None
+    date_submitted: str | None
+    failed_checks: list[dict[str, Any]]
+    #: The regions a region-agnostic parent took in with it; BRAIN leaves out those that fail.
+    submitted_regions: list[str]
 
 
 type Fetch = Callable[[], Awaitable[dict[str, Any]]]
@@ -512,6 +524,100 @@ async def check_alpha(alpha_id: str, state: State) -> BrainPayload:
             await _forget(state, f"alpha:{child_id}")
     await _forget(state, f"alpha:{alpha_id}")
     return BrainPayload(body)
+
+
+def _failed_checks(body: Any) -> list[dict[str, Any]]:
+    block = body.get("is") if isinstance(body, dict) else None
+    checks = block.get("checks") if isinstance(block, dict) else None
+    return [c for c in checks or [] if isinstance(c, dict) and c.get("result") == "FAIL"]
+
+
+async def _keep_submitted(state: State, body: dict[str, Any]) -> bool:
+    """Save an Alpha to the caches if it is submitted, and say whether it is."""
+    if body.get("status") in (None, "UNSUBMITTED"):
+        return False
+    alpha_id = str(body.get("id"))
+    await _store(state, f"alpha:{alpha_id}", body)
+    try:
+        await state.alphas.save_alpha(Alpha.model_validate(body))
+    except ValueError as exc:
+        # The Alpha is in either way; the next sync brings the vault up to date.
+        log.warning("alpha_submit_not_stored", alpha_id=alpha_id, error=str(exc))
+    return True
+
+
+async def _submitted_regions(state: State, children: list[Any]) -> list[str]:
+    regions: list[str] = []
+    for child_id in children:
+        try:
+            child = await state.endpoints.alpha_body(str(child_id))
+        except BrainError as exc:
+            log.warning("alpha_submit_child_unread", alpha_id=child_id, error=exc.message)
+            continue
+        if await _keep_submitted(state, child):
+            regions.append(str((child.get("settings") or {}).get("region")))
+    return regions
+
+
+async def _submit_result(
+    state: State, alpha_id: str, failed_checks: list[dict[str, Any]]
+) -> SubmitResult:
+    """What the Alpha itself says about its submission, saved to the vault if it went in."""
+    body = await state.endpoints.alpha_body(alpha_id)
+    submitted = await _keep_submitted(state, body)
+    children = body.get("children") or []
+    return SubmitResult(
+        alpha_id=alpha_id,
+        submitted=submitted,
+        status=body.get("status"),
+        stage=body.get("stage"),
+        date_submitted=body.get("dateSubmitted"),
+        failed_checks=[] if submitted else failed_checks,
+        submitted_regions=await _submitted_regions(state, children) if submitted else [],
+    )
+
+
+@router.post("/{alpha_id}/submit")
+async def submit_alpha(alpha_id: AlphaId, state: State) -> SubmitResult:
+    """Submit one Alpha to BRAIN and wait for the outcome. **Irreversible**, and counts toward
+    the daily cap.
+
+    ``submitted`` is read from the Alpha afterwards; ``failedChecks`` says why BRAIN refused.
+    On an error or timeout, ask ``GET`` on this path before submitting again.
+    """
+    before = await state.endpoints.alpha_body(alpha_id)
+    if before.get("type") == "RA_CHILD":
+        raise refuse(422, "region_child", "Only the parent region-agnostic Alpha can be submitted.")
+    if before.get("status") != "UNSUBMITTED":
+        raise refuse(
+            409, "not_unsubmitted", f"{alpha_id} is {before.get('status')}, so it was not sent."
+        )
+    log.info("alpha_submit", alpha_id=alpha_id)
+    try:
+        await state.endpoints.start_submission(alpha_id)
+    except BrainForbidden as exc:
+        if not (failed := _failed_checks(exc.body)):
+            raise
+        return await _submit_result(state, alpha_id, failed)
+    except BrainError as exc:
+        # BRAIN may have taken it before the connection broke, so look instead of reporting failure.
+        if not exc.maybe_delivered:
+            raise
+        log.warning("alpha_submit_unanswered", alpha_id=alpha_id, error=exc.message)
+    result = await submission(alpha_id, state)
+    log.info("alpha_submit_settled", alpha_id=alpha_id, submitted=result.submitted)
+    return result
+
+
+@router.get("/{alpha_id}/submit")
+async def submission(alpha_id: AlphaId, state: State) -> SubmitResult:
+    """Follow a submission already started, and say whether the Alpha is in. Never submits."""
+    try:
+        failed = _failed_checks(await state.endpoints.submission(alpha_id))
+    except BrainForbidden as exc:
+        if not (failed := _failed_checks(exc.body)):
+            raise
+    return await _submit_result(state, alpha_id, failed)
 
 
 @router.get("/{alpha_id}/correlations/{kind}")

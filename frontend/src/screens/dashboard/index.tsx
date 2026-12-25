@@ -1,6 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { AwardIcon, CpuIcon, LayersIcon, SendIcon, SquareFunctionIcon } from 'lucide-react'
+import {
+  AwardIcon,
+  CpuIcon,
+  FlameIcon,
+  LayersIcon,
+  SendIcon,
+  SquareFunctionIcon,
+} from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { today } from '@/api/core'
 import type { components } from '@/api/generated'
@@ -13,8 +20,13 @@ type QuarterStanding = components['schemas']['QuarterStanding']
 import { useNow } from '@/lib/now'
 import { useRefetchOn } from '@/lib/ws'
 import { ErrorNotice, LINK, Page, Panel, Progress, Skeleton, TEXT_TONE, type Tone } from '@/ui/kit'
+import { ActivityPanel } from './activity'
+import { streak as streakQuery } from './consultant'
+import { GeniusPanel, StatsPanel } from './genius'
 import { GettingStarted } from './getting-started'
+import { Notifications } from './notifications'
 import { OperatorUsageDialog, operatorUsage } from './operators'
+import { PayPanel } from './pay'
 import { RunToday } from './run-today'
 import { WorkInFlight } from './work'
 
@@ -32,6 +44,8 @@ export function DashboardScreen() {
     staleTime: 10 * 60 * 1000,
   })
   const operators = useQuery(operatorUsage)
+  const streak = useQuery(streakQuery)
+  useRefetchOn('simulations', streakQuery.queryKey, 60_000)
   const [showOperators, setShowOperators] = useState(false)
   const used = operators.data?.operators.filter((o) => o.alphas > 0).length ?? 0
 
@@ -48,7 +62,7 @@ export function DashboardScreen() {
       <RunToday today={day.data} />
       {day.isError && <ErrorNotice error={day.error} title="Today's figures could not load" />}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
         <StatTile
           icon={<AwardIcon />}
           label="Submitted Alphas"
@@ -152,7 +166,6 @@ export function DashboardScreen() {
           }
         />
         <StatTile
-          className="sm:col-span-2 2xl:col-span-1"
           icon={<SquareFunctionIcon />}
           label="Operators Used"
           loading={operators.isPending}
@@ -184,6 +197,39 @@ export function DashboardScreen() {
             )
           }
         />
+        <StatTile
+          icon={<FlameIcon />}
+          label="Simulation Streak"
+          loading={streak.isPending}
+          value={
+            streak.data ? (
+              <>
+                {fmt.int(streak.data.active)}
+                <span className="text-body text-ink-subtle">
+                  {' '}
+                  / best {fmt.int(streak.data.max)}
+                </span>
+              </>
+            ) : (
+              DASH
+            )
+          }
+          hint={
+            streak.data ? (
+              <>
+                {streak.data.activeToday ? (
+                  'Today counts already'
+                ) : (
+                  <span className="text-status-warning">Simulate today to keep it</span>
+                )}
+                {streak.data.freeze?.usedDate &&
+                  ` · freeze used ${fmt.date(streak.data.freeze.usedDate)}`}
+              </>
+            ) : (
+              errorMessage(streak.error)
+            )
+          }
+        />
       </div>
       {operators.data && (
         <OperatorUsageDialog
@@ -204,6 +250,17 @@ export function DashboardScreen() {
       )}
 
       <WorkInFlight />
+
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-2">
+        <GeniusPanel />
+        <div className="flex min-w-0 flex-col gap-4">
+          <Notifications />
+          <StatsPanel />
+        </div>
+        <ActivityPanel name="simulations" title="Simulated Alphas" />
+        <ActivityPanel name="submissions" title="Submitted Alphas" />
+      </div>
+      <PayPanel />
     </Page>
   )
 }
@@ -236,7 +293,6 @@ function StatTile({
   tone = 'neutral',
   loading,
   extra,
-  className = '',
 }: {
   icon?: ReactNode
   label: string
@@ -245,10 +301,9 @@ function StatTile({
   tone?: Tone
   loading: boolean
   extra?: ReactNode
-  className?: string
 }) {
   return (
-    <Panel className={className} bodyClassName="flex h-full flex-col justify-between gap-3">
+    <Panel bodyClassName="flex h-full flex-col justify-between gap-3">
       <div className="flex min-h-5 items-center gap-2">
         {icon && <span className="text-ink-subtle [&_svg]:size-3.5">{icon}</span>}
         <span className="text-caption font-medium uppercase tracking-wide text-ink-subtle">

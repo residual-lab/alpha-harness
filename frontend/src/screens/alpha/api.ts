@@ -66,6 +66,8 @@ export const alpha = {
     http.patch<AlphaInfo>(`/api/alphas/${id(alphaId)}`, body),
   tag: (alphaIds: string[], tags: string[]) =>
     http.post<Schemas['TagResult']>('/api/alphas/tags', { alpha_ids: alphaIds, tags }),
+  submit: (alphaId: string) =>
+    http.post<Schemas['SubmitResult']>(`/api/alphas/${id(alphaId)}/submit`),
   flip: (alphaId: string) => http.post<Schemas['AddedTask']>(`/api/alphas/${id(alphaId)}/flip`),
   describe: (alphaId: string) =>
     http.post<AlphaDescription>(`/api/alphas/${id(alphaId)}/description`),
