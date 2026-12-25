@@ -31,7 +31,7 @@ export function Header() {
         <SidebarToggle />
         <HeaderCores />
       </div>
-      <div className="flex shrink-0 items-center gap-4">
+      <div className="flex shrink-0 items-center gap-4 max-sm:gap-2">
         <Clocks />
         <PauseChip />
         <ConnectionNotice />
@@ -232,7 +232,7 @@ function ConnectionNotice() {
         className="flex h-7 items-center gap-1.5 rounded-md border border-status-warning-edge bg-status-warning-tint px-3 text-body-compact whitespace-nowrap text-status-warning"
       >
         <span className="size-1.5 animate-pulse rounded-pill bg-status-warning" aria-hidden />
-        Reconnecting…
+        <span className="max-sm:sr-only">Reconnecting…</span>
       </span>
     </Tooltip>
   )
@@ -259,7 +259,7 @@ function Clocks() {
         icon={<ClockIcon className="size-3.5 text-ink-subtle" aria-hidden />}
         label="BRAIN Session"
         hint="BRAIN Session Time To Live"
-        wide
+        iconUntilLg
       >
         <span
           className={cn(
@@ -300,6 +300,7 @@ function Clock({
   hint,
   valueFirst,
   wide,
+  iconUntilLg,
   children,
 }: {
   icon?: ReactNode
@@ -307,9 +308,10 @@ function Clock({
   hint?: string
   valueFirst?: boolean
   wide?: boolean
+  iconUntilLg?: boolean
   children: ReactNode
 }) {
-  const name = <span className="max-sm:sr-only">{label}</span>
+  const name = <span className={iconUntilLg ? 'max-lg:sr-only' : 'max-sm:sr-only'}>{label}</span>
   const body = (
     <span
       className={cn(

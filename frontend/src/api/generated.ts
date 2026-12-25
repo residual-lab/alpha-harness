@@ -62,7 +62,7 @@ export interface paths {
         head?: never;
         /**
          * Update Properties
-         * @description Save the Alpha's name, category, colour, tags and description on BRAIN.
+         * @description Save the Alpha's name, category, colour, tags and descriptions on BRAIN.
          *
          *     Normalised the way the platform's own client sends them: a blank or ``NONE`` colour,
          *     a blank name or category become null; an empty description is left out.
@@ -227,6 +227,34 @@ export interface paths {
         get: operations["recordset_api_alphas__alpha_id__recordsets__name__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/alphas/{alpha_id}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Submission
+         * @description Follow a submission already started, and say whether the Alpha is in. Never submits.
+         */
+        get: operations["submission_api_alphas__alpha_id__submit_get"];
+        put?: never;
+        /**
+         * Submit Alpha
+         * @description Submit one Alpha to BRAIN and wait for the outcome. **Irreversible**, and counts toward
+         *     the daily cap.
+         *
+         *     ``submitted`` is read from the Alpha afterwards; ``failedChecks`` says why BRAIN refused.
+         *     On an error or timeout, ask ``GET`` on this path before submitting again.
+         */
+        post: operations["submit_alpha_api_alphas__alpha_id__submit_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -816,6 +844,105 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/consultant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Consultant
+         * @description ``leaderboard`` holds ``valueFactor``, ``weightFactor`` and ``dailyOsmosisRank``.
+         */
+        get: operations["consultant_api_consultant_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/consultant/activities/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Activity
+         * @description Simulations, submissions or pay: totals by period and one row per day that had any.
+         */
+        get: operations["activity_api_consultant_activities__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/consultant/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Messages
+         * @description Messages to this account, or BRAIN's announcements to everyone, newest first.
+         *
+         *     Reading them here does not mark them read.
+         */
+        get: operations["messages_api_consultant_messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/consultant/streak": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Streak */
+        get: operations["streak_api_consultant_streak_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/consultant/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Summary
+         * @description Genius performance by quarter and Osmosis points by region and delay.
+         */
+        get: operations["summary_api_consultant_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/diagnostics/export": {
         parameters: {
             query?: never;
@@ -1287,6 +1414,93 @@ export interface paths {
          * @description The task's best Alphas on what it searches for. Seeds are not among them.
          */
         get: operations["top_api_lab_tasks__task_id__top_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/leaderboards/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Board
+         * @description How a board can be read: its periods, groupings, columns and filters.
+         *
+         *     Without ``period`` it is the newest one BRAIN has filled. ``groupings`` is empty while
+         *     BRAIN cannot serve the period asked for.
+         */
+        get: operations["board_api_leaderboards__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/leaderboards/{name}/marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Marks
+         * @description The median and the top-tenth figure of each column, over everyone on the board.
+         *
+         *     BRAIN reports no averages, so each is the one row that far down the sorted board.
+         */
+        get: operations["marks_api_leaderboards__name__marks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/leaderboards/{name}/place": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Place
+         * @description Where a user stands when the board is sorted by ``order``: one below everyone ahead.
+         *
+         *     BRAIN cannot filter by a figure, so this halves the sorted board until it finds theirs.
+         */
+        get: operations["place_api_leaderboards__name__place_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/leaderboards/{name}/rows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Rows
+         * @description One page of a board. ``order`` is a column name, with a leading ``-`` for highest first.
+         */
+        get: operations["rows_api_leaderboards__name__rows_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1940,6 +2154,94 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/spc/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Entries */
+        get: operations["entries_api_spc_entries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spc/entries/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Entry */
+        get: operations["entry_api_spc_entries__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spc/entries/{slug}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit */
+        post: operations["submit_api_spc_entries__slug__submit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spc/submissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Submissions */
+        get: operations["submissions_api_spc_submissions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spc/submissions/{submission_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set Weight
+         * @description Change one prompt's weight on BRAIN. It applies from the prompt's next frequency cycle.
+         */
+        patch: operations["set_weight_api_spc_submissions__submission_id__patch"];
         trace?: never;
     };
     "/api/super-lab/plan": {
@@ -2711,6 +3013,44 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** Activity */
+        Activity: {
+            /** Currency */
+            currency: string | null;
+            current?: components["schemas"]["ActivityPeriod"] | null;
+            previous?: components["schemas"]["ActivityPeriod"] | null;
+            /** Rows */
+            rows: components["schemas"]["ActivityRow"][];
+            total?: components["schemas"]["ActivityPeriod"] | null;
+            yesterday?: components["schemas"]["ActivityPeriod"] | null;
+            ytd?: components["schemas"]["ActivityPeriod"] | null;
+        };
+        /** ActivityPeriod */
+        ActivityPeriod: {
+            /** End */
+            end: string;
+            /** Regularalpha */
+            regularAlpha?: number | null;
+            /** Start */
+            start: string;
+            /** Superalpha */
+            superAlpha?: number | null;
+            /** Value */
+            value: number;
+        };
+        /** ActivityRow */
+        ActivityRow: {
+            /** Date */
+            date: string;
+            /** Regularalpha */
+            regularAlpha?: number | null;
+            /** Superalpha */
+            superAlpha?: number | null;
+            /** Type */
+            type?: string | null;
+            /** Value */
+            value: number;
+        };
         /** AddKey */
         AddKey: {
             /**
@@ -2962,10 +3302,14 @@ export interface components {
             category?: string | null;
             /** Color */
             color?: string | null;
+            /** Combo Description */
+            combo_description?: string | null;
             /** Description */
             description?: string | null;
             /** Name */
             name?: string | null;
+            /** Selection Description */
+            selection_description?: string | null;
             /** Tags */
             tags?: string[];
         };
@@ -3208,6 +3552,61 @@ export interface components {
             passesFirst: boolean;
             /** Sharpe */
             sharpe: number | null;
+        };
+        /** Board */
+        Board: {
+            /** Columns */
+            columns: {
+                [key: string]: components["schemas"]["BoardColumn"];
+            };
+            /** Groupings */
+            groupings: components["schemas"]["BoardGrouping"][];
+            /** Period */
+            period: string | null;
+            /** Periods */
+            periods: components["schemas"]["BoardChoice"][];
+        };
+        /** BoardChoice */
+        BoardChoice: {
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
+        /** BoardColumn */
+        BoardColumn: {
+            /** Choices */
+            choices?: components["schemas"]["BoardChoice"][];
+            /** Description */
+            description?: string | null;
+            /** Label */
+            label: string;
+            /** Name */
+            name: string;
+            /** Rounding */
+            rounding?: number | null;
+            /** Type */
+            type: string;
+        };
+        /** BoardGrouping */
+        BoardGrouping: {
+            /** Columns */
+            columns: string[];
+            /** Filters */
+            filters: string[];
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
+        /** BoardRows */
+        BoardRows: {
+            /** Count */
+            count: number;
+            /** Results */
+            results: {
+                [key: string]: unknown;
+            }[];
         };
         /** BrainCookie */
         BrainCookie: {
@@ -4469,6 +4868,13 @@ export interface components {
             /** Password */
             password?: string | null;
         };
+        /** Mark */
+        Mark: {
+            /** Median */
+            median: number | null;
+            /** Toptenth */
+            topTenth: number | null;
+        };
         /** Market */
         Market: {
             /** Delay */
@@ -4503,6 +4909,31 @@ export interface components {
             total: number;
             /** Universe */
             universe: string;
+        };
+        /** Message */
+        Message: {
+            /** Datecreated */
+            dateCreated: string;
+            /** Description */
+            description?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Read
+             * @default true
+             */
+            read: boolean;
+            /** Title */
+            title: string;
+            /** Type */
+            type?: string | null;
+        };
+        /** Messages */
+        Messages: {
+            /** Count */
+            count: number;
+            /** Results */
+            results: components["schemas"]["Message"][];
         };
         /**
          * ModelInfo
@@ -4831,6 +5262,13 @@ export interface components {
             inSample: components["schemas"]["Period"];
             test: components["schemas"]["Period"] | null;
             train: components["schemas"]["Period"] | null;
+        };
+        /** Place */
+        Place: {
+            /** Count */
+            count: number;
+            /** Place */
+            place: number;
         };
         /** PlanTotals */
         PlanTotals: {
@@ -5950,6 +6388,89 @@ export interface components {
             /** Universe */
             universe: string | null;
         };
+        /** SpcEntries */
+        SpcEntries: {
+            /** Entries */
+            entries: components["schemas"]["SpcEntrySummary"][];
+            /** Folder */
+            folder: string;
+        };
+        /** SpcEntry */
+        SpcEntry: {
+            /** Characters */
+            characters: number;
+            /** Frequency */
+            frequency: string;
+            /** Instruments */
+            instruments: number;
+            /** Model */
+            model: string;
+            /** Modelfamily */
+            modelFamily?: string | null;
+            /** Modelversion */
+            modelVersion: string;
+            /** Name */
+            name: string;
+            /** Prompt */
+            prompt: string;
+            /** Sampleoutput */
+            sampleOutput: string;
+            /** Slug */
+            slug: string;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+            /** Weight */
+            weight: number;
+        };
+        /** SpcEntrySummary */
+        SpcEntrySummary: {
+            /** Characters */
+            characters: number;
+            /** Frequency */
+            frequency: string;
+            /** Instruments */
+            instruments: number;
+            /** Model */
+            model: string;
+            /** Modelversion */
+            modelVersion: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /**
+             * Updatedat
+             * Format: date-time
+             */
+            updatedAt: string;
+            /** Weight */
+            weight: number;
+        };
+        /** SpcSubmissions */
+        SpcSubmissions: {
+            /** Submissions */
+            submissions: {
+                [key: string]: unknown;
+            }[];
+        };
+        /** SpcSubmitted */
+        SpcSubmitted: {
+            /** Submission */
+            submission: {
+                [key: string]: unknown;
+            };
+        };
+        /** SpcWeight */
+        SpcWeight: {
+            /**
+             * Weight
+             * @description 0 withdraws the prompt; BRAIN keeps 2 decimals
+             */
+            weight: number;
+        };
         /** StatsItem */
         StatsItem: {
             /**
@@ -5970,6 +6491,26 @@ export interface components {
             region: string;
             /** Templates */
             templates?: components["schemas"]["StatsItem"][];
+        };
+        /** Streak */
+        Streak: {
+            /** Active */
+            active: number;
+            /** Activetoday */
+            activeToday: boolean;
+            freeze?: components["schemas"]["StreakFreeze"] | null;
+            /** Max */
+            max: number;
+        };
+        /** StreakFreeze */
+        StreakFreeze: {
+            /**
+             * Eligible
+             * @default false
+             */
+            eligible: boolean;
+            /** Useddate */
+            usedDate?: string | null;
         };
         /**
          * StudyStatus
@@ -6023,6 +6564,25 @@ export interface components {
             sharpe: number | null;
             /** Verdict */
             verdict: string;
+        };
+        /** SubmitResult */
+        SubmitResult: {
+            /** Alphaid */
+            alphaId: string;
+            /** Datesubmitted */
+            dateSubmitted: string | null;
+            /** Failedchecks */
+            failedChecks: {
+                [key: string]: unknown;
+            }[];
+            /** Stage */
+            stage: string | null;
+            /** Status */
+            status: string | null;
+            /** Submitted */
+            submitted: boolean;
+            /** Submittedregions */
+            submittedRegions: string[];
         };
         /** SubmittableAlpha */
         SubmittableAlpha: {
@@ -7272,6 +7832,68 @@ export interface operations {
             };
         };
     };
+    submission_api_alphas__alpha_id__submit_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alpha_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmitResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_alpha_api_alphas__alpha_id__submit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alpha_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmitResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     brain_window_api_auth_brain_window_post: {
         parameters: {
             query?: never;
@@ -8117,6 +8739,134 @@ export interface operations {
             };
         };
     };
+    consultant_api_consultant_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    activity_api_consultant_activities__name__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: "simulations" | "submissions" | "base-payment" | "other-payment";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Activity"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    messages_api_consultant_messages_get: {
+        parameters: {
+            query?: {
+                kind?: "NOTIFICATION" | "ANNOUNCEMENT";
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Messages"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    streak_api_consultant_streak_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Streak"];
+                };
+            };
+        };
+    };
+    summary_api_consultant_summary_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     export_api_diagnostics_export_post: {
         parameters: {
             query?: never;
@@ -8769,6 +9519,153 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RankedAlpha"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    board_api_leaderboards__name__get: {
+        parameters: {
+            query?: {
+                /** @description A quarter's first day, an SPC month as YYYYMM, or a competition's id. */
+                period?: string | null;
+            };
+            header?: never;
+            path: {
+                name: "consultant" | "genius" | "spc" | "competitions";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Board"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    marks_api_leaderboards__name__marks_get: {
+        parameters: {
+            query: {
+                column: string[];
+                /** @description A quarter's first day, an SPC month as YYYYMM, or a competition's id. */
+                period?: string | null;
+            };
+            header?: never;
+            path: {
+                name: "consultant" | "genius" | "spc" | "competitions";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: components["schemas"]["Mark"];
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    place_api_leaderboards__name__place_get: {
+        parameters: {
+            query: {
+                user: string;
+                order: string;
+                /** @description A quarter's first day, an SPC month as YYYYMM, or a competition's id. */
+                period?: string | null;
+            };
+            header?: never;
+            path: {
+                name: "consultant" | "genius" | "spc" | "competitions";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Place"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rows_api_leaderboards__name__rows_get: {
+        parameters: {
+            query?: {
+                grouping?: string;
+                /** @description A quarter's first day, an SPC month as YYYYMM, or a competition's id. */
+                period?: string | null;
+                order?: string | null;
+                /** @description ``filter:value`` for the whole value, or several split by U+001F; ``filter~text`` for any value containing the text. */
+                where?: string[] | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                name: "consultant" | "genius" | "spc" | "competitions";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardRows"];
                 };
             };
             /** @description Validation Error */
@@ -9822,6 +10719,143 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CancelResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    entries_api_spc_entries_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpcEntries"];
+                };
+            };
+        };
+    };
+    entry_api_spc_entries__slug__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpcEntry"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_api_spc_entries__slug__submit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpcSubmitted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submissions_api_spc_submissions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpcSubmissions"];
+                };
+            };
+        };
+    };
+    set_weight_api_spc_submissions__submission_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpcWeight"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpcSubmitted"];
                 };
             };
             /** @description Validation Error */

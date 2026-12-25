@@ -9,11 +9,18 @@ open-ended or undocumented blobs the callers read selectively.
 """
 
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote, urlencode
 
 import structlog
 
 from .altcha import Challenge
-from .errors import BrainError, BrainServiceUnavailable, BrainVerificationRequired
+from .client import DEFAULT_VERSION
+from .errors import (
+    BrainError,
+    BrainNotFound,
+    BrainServiceUnavailable,
+    BrainVerificationRequired,
+)
 from .platform import ALL_FIELDS_CEILING, ALL_FIELDS_PAGE
 from .schemas import (
     BULK_FIELDS,
@@ -37,6 +44,7 @@ V_SETTINGS_SCHEMA = "4.0"
 V_FIELDS_ALL = "3.0"
 V_ALPHA_LIST = "4.0"
 V_ALPHA_SUMMARY = "4.0"
+V_BASE_PAYMENT = "3.0"
 
 SUBMISSIONS_PATH = "/users/self/activities/submissions"
 
@@ -244,8 +252,24 @@ class BrainEndpoints:
         return r.body if isinstance(r.body, dict) else {}
 
     async def update_alpha(self, alpha_id: str, properties: dict[str, Any]) -> dict[str, Any]:
-        """``PATCH /alphas/{id}``: name, category, color, tags, description. Never submits."""
+        """``PATCH /alphas/{id}``: name, category, color, tags, descriptions. Never submits."""
         r = await self.client.request("PATCH", f"/alphas/{alpha_id}", json_body=properties)
+        return r.body if isinstance(r.body, dict) else {}
+
+    async def start_submission(self, alpha_id: str) -> None:
+        """Submit an Alpha. Irreversible, so it is sent once and never retried."""
+        await self.client.request("POST", f"/alphas/{alpha_id}/submit")
+
+    async def submission(self, alpha_id: str) -> dict[str, Any]:
+        """Wait for a started submission to settle, and return the checks BRAIN sent, if any.
+
+        Neither answer proves it went in: BRAIN ends a successful one with a 404 or with a 200
+        carrying the checks, so the caller reads the Alpha's status.
+        """
+        try:
+            r = await self.client.poll(f"/alphas/{alpha_id}/submit")
+        except BrainNotFound:
+            return {}
         return r.body if isinstance(r.body, dict) else {}
 
     async def list_alphas(
@@ -280,6 +304,27 @@ class BrainEndpoints:
     async def competition(self, competition_id: str) -> dict[str, Any]:
         """One competition. Only this carries the account's ``leaderboard`` standing."""
         r = await self.client.request("GET", f"/competitions/{competition_id}")
+        return r.body if isinstance(r.body, dict) else {}
+
+    async def spc_submissions(self, limit: int, offset: int) -> dict[str, Any]:
+        """This account's Systematic Predictions Challenge prompts, with BRAIN's status for each."""
+        r = await self.client.request(
+            "GET", "/competitions/spc/submissions", params={"limit": limit, "offset": offset}
+        )
+        if isinstance(r.body, list):
+            return {"results": r.body}
+        return r.body if isinstance(r.body, dict) else {}
+
+    async def submit_spc(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Enter one SPC prompt. BRAIN cannot edit its text afterwards."""
+        r = await self.client.request("POST", "/competitions/spc/submissions", json_body=body)
+        return r.body if isinstance(r.body, dict) else {}
+
+    async def set_spc_weight(self, submission_id: str, weight: float) -> dict[str, Any]:
+        """Change one SPC prompt's weight; BRAIN applies it from the prompt's next cycle."""
+        r = await self.client.request(
+            "PATCH", f"/competitions/spc/submissions/{submission_id}", json_body={"weight": weight}
+        )
         return r.body if isinstance(r.body, dict) else {}
 
     ALL_FIELDS_TIMEOUT = 120.0
@@ -362,6 +407,67 @@ class BrainEndpoints:
         )
         items = r.body.get("pyramids") if isinstance(r.body, dict) else None
         return items if isinstance(items, list) else []
+
+    async def consultant(self) -> dict[str, Any]:
+        """BRAIN's own ``/users/self/consultant``: the value factor and the day's Osmosis rank."""
+        body = (await self.client.request_retrying("GET", "/users/self/consultant")).body
+        return body if isinstance(body, dict) else {}
+
+    async def consultant_summary(self) -> dict[str, Any]:
+        """The Genius page's figures by quarter, plus the Osmosis points allocated per market."""
+        body = (await self.client.request_retrying("GET", "/users/self/consultant/summary")).body
+        return body if isinstance(body, dict) else {}
+
+    async def messages(self, kind: str, limit: int, offset: int) -> dict[str, Any]:
+        """One page of ``NOTIFICATION`` or ``ANNOUNCEMENT`` messages, newest first, their
+        bodies in HTML: ``{count, results}``."""
+        r = await self.client.request_retrying(
+            "GET",
+            "/users/self/messages",
+            params={"type": kind, "order": "-dateCreated", "limit": limit, "offset": offset},
+        )
+        return r.body if isinstance(r.body, dict) else {}
+
+    #: A board answers in a second or two, or hangs.
+    BOARD_TIMEOUT = 12.0
+
+    async def board_fields(self, path: str, params: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        """What a leaderboard offers: each column's label, type and choices, and
+        under ``aggregate`` the columns and filters of each grouping."""
+        r = await self.client.request(
+            "OPTIONS", path, params=params, read_timeout=self.BOARD_TIMEOUT
+        )
+        body = r.body if isinstance(r.body, dict) else {}
+        return (body.get("actions") or {}).get("GET") or {}
+
+    async def board_rows(
+        self, path: str, params: dict[str, Any], containing: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        """One page of a leaderboard: ``{count, results}``.
+
+        ``containing`` is BRAIN's ``column~text``, which has no ``=`` and so cannot go through
+        ``params``.
+        """
+        query = [urlencode({k: v for k, v in params.items() if v is not None}, quote_via=quote)]
+        query += [f"{column}~{quote(text, safe='')}" for column, text in (containing or {}).items()]
+        r = await self.client.request(
+            "GET", f"{path}?{'&'.join(query)}", read_timeout=self.BOARD_TIMEOUT
+        )
+        return r.body if isinstance(r.body, dict) else {}
+
+    async def streak(self) -> dict[str, Any]:
+        """The simulation streak, its last days and this quarter's streak freeze."""
+        body = (await self.client.request_retrying("GET", "/users/self/streak")).body
+        return body if isinstance(body, dict) else {}
+
+    async def activity(self, name: str) -> dict[str, Any]:
+        """One daily record from the Performance page: totals by period, and dated rows laid
+        out by the ``schema`` beside them."""
+        version = V_BASE_PAYMENT if name == "base-payment" else DEFAULT_VERSION
+        r = await self.client.request_retrying(
+            "GET", f"/users/self/activities/{name}", version=version
+        )
+        return r.body if isinstance(r.body, dict) else {}
 
     async def quarters(self) -> list[dict[str, str]]:
         """``{name, startDate, endDate}`` for each quarter BRAIN's Genius page offers, newest
