@@ -8,12 +8,19 @@ None of this spends simulation quota. It is all reading results that already exi
 """
 
 import asyncio
-from datetime import datetime, timedelta
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import structlog
 
 from ..brain.connection import background
+from ..brain.errors import (
+    BrainError,
+    BrainRateLimited,
+    BrainServiceUnavailable,
+    BrainTransportError,
+)
 from ..brain.filters import AlphaQuery, Filter
 from ..brain.platform import ALPHA_LIST_MAX_OFFSET, ALPHA_LIST_PAGE
 from ..brain.schemas import QUICK_MODE, Alpha, RecordSet, SimulationType
@@ -36,6 +43,9 @@ CAPTURE_CONCURRENCY = 4
 
 RETURNS_CONCURRENCY = 4
 RETURNS_PROGRESS_STEPS = 50
+LIST_ATTEMPTS = 4
+LIST_RETRY_TIMEOUT = 60.0
+MIN_LIST_PAGE = 25
 
 
 def worth_downloading(alpha: Alpha, allowed: frozenset[str]) -> bool:
@@ -91,14 +101,10 @@ class Backfill:
     def busy(self) -> bool:
         return self._running is not None and not self._running.done()
 
-    async def start(self, *, since: datetime | None = None) -> str:
-        """Begin importing the listing — metrics, no daily PnL — in the background. Returns
-        the task id.
-
-        ``since`` makes it incremental: only alphas created after that moment are listed.
-        """
+    async def start(self, *, user_id: str | None = None) -> str:
+        """Begin importing the listing in the background, resuming interrupted work."""
         return await self._launch(
-            "vault-backfill", "Importing your Alphas", lambda task: self._run(task, since=since)
+            "vault-backfill", "Importing your Alphas", lambda task: self._run(task, user_id)
         )
 
     async def start_submitted(self) -> str:
@@ -199,19 +205,21 @@ class Backfill:
             await self.tasks.update(task, detail="Listing SUBMITTED Alphas", progress=None)
             ids: list[str] = []
             offset = 0
+            limit = ALPHA_LIST_PAGE
             before: datetime | None = None
             while True:
                 filters = [Filter("status", "!=", "UNSUBMITTED")]
                 if before is not None:
                     filters.append(Filter("dateSubmitted", "<", before))
-                page = await self.endpoints.list_alphas(
+                page = await self._page(
+                    task,
                     AlphaQuery(
-                        limit=ALPHA_LIST_PAGE,
+                        limit=limit,
                         offset=offset,
                         order="-dateSubmitted",
                         filters=filters,
                         hidden=None,
-                    )
+                    ),
                 )
                 results = page.get("results") or []
                 alphas = [Alpha.model_validate(raw) for raw in results]
@@ -220,9 +228,10 @@ class Backfill:
                 await self.tasks.update(
                     task, detail=f"Listed {len(dict.fromkeys(ids))} SUBMITTED Alphas"
                 )
-                if len(results) < ALPHA_LIST_PAGE:
+                offset += len(results)
+                if offset >= page["count"]:
                     break
-                offset += ALPHA_LIST_PAGE
+                limit = page["limit"]
                 if offset > ALPHA_LIST_MAX_OFFSET:
                     oldest = alphas[-1].date_submitted
                     if oldest is None:
@@ -234,6 +243,7 @@ class Backfill:
                             "listing cannot go past them."
                         )
                     before, offset = bound, 0
+                    limit = ALPHA_LIST_PAGE
             ids = list(dict.fromkeys(ids))
 
             lacking = await self.vault.lacking_series(ids)
@@ -266,53 +276,125 @@ class Backfill:
         await asyncio.gather(*tasks, return_exceptions=True)
         self._running = None
 
-    async def _run(self, task: Any, *, since: datetime | None) -> None:
-        imported = 0
+    async def _page(self, task: Task, query: AlphaQuery) -> dict[str, Any]:
+        attempt = 1
+        while True:
+            try:
+                if attempt == 1 and query.limit in (1, ALPHA_LIST_PAGE):
+                    page = await self.endpoints.list_alphas(query)
+                else:
+                    page = await self.endpoints.list_alphas(query, read_timeout=LIST_RETRY_TIMEOUT)
+                expected = min(query.limit, max(0, page["count"] - query.offset))
+                if len(page["results"]) != expected:
+                    raise BrainServiceUnavailable("BRAIN returned an incomplete Alpha list.")
+                return page
+            except BrainError as exc:
+                if not exc.retryable:
+                    raise
+                if isinstance(exc, BrainRateLimited):
+                    reason = "BRAIN asked us to slow down"
+                elif isinstance(exc, BrainTransportError):
+                    reason = "The connection to BRAIN timed out or was interrupted"
+                    if query.limit > MIN_LIST_PAGE:
+                        query = replace(query, limit=max(MIN_LIST_PAGE, query.limit // 2))
+                else:
+                    reason = "BRAIN could not return the Alpha list"
+                if attempt == LIST_ATTEMPTS:
+                    count = task.meta.get("alphas", 0)
+                    saved = f" Saved {count:,} Alphas during this sync." if count else ""
+                    raise RuntimeError(
+                        f"{reason} after {attempt} attempts.{saved} Try syncing again later."
+                    ) from exc
+                wait = getattr(exc, "retry_after", None) or 2**attempt
+                attempt += 1
+                await self.tasks.update(
+                    task,
+                    detail=f"{reason}. Retry in {wait:g}s (attempt {attempt} of {LIST_ATTEMPTS}).",
+                )
+                await asyncio.sleep(wait)
+
+    async def _sync_since(self, task: Task) -> datetime | None:
+        """Refresh the latest day and everything newer unless older history is incomplete."""
+        latest = await self.vault.latest_created()
+        if latest is None:
+            return None
+        cutoff = latest.replace(microsecond=0) - timedelta(days=1)
+        older = await self._page(task, AlphaQuery(limit=1, hidden=None, created_before=cutoff))
+        if await self.vault.stored_before(cutoff) < older["count"]:
+            return None
+        return cutoff
+
+    async def _run(self, task: Task, user_id: str | None) -> None:
+        self.last = None
         try:
-            imported = await self._import_alphas(task, since=since)
-            await self.tasks.finish(task)
+            await self.tasks.update(task, detail="Checking your Alpha history")
+            cursor = await self.vault.import_cursor(user_id) if user_id else None
+            if cursor:
+                await self._import_alphas(task, since=cursor["newest_time"])
+                await self._import_alphas(
+                    task,
+                    since=cursor["since_time"],
+                    before=cursor["before_time"],
+                    user_id=user_id,
+                    newest=cursor["newest_time"],
+                )
+            else:
+                await self._import_alphas(task, since=await self._sync_since(task), user_id=user_id)
+            if user_id:
+                await self.vault.clear_cursor(user_id)
+            imported = task.meta.get("alphas", 0)
             self.last = {"state": "done", "imported": imported, "finishedAt": _now()}
+            await self.tasks.finish(task)
             log.info("vault.backfill_done", alphas=imported)
         except asyncio.CancelledError:
+            self.last = {
+                "state": "cancelled",
+                "imported": task.meta.get("alphas", 0),
+                "finishedAt": _now(),
+            }
             await self.tasks.finish(task, state="cancelled")
-            self.last = {"state": "cancelled", "imported": imported, "finishedAt": _now()}
             raise
         except Exception as exc:
             log.exception("vault.backfill_failed")
-            await self.tasks.finish(task, state="failed", error=str(exc)[:300])
             self.last = {
                 "state": "failed",
-                "imported": imported,
+                "imported": task.meta.get("alphas", 0),
                 "error": str(exc)[:300],
                 "finishedAt": _now(),
             }
+            await self.tasks.finish(task, state="failed", error=str(exc)[:300])
 
     async def _import_alphas(
-        self, task: Any, *, since: datetime | None, filters: list[Filter] | None = None
+        self,
+        task: Task,
+        *,
+        since: datetime | None,
+        filters: list[Filter] | None = None,
+        before: datetime | None = None,
+        user_id: str | None = None,
+        newest: datetime | None = None,
     ) -> int:
-        """Page the pool into the vault, newest first, until BRAIN lists no older Alphas.
-
-        ``filters`` narrows what BRAIN lists, e.g. to the Alphas carrying a tag.
-
-        Ends on a short page, or when the date window below the oldest Alpha seen stops
-        moving; an account at 5,000 simulations a day passes any fixed count within weeks.
-        """
-        await self.tasks.update(task, detail="Listing your Alphas", progress=0.0)
+        """Read newest first, overlapping the boundary second so tied dates survive paging."""
+        detail = "Resuming your Alpha history" if before else "Listing your Alphas"
+        await self.tasks.update(task, detail=detail, progress=0.0)
         offset = 0
+        limit = ALPHA_LIST_PAGE
+        saved = int(task.meta.get("alphas", 0))
         imported = 0
-        before: datetime | None = None
         total: int | None = None
-
+        boundary: set[str] = set()
+        window: set[str] = set()
         while True:
-            page = await self.endpoints.list_alphas(
+            page = await self._page(
+                task,
                 AlphaQuery(
-                    limit=ALPHA_LIST_PAGE,
+                    limit=limit,
                     offset=offset,
                     filters=filters,
                     hidden=None,
                     created_after=since,
                     created_before=before,
-                )
+                ),
             )
             results = page.get("results") or []
             if total is None:
@@ -321,26 +403,47 @@ class Backfill:
                 break
 
             alphas = [Alpha.model_validate(raw) for raw in results]
-            await self.vault.save_alphas(alphas)
-            imported += len(alphas)
+            fresh: list[Alpha] = []
+            for alpha in alphas:
+                if alpha.id not in boundary and alpha.id not in window:
+                    fresh.append(alpha)
+                window.add(alpha.id)
+            if fresh:
+                await self.vault.save_alphas(fresh)
+                imported += len(fresh)
             await self.tasks.update(
                 task,
                 progress=min(1.0, imported / total) if total else None,
-                detail=f"Imported {imported} of {total} Alphas",
-                alphas=imported,
+                detail=f"Imported {saved + imported:,} of {saved + total:,} Alphas",
+                alphas=saved + imported,
             )
-            if len(results) < ALPHA_LIST_PAGE:
+            offset += len(results)
+            if offset >= page["count"]:
                 break
-            offset += ALPHA_LIST_PAGE
+            limit = page["limit"]
+            newest = newest or alphas[0].date_created
+            oldest = alphas[-1].date_created
+            if oldest is None:
+                if offset > ALPHA_LIST_MAX_OFFSET:
+                    raise RuntimeError(
+                        "BRAIN omitted the creation date needed to continue syncing."
+                    )
+                continue
+            bound = oldest.replace(microsecond=0) + timedelta(seconds=1)
+            if bound.tzinfo is not None:
+                bound = bound.astimezone(UTC).replace(tzinfo=None)
+            if before is not None and bound >= before:
+                if offset > ALPHA_LIST_MAX_OFFSET:
+                    raise RuntimeError(
+                        "Too many Alphas share the same creation second for BRAIN to list them all."
+                    )
+                continue
+            if user_id and newest:
+                await self.vault.save_cursor(user_id, since, bound, newest)
             if offset > ALPHA_LIST_MAX_OFFSET:
-                oldest = alphas[-1].date_created
-                if oldest is None:
-                    break
-                bound = oldest + timedelta(seconds=1)
-                if before is not None and bound >= before:
-                    log.warning("vault.import_window_stuck", imported=imported)
-                    break
                 before, offset = bound, 0
+                limit = ALPHA_LIST_PAGE
+                boundary, window = window, set()
 
         return imported
 

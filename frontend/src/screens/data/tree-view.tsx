@@ -1,36 +1,54 @@
 import { ChevronRightIcon, CopyIcon, DownloadIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { type CatalogFacets, catalog } from '@/api/catalog'
+import { type CatalogFacets, catalog, type DatasetRow } from '@/api/catalog'
 import { errorMessage } from '@/api/http'
 import type { Scope } from '@/api/types'
 import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/cn'
 import { saveText } from '@/lib/download'
 import { fmt } from '@/lib/format'
-import { Button, Checkbox, Input } from '@/ui/kit'
+import { Button, Checkbox, Input, Segmented } from '@/ui/kit'
 import { ContextMenu } from '@/ui/overlay'
 import { DatasetChips } from './dataset-chips'
-import { buildTree } from './dataset-tree'
+import { buildThemeTree, buildTree, datasetNames } from './dataset-tree'
 
 export function DatasetTree({
   scope,
   source,
   counts,
-  names,
+  underutilized,
+  datasets,
   value,
   onChange,
 }: {
   scope: Scope
   source: CatalogFacets
   counts: CatalogFacets | undefined
-  names: Map<string, string>
+  underutilized: boolean
+  datasets: DatasetRow[] | undefined
   value: string[]
   onChange: (ids: string[]) => void
 }) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
-  const tree = useMemo(() => buildTree(source), [source])
+  const [groupBy, setGroupBy] = useState<'category' | 'theme'>('category')
+  const names = useMemo(() => datasetNames(datasets ?? []), [datasets])
+  const categories = useMemo(() => buildTree(source), [source])
+  const available = underutilized ? counts : source
+  const visible = useMemo(
+    () => (available === source ? categories : available ? buildTree(available) : []),
+    [available, source, categories],
+  )
+  const themes = useMemo(
+    () => (available ? buildThemeTree(available, datasets ?? []) : []),
+    [available, datasets],
+  )
+  const themed = groupBy === 'theme'
+  const tree = themed ? themes : visible
+  const placeholder = themed
+    ? 'Search Themes and Datasets'
+    : 'Search Categories, Subcategories and Datasets'
   const chosen = new Set(value)
   const term = query.trim().toLowerCase()
   const nameOf = (id: string) => names.get(id) ?? id
@@ -39,7 +57,7 @@ export function DatasetTree({
   const actions = (ids: string[], where: string, file: string) => ({
     onCopy: () =>
       copyText(
-        () => catalog.outline(scope, { dataset_ids: ids }),
+        () => catalog.outline(scope, { dataset_ids: ids, underutilized }),
         (outline) => outline.text,
       )
         .then((outline) => {
@@ -50,7 +68,7 @@ export function DatasetTree({
         ),
     onDownload: () =>
       catalog
-        .outline(scope, { dataset_ids: ids })
+        .outline(scope, { dataset_ids: ids, underutilized })
         .then((outline) => {
           saveText(`${file}.md`, `${outline.text}\n`)
           toast.success(`Downloaded ${file}.md`, {
@@ -96,7 +114,7 @@ export function DatasetTree({
 
   const shown = byCount(
     tree.flatMap((trunk) => {
-      const whole = !term || matches(trunk.name)
+      const whole = !term || matches(trunk.name) || matches(trunk.id)
       const subs = byCount(
         trunk.subcategories.flatMap((branch) => {
           const ids = whole || matches(branch.name) ? branch.ids : branch.ids.filter(hit)
@@ -128,25 +146,58 @@ export function DatasetTree({
         )}
       </div>
       <DatasetChips
-        tree={tree}
+        tree={categories}
         value={value}
         nameOf={nameOf}
         onRemove={(ids) => toggle(ids, false)}
       />
+      <div className="flex flex-wrap items-center gap-2">
+        <Segmented<'category' | 'theme'>
+          label="Group datasets by"
+          value={groupBy}
+          items={[
+            { value: 'category', label: 'Categories' },
+            { value: 'theme', label: 'Themes' },
+          ]}
+          onChange={(group) => {
+            setGroupBy(group)
+            setQuery('')
+          }}
+        />
+        {themed && themes.length > 0 && (
+          <span className="text-body-compact text-ink-subtle">
+            Select a theme to include its datasets, or expand it to choose individually.
+          </span>
+        )}
+      </div>
       <Input
-        placeholder="Search Categories, Subcategories and Datasets"
-        aria-label="Search Categories, Subcategories and Datasets"
+        placeholder={placeholder}
+        aria-label={placeholder}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
       />
       <div
         role="group"
-        aria-label="Datasets by category"
+        aria-label={themed ? 'Datasets by theme' : 'Datasets by category'}
         className="flex max-h-80 flex-col overflow-y-auto rounded-md border border-hairline py-1"
       >
-        {tree.length === 0 ? (
+        {!available || (themed && !datasets) ? (
+          <p className="px-3 py-2 text-body-compact text-ink-subtle">
+            Waiting for dataset details.
+          </p>
+        ) : categories.length === 0 ? (
           <p className="px-3 py-2 text-body-compact text-pretty text-ink-subtle">
             No datasets in this market yet. Download it in BRAIN › Sync.
+          </p>
+        ) : underutilized && tree.length === 0 ? (
+          <p className="px-3 py-2 text-body-compact text-ink-subtle">
+            No {themed ? 'theme datasets' : 'datasets'} match the Underutilized filter and current
+            selection.
+          </p>
+        ) : themed && themes.length === 0 ? (
+          <p className="px-3 py-2 text-body-compact text-pretty text-ink-subtle">
+            No theme datasets are synced for this market. Check the Region, Delay and Universe or
+            refresh the catalog in BRAIN › Sync.
           </p>
         ) : shown.length === 0 ? (
           <p className="px-3 py-2 text-body-compact text-ink-subtle">No match.</p>

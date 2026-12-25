@@ -162,7 +162,8 @@ class SearchRequest(BaseModel):
     delay: int = Field(ge=0, le=1)
     universe: str | None = None
     only_universe: bool = False
-    dataset_ids: list[str] = Field(default_factory=list, max_length=200)
+    dataset_ids: list[str] = Field(default_factory=list, max_length=500)
+    operators: list[str] | None = Field(default=None, max_length=500)
     vector_operators: list[str] = Field(default_factory=list)
     neutralizations: list[str] = Field(default_factory=list, max_length=20)
     decays: list[int] = Field(default_factory=lambda: [0], max_length=MAX_DECAY + 1)
@@ -179,6 +180,9 @@ async def market_for(body: SearchRequest, state: Any, need: tuple[str, ...] = ()
     """
     problems: list[str] = []
     warnings: list[str] = []
+    minimum = scheduler.minimum_cores(body.region)
+    if body.cores < minimum and not state.engine.lend_idle_cores:
+        problems.append(f"Choose at least {minimum} cores for {region_label(body.region)}.")
 
     operators = await account_operators(state, refresh=False)
     if not operators:
@@ -219,9 +223,8 @@ async def market_for(body: SearchRequest, state: Any, need: tuple[str, ...] = ()
                 verb = "is" if len(short) == 1 else "are"
                 warnings.append(f"{', '.join(short)} {verb} not in {universe}, so it is left out.")
 
-    vector_ops = [
-        v for v in dict.fromkeys(body.vector_operators) if v in search.catalogue(operators).vector
-    ]
+    catalog = search.catalogue(operators)
+    vector_ops = [v for v in dict.fromkeys(body.vector_operators) if v in catalog.vector]
     pool = search.Pool({}, (), {}, 0)
     if not body.dataset_ids:
         problems.append("Choose at least one dataset.")
@@ -270,6 +273,7 @@ async def market_for(body: SearchRequest, state: Any, need: tuple[str, ...] = ()
         )
     return {
         "operators": operators,
+        "catalogue": catalog,
         "pool": pool,
         "neutralizations": neutralizations,
         "vector": vector_ops,
@@ -300,6 +304,54 @@ def startup_trials(fields: int, size: int, per_round: int) -> int:
     return max(per_round, -(-cover // per_round) * per_round)
 
 
+def study_row(
+    *,
+    now: datetime,
+    sampler: str,
+    params: TaskParams,
+    simulations: int,
+    batch_size: int,
+    template_source: str,
+    template_name: str | None = None,
+    run: bool = False,
+    objective: str | None = None,
+) -> Study:
+    lab = TASK_SAMPLERS[sampler]
+    prefix, own = _TASKS[sampler]
+    objective = objective or own
+    task = f"{prefix}-{now:%y%m%d%H%M%S%f}"
+    return Study(
+        name=f"{lab} · {task}",
+        template_name=template_name or lab,
+        template_source=template_source,
+        sampler=sampler,
+        sampler_params=params.dump(),
+        objectives=[objective],
+        directions=["maximize"],
+        batch_size=batch_size,
+        max_trials=simulations,
+        task=task,
+        status=StudyStatus.QUEUED if run else StudyStatus.IDLE,
+    )
+
+
+async def store_studies(
+    state: Any, rows: list[Study], *, seeds: Callable[[int], list[Trial]] | None = None
+) -> list[AddedTask]:
+    async with state.db.session() as session:
+        session.add_all(rows)
+        await session.flush()
+        if seeds is not None:
+            for row in rows:
+                session.add_all(seeds(row.id))
+        added = [AddedTask(id=row.id, name=row.name) for row in rows]
+        queued = any(row.status == StudyStatus.QUEUED for row in rows)
+    if queued:
+        await scheduler.start_waiting(state.optimizer)
+    await state.optimizer.notify()
+    return added
+
+
 async def add_study(
     state: Any,
     *,
@@ -319,31 +371,15 @@ async def add_study(
     ``seeds`` are trials the task starts with, written in the same transaction.
     ``objective`` replaces the lab's own, e.g. Sharpe where no test period splits off a train.
     """
-    lab = TASK_SAMPLERS[sampler]
-    prefix, own = _TASKS[sampler]
-    objective = objective or own
-    task = f"{prefix}-{now:%y%m%d%H%M%S%f}"
-    row = Study(
-        name=f"{lab} · {task}",
-        template_name=template_name or lab,
-        template_source=template_source,
+    row = study_row(
+        now=now,
         sampler=sampler,
-        sampler_params=params.dump(),
-        objectives=[objective],
-        directions=["maximize"],
+        params=params,
+        simulations=simulations,
         batch_size=batch_size,
-        max_trials=simulations,
-        task=task,
-        status=StudyStatus.QUEUED if run else StudyStatus.IDLE,
+        template_source=template_source,
+        template_name=template_name,
+        run=run,
+        objective=objective,
     )
-    async with state.db.session() as session:
-        session.add(row)
-        if seeds is not None:
-            await session.flush()
-            session.add_all(seeds(row.id))
-        await session.commit()
-        await session.refresh(row)
-    if run:
-        await scheduler.start_waiting(state.optimizer)
-    await state.optimizer.notify()
-    return AddedTask(id=row.id, name=row.name)
+    return (await store_studies(state, [row], seeds=seeds))[0]

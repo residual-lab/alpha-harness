@@ -69,11 +69,18 @@ export function Shell() {
     )
   }
 
-  if (query.data.step === 'sign-in') return <SignIn storedEmail={query.data.you.email} />
+  if (query.data.step === 'sign-in')
+    return (
+      <SignIn
+        storedEmail={query.data.you.email}
+        connection={query.data.simulations.engine.connection}
+      />
+    )
   return <Workspace you={query.data.you} />
 }
 
 function Workspace({ you }: { you: Today['you'] }) {
+  useRefetchOn('studies', ['lab-tasks'], 2_000, { exact: true })
   const wide = useMediaQuery(WIDE)
   const [dragCollapsed, setDragCollapsed] = useState(false)
   const hidden = useSidebarHidden((s) => s.hidden)

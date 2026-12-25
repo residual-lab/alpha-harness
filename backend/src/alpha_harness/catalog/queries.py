@@ -109,6 +109,7 @@ class FieldFilter(BaseModel):
     region_exclusive: bool = False
 
     fast_d1: bool = False
+    underutilized: bool = False
 
     search_mode: str = SMART
 
@@ -194,6 +195,9 @@ class FieldFilter(BaseModel):
                 "WHERE instrument_type = ? AND region <> ?)"
             )
             params.extend([scope.instrument_type, scope.region])
+
+        if self.underutilized:
+            clauses.append("underutilized IS TRUE")
 
         if self.fast_d1:
             clauses.append(FAST_D1_CLAUSE)
@@ -290,7 +294,7 @@ class CatalogQueries:
             SELECT field_id, dataset_id, category_id, category_name,
                    subcategory_id, subcategory_name, description, field_type,
                    coverage, date_coverage, user_count, alpha_count, pyramid_multiplier,
-                   themes, date_created
+                   themes, date_created, underutilized
             FROM {source}
             WHERE {where}
             {filters.order_clause(scored=scored)}
@@ -361,7 +365,12 @@ class CatalogQueries:
         return rows[0] if rows else None
 
     async def fields_by_id(
-        self, scope: Tuple4, field_ids: list[str], *, whole_datasets: bool = False
+        self,
+        scope: Tuple4,
+        field_ids: list[str],
+        *,
+        whole_datasets: bool = False,
+        underutilized: bool = False,
     ) -> list[dict[str, Any]]:
         """The named fields in ``scope`` with their dataset's name and description.
 
@@ -383,8 +392,9 @@ class CatalogQueries:
             LEFT JOIN data_set d ON d.dataset_id = f.dataset_id AND {on_scope}
             WHERE f.instrument_type = ? AND f.region = ? AND f.delay = ? AND f.universe = ?
               AND {column} IN ({", ".join("?" for _ in field_ids)})
+              AND (NOT ? OR f.underutilized IS TRUE)
             """,  # noqa: S608
-            [*scope.params, *field_ids],
+            [*scope.params, *field_ids, underutilized],
         )
 
     async def described(self, field_ids: list[str], region: str) -> dict[str, dict[str, Any]]:
@@ -458,7 +468,8 @@ class CatalogQueries:
         """
         return await self.catalog.query(
             """
-            SELECT instrument_type, region, delay, universe, coverage, alpha_count, field_type
+            SELECT instrument_type, region, delay, universe, coverage, alpha_count,
+                   field_type, underutilized
             FROM data_field WHERE field_id = ?
             ORDER BY region, delay, universe
             """,
@@ -489,7 +500,7 @@ class CatalogQueries:
             f"""
             SELECT dataset_id, name, description, category_id, category_name,
                    subcategory_id, subcategory_name, coverage, value_score,
-                   user_count, alpha_count, field_count, pyramid_multiplier
+                   user_count, alpha_count, field_count, pyramid_multiplier, themes
             FROM data_set WHERE {Tuple4.WHERE}
             ORDER BY value_score DESC NULLS LAST, dataset_id
             """,  # noqa: S608
@@ -584,7 +595,12 @@ class CatalogQueries:
         (a field in region ALL is in another region), so pressing one lets go of the other.
         """
         base = active.model_copy(
-            update={"region_agnostic": False, "region_exclusive": False, "fast_d1": False}
+            update={
+                "region_agnostic": False,
+                "region_exclusive": False,
+                "fast_d1": False,
+                "underutilized": False,
+            }
         )
         where, params = base.where(scope, search=not ranked)
         if scope.region == REGION_AGNOSTIC_REGION:
@@ -600,28 +616,38 @@ class CatalogQueries:
             "WHERE instrument_type = ? AND region <> ?)"
         )
         exclusive_params = [scope.instrument_type, scope.region]
-        fast = FAST_D1_CLAUSE if active.fast_d1 else "true"
-        regional, regional_params = (
-            (agnostic, agnostic_params)
+        fast = "fast" if active.fast_d1 else "true"
+        tagged = "underutilized" if active.underutilized else "true"
+        regional = (
+            "agnostic"
             if active.region_agnostic
-            else (exclusive, exclusive_params)
+            else "unique_region"
             if active.region_exclusive
-            else ("true", [])
+            else "true"
         )
         rows = await self.catalog.query(
             f"""
-            SELECT count(*) FILTER (WHERE {agnostic} AND {fast}) AS region_agnostic,
-                   count(*) FILTER (WHERE {exclusive} AND {fast}) AS region_exclusive,
-                   count(*) FILTER (WHERE {FAST_D1_CLAUSE} AND {regional}) AS fast_d1
-            FROM {table} WHERE {where}
+            SELECT count(*) FILTER (WHERE agnostic AND {fast} AND {tagged}) AS region_agnostic,
+                   count(*) FILTER (WHERE unique_region AND {fast} AND {tagged})
+                       AS region_exclusive,
+                   count(*) FILTER (WHERE fast AND {regional} AND {tagged}) AS fast_d1,
+                   count(*) FILTER (WHERE underutilized AND {regional} AND {fast}) AS underutilized,
+                   count(underutilized) AS utilization_known
+            FROM (
+                SELECT {agnostic} AS agnostic, {exclusive} AS unique_region,
+                       {FAST_D1_CLAUSE} AS fast, underutilized
+                FROM {table} WHERE {where}
+            ) flags
             """,  # noqa: S608
-            [*agnostic_params, *exclusive_params, *regional_params, *head, *params],
+            [*agnostic_params, *exclusive_params, *head, *params],
         )
         row = rows[0] if rows else {}
         return {
             "region_agnostic": int(row.get("region_agnostic") or 0),
             "region_exclusive": int(row.get("region_exclusive") or 0),
             "fast_d1": int(row.get("fast_d1") or 0),
+            "underutilized": int(row.get("underutilized") or 0),
+            "utilization_known": int(row.get("utilization_known") or 0),
         }
 
     async def stats(self, scope: Tuple4) -> dict[str, Any]:

@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import time
 from datetime import timedelta
+from typing import TYPE_CHECKING
 
 import structlog
 from sqlalchemy import select
@@ -47,10 +48,14 @@ from .vault.autotag import AutoTagger
 from .vault.backfill import Backfill
 from .vault.store import AlphaVault
 
+if TYPE_CHECKING:
+    from .brain.auth import SessionInfo
+
 log = structlog.get_logger(__name__)
 
 RECAPTURE_WINDOW = timedelta(days=3)
 
+STARTUP_RESTORE_SECONDS = 5.0
 SESSION_CHECK_SECONDS = 60.0
 SESSION_WATCH_SECONDS = 60.0
 PROBE_FIRST_SECONDS, PROBE_MAX_SECONDS = 5.0, 60.0
@@ -135,10 +140,17 @@ class AppState:
         spawn(self.alphas.rebuild_after_cost_sharpe(), name="vault-after-cost-sharpe")
 
         try:
-            session = await self.auth.restore()
+            async with asyncio.timeout(STARTUP_RESTORE_SECONDS):
+                session = await self.auth.restore()
             if session.authenticated:
                 log.info("startup.session_restored", user_id=session.user_id)
                 self.engine.configure_from_permissions(session.permissions)
+        except TimeoutError:
+            log.warning("startup.session_restore_deferred")
+            self._restore_pending = True
+            self.client.connection.move(
+                Link.OFFLINE, "Waiting for BRAIN to confirm the saved session."
+            )
         except Exception:
             log.warning("startup.session_restore_failed", exc_info=True)
             self._restore_pending = True
@@ -153,14 +165,11 @@ class AppState:
         if self.auth.session.authenticated:
             spawn(self.first_sync(), name="catalog-first-sync")
 
-        try:
-            await self._recapture()
-        except Exception:
-            log.warning("startup.recapture_failed", exc_info=True)
+        spawn(self._recapture(), name="vault-recapture")
 
         await self.tracker.start()
-        await self.engine.start()
         await self.optimizer.start()
+        await self.engine.start()
         self._session_watch = asyncio.create_task(self._watch_session(), name="session-watch")
         log.info("startup.complete", data_dir=str(self.settings.data_dir))
 
@@ -237,15 +246,40 @@ class AppState:
         itself (``BrainClient._judge``); an expired identity check waits for the person, since a
         new one spends BRAIN's lockout budget."""
         if link.state == Link.OFFLINE:
-            await self.auth.status()
+            info = await self.auth.status()
+            if info.authenticated:
+                self.engine.configure_from_permissions(info.permissions)
+                if self._restore_pending:
+                    self._restore_pending = False
+                    spawn(self.first_sync(), name="catalog-first-sync")
+            if info.authenticated or info.inquiry:
+                await self.hub.broadcast(TOPIC_SESSION, info.to_dict())
         elif link.state == Link.SIGNED_OUT:
             await self.renew_session()
         elif link.state == Link.VERIFYING and link.inquiry:
-            info = await self.auth.verify(link.inquiry)
-            if info.authenticated:
-                self.engine.configure_from_permissions(info.permissions)
-                await self.hub.broadcast(TOPIC_SESSION, info.to_dict())
-                spawn(self.first_sync(), name="catalog-first-sync")
+            await self.verify_identity(link.inquiry)
+
+    async def verify_identity(self, inquiry: str) -> SessionInfo:
+        """Settle a check once, even when several tabs and the session watcher poll together."""
+        async with self._renew_lock:
+            before = self.auth.session
+            info = await self.auth.verify(inquiry)
+            if info is not before and info.inquiry != inquiry:
+                await self.announce_session(info)
+            return info
+
+    async def announce_session(self, info: SessionInfo) -> None:
+        if info.authenticated:
+            self.engine.configure_from_permissions(info.permissions)
+            spawn(self._refresh_account(), name="account-metadata")
+        await self.hub.broadcast(TOPIC_SESSION, info.to_dict())
+
+    async def _refresh_account(self) -> None:
+        try:
+            await self.metadata.refresh_metadata()
+        except Exception:
+            log.warning("auth.metadata_refresh_failed", exc_info=True)
+        await self.first_sync()
 
     async def first_sync(self) -> None:
         """After a sign-in or a restored session, download an empty catalog by itself, the

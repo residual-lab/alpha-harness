@@ -15,12 +15,14 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from ..brain.platform import GLB_REGION, GLB_SLOTS, INSTRUMENT_TYPE, MULTI_SIMULATION_SIZE, RA_SLOTS
+from ..brain.platform import GLB_REGION, GLB_SLOTS, MULTI_SIMULATION_SIZE, RA_SLOTS
 from ..brain.schemas import FULL_MODE, SimulationType
 from .reconcile import same_value, squash
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    from ..brain.schemas import SimulationRequest
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +39,7 @@ class BatchKey:
     delay: int
     language: str
     mode: str = FULL_MODE
+    individual: bool = False
 
     def describe(self) -> str:
         return (
@@ -72,7 +75,7 @@ class BatchKey:
         Measured: BRAIN answers ``201`` to an array of region-agnostic simulations and then
         fails the parent and cancels every child, so they go one at a time.
         """
-        if self.region_agnostic or self.sim_type == SimulationType.SUPER:
+        if self.individual or self.region_agnostic or self.sim_type == SimulationType.SUPER:
             return 1
         return MULTI_SIMULATION_SIZE
 
@@ -84,7 +87,7 @@ class WorkItem:
     record_id: int
     key: BatchKey
     task: str
-    payload: dict[str, Any]
+    request: SimulationRequest
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,16 +103,17 @@ class Batch:
         return [item.record_id for item in self.items]
 
 
-def key_of(payload: dict[str, Any]) -> BatchKey:
-    """Derive the batch key from a simulation request body."""
-    settings = payload.get("settings") or {}
+def key_of(request: SimulationRequest, *, individual: bool = False) -> BatchKey:
+    """Derive the batch key from a validated simulation request."""
+    settings = request.settings
     return BatchKey(
-        sim_type=str(payload.get("type", "REGULAR")),
-        instrument_type=str(settings.get("instrumentType", INSTRUMENT_TYPE)),
-        region=str(settings.get("region", "")),
-        delay=int(settings.get("delay", 1)),
-        language=str(settings.get("language", "FASTEXPR")),
-        mode=str(settings.get("simulationMode") or FULL_MODE),
+        sim_type=request.type,
+        instrument_type=settings.instrument_type,
+        region=settings.region,
+        delay=settings.delay,
+        language=settings.language,
+        mode=settings.simulation_mode or FULL_MODE,
+        individual=individual,
     )
 
 
@@ -191,6 +195,7 @@ def allocate_slots(
     in_flight: dict[str, int] | None = None,
     lend: bool = False,
     ceilings: dict[str, int] | None = None,
+    costs: dict[str, int] | None = None,
 ) -> dict[str, int]:
     """Divide free slots between tasks that want them.
 
@@ -212,20 +217,23 @@ def allocate_slots(
         return {}
 
     running = in_flight or {}
+    ceiling = ceilings or {}
+    units = costs or {}
     headroom: dict[str, int] = {}
     for task, wanted in demand.items():
         if wanted <= 0:
             continue
         limit = quotas.get(task)
+        if task in ceiling:
+            limit = min(limit, ceiling[task]) if limit is not None else ceiling[task]
         available = wanted if limit is None else max(0, limit - running.get(task, 0))
         capped = min(wanted, available)
         if capped > 0:
             headroom[task] = capped
 
     allocation: dict[str, int] = defaultdict(int)
-    granted = _round_robin(allocation, headroom, free_slots)
+    granted = _round_robin(allocation, headroom, free_slots, units)
     if lend and granted < free_slots:
-        ceiling = ceilings or {}
         beyond = {
             task: room
             for task, wanted in demand.items()
@@ -236,13 +244,15 @@ def allocate_slots(
             )
             > 0
         }
-        _round_robin(allocation, beyond, free_slots - granted)
+        _round_robin(allocation, beyond, free_slots - granted, units)
 
     return {task: n for task, n in allocation.items() if n > 0}
 
 
-def _round_robin(allocation: dict[str, int], headroom: dict[str, int], free: int) -> int:
-    """Grant up to ``free`` slots, one per task per pass, within ``headroom``. Returns how many."""
+def _round_robin(
+    allocation: dict[str, int], headroom: dict[str, int], free: int, costs: dict[str, int]
+) -> int:
+    """Grant enough cores for a whole batch per task per pass. Return the number granted."""
     granted = 0
     tasks = sorted(headroom)
     while granted < free:
@@ -250,11 +260,12 @@ def _round_robin(allocation: dict[str, int], headroom: dict[str, int], free: int
         for task in tasks:
             if granted >= free:
                 break
-            if headroom[task] <= 0:
+            cost = costs.get(task, 1)
+            if cost > headroom[task] or cost > free - granted:
                 continue
-            allocation[task] += 1
-            headroom[task] -= 1
-            granted += 1
+            allocation[task] += cost
+            headroom[task] -= cost
+            granted += cost
             progressed = True
         if not progressed:
             break
@@ -293,7 +304,11 @@ def match_children(
     resolved: dict[int, dict[str, Any]] = {}
     unmatched: list[tuple[str, dict[str, Any]]] = []
     for child_id, body in children:
-        echoed = (body.get("settings") or {}).keys()
+        settings = body.get("settings")
+        if settings is not None and not isinstance(settings, dict):
+            unmatched.append((child_id, body))
+            continue
+        echoed = (settings or {}).keys()
         match = max(
             (
                 record_id

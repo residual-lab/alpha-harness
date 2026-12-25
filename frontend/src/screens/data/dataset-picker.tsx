@@ -1,12 +1,11 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { FilterIcon } from 'lucide-react'
-import { type ReactNode, useMemo } from 'react'
+import type { ReactNode } from 'react'
 import { catalog } from '@/api/catalog'
 import type { Scope } from '@/api/types'
 import { fmt } from '@/lib/format'
 import { Button, ErrorNotice, Skeleton } from '@/ui/kit'
 import { AvailabilityFilters } from './availability'
-import { datasetNames } from './dataset-tree'
 import { describeFilter, type FieldFilterState } from './state'
 import { DatasetTree } from './tree-view'
 
@@ -47,7 +46,6 @@ export function DatasetPicker({
     queryKey: ['catalog', 'datasets', scope, ''],
     queryFn: () => catalog.datasets(scope),
   })
-  const names = useMemo(() => datasetNames(datasets.data ?? []), [datasets.data])
   const byType = counts.data ? new Map(counts.data.types.map((t) => [t.id, t.n])) : null
   const matching = datasetIds.length
     ? [...(byType?.entries() ?? [])]
@@ -58,6 +56,8 @@ export function DatasetPicker({
     {
       ...filter,
       ...(types ? { field_types: [] } : {}),
+      underutilized: false,
+      fast_d1: false,
       region_exclusive: false,
       region_agnostic: false,
     },
@@ -69,7 +69,7 @@ export function DatasetPicker({
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="text-body text-ink">
           {matching === null ? (
-            'Tick categories, subcategories or datasets.'
+            'Tick categories, themes or datasets.'
           ) : (
             <>
               <span className="num font-medium">{fmt.int(matching)}</span>{' '}
@@ -89,16 +89,21 @@ export function DatasetPicker({
       <AvailabilityFilters
         scope={scope}
         counts={counts.data?.availability}
+        market={source.data?.availability}
         value={filter}
         onChange={(change) => setFilter((f) => ({ ...f, ...change }))}
       />
+      {datasets.isError && (
+        <ErrorNotice error={datasets.error} title="Could not load dataset names and themes" />
+      )}
       {source.isError && <ErrorNotice error={source.error} title="Could not load the datasets" />}
       {source.data ? (
         <DatasetTree
           scope={scope}
           source={source.data}
-          counts={counts.data}
-          names={names}
+          counts={counts.isPlaceholderData ? undefined : counts.data}
+          underutilized={!!filter.underutilized}
+          datasets={datasets.data}
           value={datasetIds}
           onChange={setDatasetIds}
         />

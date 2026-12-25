@@ -5,7 +5,7 @@ import type { EngineStatus } from '@/api/types'
 import { inDesktop, notify } from './desktop'
 
 export interface Pause {
-  key: 'identity' | 'offline' | 'session' | 'limit' | 'busy'
+  key: 'identity' | 'offline' | 'session' | 'limit' | 'busy' | 'service'
   chip: string
   title: string
   body: string
@@ -52,6 +52,15 @@ export function pausesOf(status: EngineStatus | undefined): Pause[] {
       chip: 'Daily limit',
       title: "BRAIN's daily simulation limit is reached",
       body: `Nothing more will be sent until the allowance resets at midnight US Eastern. ${QUEUED}`,
+    })
+  }
+  if (status.serviceRetryAt) {
+    const retry = new Date(status.serviceRetryAt).toLocaleTimeString()
+    pauses.push({
+      key: 'service',
+      chip: 'BRAIN unavailable',
+      title: 'BRAIN reported repeated simulation failures',
+      body: `Sending resumes automatically at ${retry}. Results already in progress are still checked. ${QUEUED}`,
     })
   }
   if (status.busyElsewhere) {

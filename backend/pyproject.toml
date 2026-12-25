@@ -29,10 +29,9 @@ scripts.alpha-harness = "alpha_harness.__main__:main"
 
 [dependency-groups]
 dev = [
-    "basedpyright>=1.40.1",
     "pyproject-fmt>=2.29.4",
-    "pyrefly>=1.3.1",
     "ruff>=0.16.8",
+    "ty>=1.5.0",
     "wasmtime>=50.0.1",
 ]
 
@@ -83,20 +82,12 @@ indent = 4
 keep_full_version = true
 generate_python_version_classifiers = false
 
-[tool.pyrefly]
-project-includes = [ "src" ]
-# Honor the audited `# pyright: ignore[...]` sites instead of duplicating them.
-permissive-ignores = true
-
-[tool.basedpyright]
-pythonVersion = "3.14"
-venv = ".venv"
-venvPath = "."
-typeCheckingMode = "strict"
-include = [ "src" ]
-reportMissingTypeStubs = false
-reportUnknownArgumentType = false
-reportUnknownLambdaType = false
-reportUnknownMemberType = false
-reportUnknownParameterType = false
-reportUnknownVariableType = false
+[tool.ty]
+src.include = [ "src" ]
+# Off by default in ty, which has no strict mode: https://docs.astral.sh/ty/reference/rules/
+rules.blanket-ignore-comment = "error"
+rules.missing-type-argument = "error"
+rules.non-exhaustive-match = "error"
+rules.possibly-missing-attribute = "error"
+rules.possibly-missing-import = "error"
+rules.possibly-unresolved-reference = "error"

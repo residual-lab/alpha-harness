@@ -18,6 +18,7 @@ export interface LabDraft {
   simulations: number | null
   decays: string
   onlyUniverse: boolean
+  operators: string[] | null
   vectorOperators: string[] | null
   neutralizations: string[]
 }
@@ -32,6 +33,7 @@ export const LAB_DEFAULTS: LabDraft = {
   simulations: null,
   decays: '0',
   onlyUniverse: false,
+  operators: null,
   vectorOperators: null,
   neutralizations: [],
 }
@@ -132,6 +134,7 @@ export function labBody(
     only_universe: draft.onlyUniverse,
     dataset_ids: draft.datasetIds,
     field_filter: draft.fieldFilter ?? null,
+    operators: draft.operators,
     vector_operators: vectorOperators,
     neutralizations: offeredOnly(draft.neutralizations, neutralizations),
     decays: decaysOf(draft.decays) ?? [],

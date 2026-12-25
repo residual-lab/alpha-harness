@@ -20,6 +20,7 @@ import structlog
 from ..brain.filters import PLATFORM_TZ
 from ..db.duck import ALPHA_COLUMNS, TRAIN_COLUMNS, Catalog
 from . import metrics
+from .datasets import DatasetTracker
 from .yields import (
     SUBMITTED,
     checks_of,
@@ -423,6 +424,7 @@ class AlphaVault:
 
     def __init__(self, catalog: Catalog) -> None:
         self.catalog = catalog
+        self.datasets = DatasetTracker(catalog)
 
     async def save_alpha(self, alpha: Alpha) -> None:
         from ..db.models import utcnow
@@ -655,16 +657,34 @@ class AlphaVault:
             """  # noqa: S608
         )
 
-    async def stored_count(self) -> int:
-        """Alphas stored from a BRAIN listing (they carry a creation date)."""
+    async def stored_before(self, cutoff: datetime) -> int:
+        """Count only history outside the date range the next sync will refresh."""
         value = await self.catalog.scalar(
-            "SELECT count(*) FROM alpha WHERE date_created IS NOT NULL"
+            "SELECT count(*) FROM alpha WHERE date_created < ?", [cutoff]
         )
         return int(value or 0)
 
     async def latest_created(self) -> datetime | None:
         """The newest alpha stored, which is where an incremental sync resumes."""
         return await self.catalog.scalar("SELECT max(date_created) FROM alpha")
+
+    async def import_cursor(self, user_id: str) -> dict[str, datetime] | None:
+        rows = await self.catalog.query(
+            "SELECT since_time, before_time, newest_time FROM alpha_import WHERE user_id = ?",
+            [user_id],
+        )
+        return rows[0] if rows else None
+
+    async def save_cursor(
+        self, user_id: str, since: datetime | None, before: datetime, newest: datetime
+    ) -> None:
+        await self.catalog.execute(
+            "INSERT OR REPLACE INTO alpha_import VALUES (?, ?, ?, ?)",
+            [user_id, since, before, newest],
+        )
+
+    async def clear_cursor(self, user_id: str) -> None:
+        await self.catalog.execute("DELETE FROM alpha_import WHERE user_id = ?", [user_id])
 
     async def matching_ids(
         self,

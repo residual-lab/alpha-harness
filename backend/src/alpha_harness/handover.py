@@ -234,13 +234,13 @@ if __name__ == "__main__":
         held.bind(("127.0.0.1", 0))
         held.listen()
     entry.PORT, entry.FALLBACK_PORT = (held.getsockname()[1] for held in taken)
-    with entry._listen() as moved:  # pyright: ignore[reportPrivateUsage]
+    with entry._listen() as moved:
         checks["both ports taken, any free one"] = moved.getsockname()[1] not in {
             entry.PORT,
             entry.FALLBACK_PORT,
         }
     taken[1].close()
-    with entry._listen() as fallback:  # pyright: ignore[reportPrivateUsage]
+    with entry._listen() as fallback:
         checks["the usual port taken, the fallback"] = (
             fallback.getsockname()[1] == entry.FALLBACK_PORT
         )

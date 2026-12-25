@@ -112,8 +112,7 @@ type Act = { action: 'runAll' } | { action: 'run' | 'pause' | 'stop' | 'remove';
 export function TasksScreen() {
   const queryClient = useQueryClient()
   const list = useQuery({ queryKey: ['lab-tasks'], queryFn: labTasks.list })
-  useRefetchOn('studies', ['lab-tasks'], 2_000)
-  useRefetchOn('simulations', ['lab-tasks'], 5_000)
+  useRefetchOn('simulations', ['lab-tasks'], 5_000, { exact: true })
   const [editing, setEditing] = useState<LabTask | null>(null)
   const [renaming, setRenaming] = useState<LabTask | null>(null)
   const [confirming, setConfirming] = useState<Act | null>(null)
@@ -146,6 +145,8 @@ export function TasksScreen() {
     meta: { inline: true },
     mutationFn: async (a: Act) => {
       if (a.action === 'runAll') await labTasks.runAll()
+      else if (a.action === 'run')
+        await labTasks.run(a.task.id, a.task.resourceRetries || undefined)
       else await labTasks[a.action](a.task.id)
     },
     onSuccess: () => {
@@ -304,7 +305,7 @@ export function TasksScreen() {
             act.isPending && act.variables.action !== 'runAll' && act.variables.task.id === t.id
           }
           onAct={(action) =>
-            action === 'pause' || action === 'run'
+            action === 'pause' || (action === 'run' && !t.resourceRetries)
               ? act.mutate({ action, task: t })
               : ask({ action, task: t })
           }
@@ -447,6 +448,12 @@ export function TasksScreen() {
 
 function confirmCopy(a: Act, fresh: number): { title: string; label: string; body?: string } {
   switch (a.action) {
+    case 'run':
+      return {
+        title: 'Retry individual simulations?',
+        label: 'Retry individually',
+        body: `Retry up to ${fmt.int(a.task.resourceRetries)} simulations from batches that hit a resource limit or were cancelled by BRAIN. Each new simulation uses daily quota. The task keeps its original target and failure history.`,
+      }
     case 'runAll':
       return {
         title: `Run ${fmt.int(fresh)} ${fresh === 1 ? 'task' : 'tasks'}?`,
@@ -513,8 +520,8 @@ function Actions({
         <Button
           size="icon-sm"
           variant="ghost"
-          aria-label={RUN_LABEL[status]}
-          title={RUN_LABEL[status]}
+          aria-label={task.resourceRetries ? 'Retry individually' : RUN_LABEL[status]}
+          title={task.resourceRetries ? 'Retry individually' : RUN_LABEL[status]}
           loading={busy}
           onClick={() => onAct('run')}
         >
@@ -593,7 +600,7 @@ function TaskDetail({
     queryKey: ['lab-task-top', task.id],
     queryFn: () => labTasks.top(task.id, TOP_LIMIT),
   })
-  useRefetchOn('studies', ['lab-task-top', task.id], 10_000)
+  useRefetchOn('studies', ['lab-task-top', task.id], 10_000, { exact: true })
   const found = top.data ?? []
   const awaitingFull = (r: RankedAlpha | AlphaTableRow) => r.quick && r.refusedBy?.length === 0
   const verdict = (r: AlphaTableRow) =>
@@ -712,7 +719,14 @@ function TaskDetail({
               .filter(Boolean)
               .join(' · ')}
           />
-          {!done && <Metric boxed label="In Flight" value={fmt.int(task.queued + task.running)} />}
+          {!done && (
+            <Metric
+              boxed
+              label="Running"
+              value={fmt.int(task.running)}
+              hint={`${fmt.int(task.queued)} queued`}
+            />
+          )}
           <Metric
             boxed
             tone="profit"
@@ -748,7 +762,7 @@ function TaskDetail({
         {task.failures.length > 0 && (
           <Notice
             tone="error"
-            title={`${fmt.int(task.failed)} simulation${task.failed === 1 ? '' : 's'} returned no Alpha. BRAIN said:`}
+            title={`${fmt.int(task.failed)} simulation${task.failed === 1 ? '' : 's'} returned no Alpha`}
           >
             <ul className="flex flex-col gap-1">
               {task.failures.map((f) => (
@@ -820,18 +834,29 @@ function TaskDatasets({ task }: { task: LabTask }) {
 }
 
 function Elapsed({ task, done }: { task: LabTask; done: boolean }) {
-  const now = useNow(done ? 0 : 1000)
   const waiting = task.status === 'QUEUED'
+  const active = waiting || task.status === 'RUNNING'
+  const now = useNow(active ? 1000 : 0)
   const from = waiting ? (task.queuedAt ?? task.createdAt) : (task.startedAt ?? task.createdAt)
   const began = Date.parse(from ?? '')
-  const ended = task.finishedAt ? Date.parse(task.finishedAt) : now
-  const elapsed = Number.isNaN(began) ? null : Math.max(0, (ended - began) / 1000)
+  const ended = active ? now : Date.parse(task.finishedAt ?? '')
+  const elapsed = Number.isNaN(ended - began) ? null : Math.max(0, (ended - began) / 1000)
   return (
     <Metric
       boxed
       label={waiting ? 'Waiting' : 'Time Elapsed'}
       value={elapsed == null ? DASH : fmt.duration(elapsed)}
-      hint={done ? '' : waiting ? 'for cores to free up' : 'still running'}
+      hint={
+        done
+          ? ''
+          : waiting
+            ? 'for cores to free up'
+            : task.status === 'PAUSED'
+              ? 'paused'
+              : task.status === 'IDLE'
+                ? 'not started'
+                : 'still running'
+      }
     />
   )
 }

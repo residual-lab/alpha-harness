@@ -1,7 +1,4 @@
-.env
-
 CLAUDE.md
-/docs/
 
 .venv/
 node_modules/

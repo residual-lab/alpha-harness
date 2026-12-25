@@ -143,7 +143,7 @@ async def today(
     return Today.model_validate(
         {
             "step": step,
-            "you": await _you(state, session, stored_email),
+            "you": _you(session, stored_email),
             "simulations": await simulations_today(state),
             "assistant": await _assistant(state, keys, enabled_keys),
             "catalog": await _catalog(state, instrument_type, region, delay, universe),
@@ -350,12 +350,9 @@ async def _catalog(
     }
 
 
-async def _you(state: State, session: Any, stored_email: str | None) -> dict[str, Any]:
+def _you(session: Any, stored_email: str | None) -> dict[str, Any]:
     granted = list(session.permissions or [])
     full_name = session.full_name
-    if not full_name and session.authenticated:
-        await state.auth.get_user_profile()
-        full_name = session.full_name
     if not full_name and stored_email:
         full_name = stored_email.split("@")[0].replace(".", " ").title()
 

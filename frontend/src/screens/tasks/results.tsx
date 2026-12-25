@@ -153,7 +153,7 @@ export function TaskResultsScreen() {
   const task = tasks.data?.tasks.find((t) => t.id === id)
 
   const top = useQuery({
-    queryKey: ['lab-tasks', id, 'results'],
+    queryKey: ['lab-task-top', id],
     queryFn: () => labTasks.top(id, TOP_LIMIT),
     enabled: Number.isFinite(id),
   })
@@ -215,8 +215,8 @@ export function TaskResultsScreen() {
       ).map(([label, value]) => [label, String(value)])
     : []
 
-  useRefetchOn('tasks', ['lab-tasks', id, 'results'], 5000)
-  useRefetchOn('studies', ['lab-tasks'], 10_000)
+  useRefetchOn('tasks', ['lab-task-top', id], 5000, { exact: true })
+  useRefetchOn('studies', ['lab-task-top', id], 10_000, { exact: true })
 
   const green = rows.filter((r) => r.submittable || r.pending).length
   const pending = rows.filter((r) => r.pending).length

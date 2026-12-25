@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { GlobeIcon, MapPinIcon, SunriseIcon } from 'lucide-react'
+import { GlobeIcon, LeafIcon, MapPinIcon, SunriseIcon } from 'lucide-react'
 import { type ReactNode, useEffect } from 'react'
 import { type CatalogFacets, catalog } from '@/api/catalog'
 import { REGION_AGNOSTIC_REGION } from '@/api/platform'
@@ -48,11 +48,13 @@ function Toggle({
 export function AvailabilityFilters({
   scope,
   counts,
+  market,
   value,
   onChange,
 }: {
   scope: Scope
   counts: Counts | undefined
+  market: Counts | undefined
   value?: FieldFilterState | undefined
   onChange?: ((change: Partial<FieldFilterState>) => void) | undefined
 }) {
@@ -87,11 +89,19 @@ export function AvailabilityFilters({
     set,
   ])
 
-  if (!offersAgnostic && !offersRegion && !offersFast) return null
+  const unknown = market?.utilization_known === 0
   const region = regionLabel(scope.region)
   return (
     <div role="group" aria-label="Availability" className="flex flex-wrap items-center gap-2">
       <span className="text-body-compact text-ink-subtle">Availability</span>
+      <Toggle
+        on={Boolean(filter.underutilized)}
+        icon={<LeafIcon />}
+        label="Underutilized"
+        count={unknown ? undefined : counts?.underutilized}
+        title="Only Data Fields that BRAIN marked as underutilized in this market"
+        onClick={() => set({ underutilized: !filter.underutilized })}
+      />
       {offersAgnostic && (
         <Toggle
           on={Boolean(filter.region_agnostic)}
@@ -128,6 +138,19 @@ export function AvailabilityFilters({
           title="Only Fast D1 Fields: a regular Delay 1 Field's data as of today's open, named …_fast_d1. BRAIN takes a Fast D1 Alpha only if it beats the same Alpha on the regular Fields."
           onClick={() => set({ fast_d1: !filter.fast_d1 })}
         />
+      )}
+      {unknown ? (
+        <p className="basis-full text-body-compact text-ink-subtle">
+          This market has no utilization data. Refresh Data Fields in BRAIN › Sync to check for
+          tags.
+        </p>
+      ) : (
+        filter.underutilized && (
+          <p className="basis-full text-body-compact text-ink-subtle">
+            Only fields tagged by BRAIN are selected. For quota-free simulations, every other field
+            in the Alpha must also be tagged or be a permitted PV1 support field.
+          </p>
+        )
       )}
     </div>
   )

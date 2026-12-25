@@ -137,6 +137,7 @@ class DataFieldRow(BaseModel):
     pyramid_multiplier: float | None
     themes: str | None
     date_created: date | None
+    underutilized: bool | None
 
 
 class DataFieldDetail(DataFieldRow):
@@ -182,6 +183,8 @@ class AvailabilityCounts(BaseModel):
     region_agnostic: int
     region_exclusive: int
     fast_d1: int
+    underutilized: int
+    utilization_known: int
 
 
 class CatalogFacets(BaseModel):
@@ -201,6 +204,7 @@ class FieldAvailabilityRow(BaseModel):
     coverage: float | None
     alpha_count: int | None
     field_type: str | None
+    underutilized: bool | None
 
 
 class DatasetRow(BaseModel):
@@ -217,6 +221,7 @@ class DatasetRow(BaseModel):
     alpha_count: int | None
     field_count: int | None
     pyramid_multiplier: float | None
+    themes: str | None
 
 
 async def _markets(state: State) -> list[SyncTarget]:
@@ -401,6 +406,7 @@ async def datasets(scope: Scope, state: State) -> list[DatasetRow]:
 class OutlineRequest(BaseModel):
     """Fields picked one by one, or whole datasets: a category or subcategory is its datasets."""
 
+    underutilized: bool = False
     field_ids: list[str] = Field(default_factory=list, max_length=MAX_OUTLINE_FIELDS)
     dataset_ids: list[str] = Field(default_factory=list, max_length=MAX_OUTLINE_DATASETS)
 
@@ -478,7 +484,9 @@ async def field_outline(scope: Scope, body: OutlineRequest, state: State) -> Fie
     """The chosen fields as compact text for an LLM, grouped as the catalog is."""
     by_dataset = bool(body.dataset_ids)
     ids = body.dataset_ids if by_dataset else body.field_ids
-    rows = await state.queries.fields_by_id(scope, ids, whole_datasets=by_dataset)
+    rows = await state.queries.fields_by_id(
+        scope, ids, whole_datasets=by_dataset, underutilized=body.underutilized
+    )
     found = {r["dataset_id" if by_dataset else "field_id"] for r in rows}
     return FieldOutline(
         text=outline(scope, rows), fields=len(rows), missing=[i for i in ids if i not in found]

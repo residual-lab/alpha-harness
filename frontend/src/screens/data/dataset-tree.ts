@@ -20,6 +20,46 @@ export interface Trunk extends Branch {
   loose: string[]
 }
 
+export function parseThemes(raw: string | null): { id: string; name: string }[] {
+  if (!raw) return []
+  let items: unknown
+  try {
+    items = JSON.parse(raw)
+  } catch {
+    return []
+  }
+  if (!Array.isArray(items)) return []
+  const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
+  const themes = new Map<string, string>()
+  for (const item of items as unknown[]) {
+    const name = item && typeof item === 'object' && 'name' in item ? text(item.name) : text(item)
+    const id = item && typeof item === 'object' && 'id' in item ? text(item.id) : ''
+    if (id || name) themes.set(id || name, name || id)
+  }
+  return Array.from(themes, ([id, name]) => ({ id, name }))
+}
+
+export function buildThemeTree(
+  source: TreeSource,
+  rows: { dataset_id: string; themes: string | null }[],
+): Trunk[] {
+  const available = new Set(source.datasets.map((dataset) => dataset.id))
+  const groups = new Map<string, Trunk>()
+  for (const row of rows) {
+    if (!available.has(row.dataset_id)) continue
+    for (const { id, name } of parseThemes(row.themes)) {
+      let group = groups.get(id)
+      if (!group) {
+        const ids: string[] = []
+        group = { key: `theme:${id}`, id, name, ids, subcategories: [], loose: ids }
+        groups.set(id, group)
+      }
+      group.ids.push(row.dataset_id)
+    }
+  }
+  return [...groups.values()]
+}
+
 export function buildTree(source: TreeSource): Trunk[] {
   const trunks = new Map<string, Trunk>()
   const trunkOf = (id: string | null, name?: string | null) => {

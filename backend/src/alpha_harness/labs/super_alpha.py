@@ -225,7 +225,7 @@ if __name__ == "__main__":
             request_hash(request_of(t)) == request_hash(c.request)
             for t, c in zip(trials, found, strict=True)
         ),
-        "never batched": all(key_of(w).max_batch == 1 for w in wires),
+        "never batched": all(key_of(c.request).max_batch == 1 for c in found),
     }
     if failed := [check for check, ok in checks.items() if not ok]:
         raise SystemExit(f"super alpha self-check failed: {'; '.join(failed)}")

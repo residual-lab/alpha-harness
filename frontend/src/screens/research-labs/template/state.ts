@@ -15,6 +15,10 @@ export interface TemplateDraft {
   region: string
   delay: number
   text: string
+  multiple: boolean
+  batchText: string
+  batchVariables: Record<string, VariableDef>
+  batchCores: number | null
   variables: Record<string, VariableDef>
   universes: string[]
   neutralizations: string[]
@@ -51,6 +55,10 @@ const DRAFT: TemplateDraft = {
   region: DEFAULT_SCOPE.region,
   delay: DEFAULT_SCOPE.delay,
   text: '',
+  multiple: false,
+  batchText: '',
+  batchVariables: {},
+  batchCores: null,
   variables: {},
   universes: [],
   neutralizations: [],
@@ -87,14 +95,22 @@ export const useTemplateLab = create<TemplateDraft & Actions>()(
     (set) => ({
       ...DRAFT,
       open: (templateId, name, text, variables) =>
-        set({ templateId, name, text, variables, dirty: false, opened: { text, variables } }),
+        set({
+          multiple: false,
+          templateId,
+          name,
+          text,
+          variables,
+          dirty: false,
+          opened: { text, variables },
+        }),
       write: (text) => set({ text, dirty: true }),
       define: (name, variable) =>
         set((s) => {
-          const variables = { ...s.variables }
+          const variables = { ...(s.multiple ? s.batchVariables : s.variables) }
           if (variable) variables[name] = variable
           else delete variables[name]
-          return { variables, dirty: true }
+          return s.multiple ? { batchVariables: variables } : { variables, dirty: true }
         }),
       saved: (templateId, name) =>
         set((s) => ({

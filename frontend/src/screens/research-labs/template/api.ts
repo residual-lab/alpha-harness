@@ -34,10 +34,9 @@ export type TemplateSummary = Omit<Schemas['TemplateSummary'], 'variables'> & {
   variables: Record<string, VariableDef>
 }
 
-export interface TemplateLabRequest {
+export interface TemplateSettings {
   region: string
   delay: number
-  template: string
   variables: Record<string, VariableDef>
   universes: string[]
   neutralizations: string[]
@@ -48,7 +47,15 @@ export interface TemplateLabRequest {
   nan_handling: 'ON' | 'OFF'
   test_period: string
   cores: number
+}
+
+export interface TemplateLabRequest extends TemplateSettings {
+  template: string
   template_name: string
+}
+
+export interface TemplateBatch extends TemplateSettings {
+  templates: string[]
 }
 
 export interface Sizing {
@@ -77,6 +84,10 @@ export const templateLab = {
     http.post<{ stats: TemplateStats[] }>(`${B}/stats`, body),
   preview: (body: TemplateLabRequest, signal?: AbortSignal) =>
     http.post<TemplateLabPreview>(`${B}/preview`, body, signal),
+  previewBatch: (body: TemplateBatch, signal?: AbortSignal) =>
+    http.post<TemplateLabPreview[]>(`${B}/batch/preview`, body, signal),
+  addBatch: (body: TemplateBatch & { simulations: number; run: boolean }) =>
+    http.post<Schemas['AddedTask'][]>(`${B}/batch/tasks`, body),
   addTask: (body: TemplateLabRequest & { simulations: number }) =>
     http.post<Schemas['AddedTask']>(`${B}/tasks`, body),
 }

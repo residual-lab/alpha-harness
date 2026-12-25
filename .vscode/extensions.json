@@ -1,0 +1,4 @@
+{
+    "recommendations": ["astral-sh.ty"],
+    "unwantedRecommendations": ["meta.pyrefly"]
+}

@@ -7,16 +7,24 @@ only decides how one point of its search is drawn (its ``draw``).
 
 import asyncio
 import functools
+from collections import Counter
 from typing import TYPE_CHECKING, Any
 
 import structlog
 from sqlalchemy import String, and_, func, not_, or_, select, type_coerce, update
 
-from ..brain.platform import MULTI_SIMULATION_SIZE
+from ..brain.platform import (
+    GLB_REGION,
+    GLB_SLOTS,
+    MULTI_SIMULATION_SIZE,
+    RA_SLOTS,
+    REGION_AGNOSTIC_REGION,
+)
 from ..brain.schemas import SimulationRequest, SimulationSettings, SimulationType
 from ..brain.settings_schema import validate_settings
 from ..db.models import SimStatus, SimulationRecord, Study, StudyStatus, Trial, TrialState, utcnow
 from ..db.sqlite import loads
+from ..engine.lifecycle import resource_failure, service_failure, simulation_error
 from . import ga, refusals, search, template
 from .objectives import StudyNotFoundError
 from .params import (
@@ -133,6 +141,12 @@ def cores_of(row: Study) -> int:
     return task_params(row).cores
 
 
+def minimum_cores(region: str) -> int:
+    if region == REGION_AGNOSTIC_REGION:
+        return RA_SLOTS
+    return GLB_SLOTS if region == GLB_REGION else 1
+
+
 def to_start(waiting: list[tuple[int, int]], used: int, slots: int) -> list[int]:
     """Waiting ``(task, cores)`` pairs, oldest first, that fit in the cores left.
 
@@ -225,6 +239,32 @@ def _param(key: str) -> Any:
     return func.json_extract(Study.sampler_params, f"$.{key}")
 
 
+async def restore_quotas(optimizer: Optimizer) -> None:
+    """Repair a restart between a task changing state and the engine getting its quota."""
+    async with optimizer.db.session() as session:
+        rows = (
+            await session.execute(
+                select(Study.task, Study.status, _param("cores")).where(
+                    Study.sampler.in_(TASK_SAMPLERS),
+                    or_(
+                        Study.status == StudyStatus.RUNNING,
+                        Study.task.in_(
+                            select(SimulationRecord.task).where(
+                                SimulationRecord.status == SimStatus.QUEUED
+                            )
+                        ),
+                    ),
+                )
+            )
+        ).all()
+    if rows:
+        quotas = await optimizer.engine.quotas()
+        for task, status, cores in rows:
+            intended = int(cores or 1) if status == StudyStatus.RUNNING else 0
+            if quotas.get(task) != intended:
+                await optimizer.engine.set_quota(task, intended)
+
+
 async def start_waiting(optimizer: Optimizer) -> int:
     """Start queued tasks while their cores fit in the engine's slots. Returns how many."""
     async with scheduling:
@@ -294,6 +334,7 @@ def ask_points(
     cover: list[str],
     schema: dict[str, Any] | None = None,
     refused: set[refusals.Refusal] | None = None,
+    offset: int = 0,
 ) -> tuple[list[tuple[Any, dict[str, Any], SimulationRequest]], str | None]:
     """Ask for ``want`` new simulations. Runs off the event loop.
 
@@ -309,9 +350,13 @@ def ask_points(
     from optuna.trial import TrialState as OptunaState
 
     space = run.space
-    if cover and not study.get_trials(deepcopy=False, states=(OptunaState.WAITING,)):
-        for field_id in cover:
-            study.enqueue_trial(lab.first_pass(space, field_id))
+    operators = space.get("operator_pass", [])[offset : offset + want]
+    if (cover or operators) and not study.get_trials(deepcopy=False, states=(OptunaState.WAITING,)):
+        for i in range(max(len(cover), len(operators))):
+            fixed = lab.first_pass(space, cover[i]) if i < len(cover) else {}
+            if i < len(operators):
+                fixed.update(operators[i])
+            study.enqueue_trial(fixed)
 
     choices = lab.field_choices(space)
     picked: list[tuple[Any, dict[str, Any], SimulationRequest]] = []
@@ -483,7 +528,7 @@ async def advance(optimizer: Optimizer, row: Study) -> int:
     study = await optimizer.optuna_study(study_id, row, trim=True)
     schema = await optimizer.metadata.cached_settings_schema()
     picked, withdrawn = await asyncio.to_thread(
-        ask_points, study, lab, run, want, seen, cover, schema, refused
+        ask_points, study, lab, run, want, seen, cover, schema, refused, len(counted)
     )
     if not picked:
         if not waiting:
@@ -729,7 +774,8 @@ async def resize_task(
             params.cores = cores
             stored.sampler_params = params.dump()
             await session.commit()
-        await optimizer.engine.set_quota(row.task, cores)
+        if stored.status == StudyStatus.RUNNING:
+            await optimizer.engine.set_quota(row.task, cores)
     await optimizer.notify()
     return None
 
@@ -862,38 +908,69 @@ async def _scored(session: Any, study_id: int) -> int:
 
 
 DOOMED_AFTER = 10
+INDIVIDUAL_RESOURCE_LIMIT = 3
 
 
 async def doomed(optimizer: Optimizer, study_id: int) -> str | None:
-    """Why a task should pause now, or ``None``: :data:`DOOMED_AFTER` of its simulations came
-    back failed from BRAIN and none scored.
-
-    Only failures BRAIN returned count. A refusal held back before sending has no simulation
-    row, and one the engine held back ends ``REJECTED``: neither spent anything.
-    """
+    """Pause only for a repeated simulation error on this run, before any Alpha scored."""
     async with optimizer.db.session() as session:
         if await _scored(session, study_id):
             return None
-        reasons = (
-            await session.execute(
-                select(Trial.message, func.count())
-                .join(SimulationRecord, SimulationRecord.id == Trial.simulation_record_id)
-                .where(
-                    Trial.study_id == study_id,
-                    Trial.state == TrialState.FAIL,
-                    SimulationRecord.status.in_([SimStatus.ERROR, SimStatus.FAILED]),
-                )
-                .group_by(Trial.message)
+        queued_at = await session.scalar(select(_param("queuedAt")).where(Study.id == study_id))
+        failures = (
+            select(
+                SimulationRecord.id,
+                SimulationRecord.status,
+                SimulationRecord.message,
+                SimulationRecord.parent_record_id,
             )
-        ).all()
-    total = sum(n for _, n in reasons)
-    if total < DOOMED_AFTER:
-        return None
-    message, _ = max(reasons, key=lambda r: r[1])
-    return (
-        f"Paused after {total} simulations failed and none scored. "
-        f"{message or 'No reason was given.'}"
-    )
+            .join(Trial, Trial.simulation_record_id == SimulationRecord.id)
+            .where(
+                Trial.study_id == study_id,
+                Trial.state == TrialState.FAIL,
+                SimulationRecord.status.in_(
+                    [SimStatus.ERROR, SimStatus.FAILED, SimStatus.TIMEOUT, SimStatus.CANCELLED]
+                ),
+                SimulationRecord.alpha_id.is_(None),
+            )
+            .distinct()
+        )
+        if queued_at:
+            failures = failures.where(
+                func.julianday(SimulationRecord.created_at) >= func.julianday(queued_at)
+            )
+        reasons: Counter[str] = Counter()
+        individual = 0
+        for _, status, message, parent in (await session.execute(failures)).tuples():
+            if resource_failure(message):
+                if parent is None:
+                    individual += 1
+            elif status == SimStatus.ERROR and not service_failure(status, message):
+                reasons[simulation_error(message)] += 1
+        if individual >= INDIVIDUAL_RESOURCE_LIMIT:
+            count = individual
+            message = (
+                "BRAIN reported excessive resource use even for individual simulations. "
+                "Try a simpler expression or shorter lookbacks."
+            )
+        elif reasons and (common := reasons.most_common(1)[0])[1] >= DOOMED_AFTER:
+            message, count = common
+        else:
+            return None
+        awaiting_score = await session.scalar(
+            select(Trial.id)
+            .join(SimulationRecord, SimulationRecord.id == Trial.simulation_record_id)
+            .where(
+                Trial.study_id == study_id,
+                Trial.state.in_([TrialState.QUEUED, TrialState.RUNNING]),
+                SimulationRecord.alpha_id.is_not(None),
+            )
+            .limit(1)
+        )
+        if awaiting_score is not None:
+            return None
+    log.warning("tasks.repeated_error", study_id=study_id, failures=count, reason=message)
+    return f"Paused after {count} simulations returned the same error and none scored. {message}"
 
 
 async def _nothing_scored(session: Any, study_id: int) -> str | None:
@@ -910,9 +987,13 @@ async def _nothing_scored(session: Any, study_id: int) -> str | None:
     ).all()
     if not reasons:
         return None
-    message, _ = max(reasons, key=lambda r: (str(r[0] or "").startswith(refusals.REFUSED), r[1]))
+    message, _ = max(
+        reasons,
+        key=lambda r: (resource_failure(r[0]), str(r[0] or "").startswith(refusals.REFUSED), r[1]),
+    )
     total = sum(n for _, n in reasons)
-    return f"None of its {total} simulations scored. {message or 'No reason was given.'}"
+    reason = simulation_error(message) or "No reason was given."
+    return f"None of its {total} simulations scored. {reason}"
 
 
 async def prune_unsent(optimizer: Optimizer, study_id: int, *, everything: bool = False) -> int:

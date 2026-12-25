@@ -65,6 +65,8 @@ export const catalog = {
   datasets: (s: Scope) => http.get<DatasetRow[]>(`${B}/datasets${scopeQs(s)}`),
 
   pyramids: (period: string | null) => http.get<PyramidGridData>(`${B}/pyramids${qs({ period })}`),
-  outline: (s: Scope, pick: { field_ids: string[] } | { dataset_ids: string[] }) =>
-    http.post<FieldOutline>(`${B}/fields/outline${scopeQs(s)}`, pick),
+  outline: (
+    s: Scope,
+    pick: ({ field_ids: string[] } | { dataset_ids: string[] }) & { underutilized?: boolean },
+  ) => http.post<FieldOutline>(`${B}/fields/outline${scopeQs(s)}`, pick),
 }

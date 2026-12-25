@@ -3,19 +3,14 @@
 import os
 from typing import Any
 
-import structlog
 from fastapi import APIRouter, Response
 from pydantic import BaseModel, Field
 
 from .. import updates
 from ..brain.auth import SessionInfo
 from ..brain.settings_schema import resolve_options, validate_settings
-from ..realtime import TOPIC_SESSION
 from ..schemas import Out
-from ..tasks import spawn
 from .deps import State, refuse
-
-log = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -61,14 +56,7 @@ class SettingsOptions(Out):
 
 async def _answer(state: State, info: SessionInfo) -> Session:
     """Settle what a completed sign-in changes, then tell every open tab."""
-    if info.authenticated:
-        state.engine.configure_from_permissions(info.permissions)
-        try:
-            await state.metadata.refresh_metadata()
-        except Exception:
-            log.warning("auth.metadata_refresh_failed", exc_info=True)
-        spawn(state.first_sync(), name="catalog-first-sync")
-    await state.hub.broadcast(TOPIC_SESSION, info.to_dict())
+    await state.announce_session(info)
     return Session.model_validate(info.to_dict())
 
 
@@ -101,7 +89,8 @@ async def verify(payload: VerifyRequest, state: State) -> Session:
     back unauthenticated and still carrying the inquiry, and the caller asks again. That
     is what lets the window and this poll finish in either order.
     """
-    return await _answer(state, await state.auth.verify(payload.inquiry))
+    info = await state.verify_identity(payload.inquiry)
+    return Session.model_validate(info.to_dict())
 
 
 @router.post("/new-check")

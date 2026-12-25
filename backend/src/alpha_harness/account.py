@@ -16,10 +16,12 @@ import structlog
 from sqlalchemy import select
 
 from .brain.auth import Authenticator, SessionInfo
+from .brain.connection import Link
 from .brain.endpoints import SIMULATION_TYPES
 from .brain.errors import BrainError
 from .db.models import BrainSessionRow, Credential, MetadataCache, utcnow
 from .sealing import SealError
+from .tasks import spawn
 
 if TYPE_CHECKING:
     from .brain.endpoints import BrainEndpoints
@@ -64,12 +66,15 @@ class AuthService:
 
     async def get_user_profile(self) -> dict[str, Any]:
         """Cached user profile from BRAIN /users/{userId}."""
-        if not self._session.authenticated or not self._session.user_id:
+        session = self._session
+        if not session.authenticated or not session.user_id:
             return {}
         if self._user_profile is not None:
             return self._user_profile
         try:
-            profile = await self.endpoints.get_user(self._session.user_id)
+            profile = await self.endpoints.get_user(session.user_id)
+            if session is not self._session:
+                return {}
             if profile:
                 self._user_profile = profile
                 first = str(profile.get("firstName") or "").strip()
@@ -122,15 +127,20 @@ class AuthService:
 
     async def restore(self) -> SessionInfo:
         """Reuse a cached cookie jar if it is still valid. Called at startup."""
-        cookies = await self._load_cookies()
-        restored = await self.auth.restore(cookies)
-        if restored is None or not restored.authenticated:
+        async with self._lock:
+            if self._session.authenticated or self._session.inquiry:
+                return self._session
+            cookies = await self._load_cookies()
+            restored = await self.auth.restore(cookies)
             self._session = restored or SessionInfo.anonymous()
+            if self._session.authenticated:
+                await self._save_cookies()
+                self._warm_account()
             return self._session
-        self._session = restored
-        await self._save_cookies()
-        await self._warm_operators()
-        return restored
+
+    def _warm_account(self) -> None:
+        spawn(self.get_user_profile(), name="account-profile")
+        spawn(self._warm_operators(), name="account-operators")
 
     async def login(
         self, email: str | None = None, password: str | None = None, *, silent: bool = False
@@ -143,6 +153,8 @@ class AuthService:
         """
         async with self._lock:
             if silent and not await self.can_sign_in_silently():
+                return self._session
+            if self._session.inquiry:
                 return self._session
             supplied = bool(email and password)
             if not supplied:
@@ -157,37 +169,48 @@ class AuthService:
                 raise NoCredentialError("Enter both your BRAIN email and password.")
 
             self._user_profile = None
-            pending = self._session.inquiry
-            info = await self.auth.verify(pending) if pending else None
-            if info is None or not info.authenticated:
-                info = await self.auth.login(email, password)
+            info = await self.auth.login(email, password)
             self._session = info
             if info.inquiry and supplied:
                 self._unverified = (email, password)
-            elif info.refused and not supplied:
-                await self._silence()
-            if info.authenticated:
+            elif info.refused:
                 self._unverified = None
-                if supplied:
+                if not supplied:
+                    await self._silence()
+            if info.authenticated:
+                if supplied or self._unverified is not None:
                     await self.store_credential(email, password)
+                self._unverified = None
                 await self._touch_last_login(email)
                 await self._save_cookies()
-                await self.get_user_profile()
-                await self._warm_operators()
+                self._warm_account()
             return info
 
     async def verify(self, inquiry: str) -> SessionInfo:
         """Finish a sign-in BRAIN paused for an identity check, without asking again.
-
-        :meth:`login` closes a pending inquiry too, but asks the person to type a password they
-        have just typed, and starts a new check when this one is not done. This closes the same
-        inquiry on its own, so the check finishing is all it takes.
 
         Answering before the check is done is the normal case, not a failure: the session
         comes back unauthenticated and still carrying the inquiry, and the caller asks
         again. Nothing here is stored until BRAIN accepts it.
         """
         async with self._lock:
+            link = self.endpoints.client.connection
+            if link.inquiry and link.inquiry != self._session.inquiry:
+                self._session = SessionInfo(
+                    authenticated=False,
+                    inquiry=link.inquiry,
+                    verification_url=link.verification_url,
+                    detail=link.detail,
+                )
+            current = self._session.inquiry
+            if current is None and not self._session.authenticated:
+                return SessionInfo(
+                    authenticated=False,
+                    verification_expired=True,
+                    detail="This identity check is no longer available. Start a new one.",
+                )
+            if current != inquiry:
+                return self._session
             info = await self.auth.verify(inquiry)
             if info is None:
                 return self._session
@@ -200,8 +223,7 @@ class AuthService:
                     await self.store_credential(email, password)
                     await self._touch_last_login(email)
                 await self._save_cookies()
-                await self.get_user_profile()
-                await self._warm_operators()
+                self._warm_account()
             return info
 
     async def status(self) -> SessionInfo:
@@ -210,13 +232,16 @@ class AuthService:
             fresh = await self.auth.status()
             if fresh.authenticated and not fresh.full_name:
                 fresh.full_name = self._session.full_name
-            if not fresh.authenticated and self._session.inquiry:
+            if not fresh.authenticated and not fresh.inquiry and self._session.inquiry:
                 fresh.inquiry = self._session.inquiry
                 fresh.verification_url = self._session.verification_url
                 fresh.detail = fresh.detail or self._session.detail
+                self.endpoints.client.connection.move(
+                    Link.VERIFYING, fresh.detail, url=fresh.verification_url, inquiry=fresh.inquiry
+                )
             self._session = fresh
             if self._session.authenticated:
-                await self.get_user_profile()
+                spawn(self.get_user_profile(), name="account-profile")
             return self._session
 
     async def logout(self) -> None:
@@ -225,6 +250,7 @@ class AuthService:
             await self._silence()
             await self.endpoints.logout()
             await self._clear_cookies()
+            self._unverified = None
             self._session = SessionInfo.anonymous()
             log.info("brain.session.ended")
 

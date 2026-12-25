@@ -14,15 +14,14 @@ import { Confirm } from '@/ui/overlay'
 
 export function SyncAlphasButton() {
   const queryClient = useQueryClient()
+  const syncing = useLive((s) =>
+    s.tasks?.tasks.some((t) => t.kind === 'vault-backfill' && t.state === 'running'),
+  )
   const [open, setOpen] = useState(false)
   const sync = useMutation({
     mutationFn: pool.sync,
-    onSuccess: (r) => {
-      toast.success(
-        r.since
-          ? `Syncing Alphas created since ${fmt.date(r.since)} from BRAIN`
-          : 'Syncing every Alpha from BRAIN',
-      )
+    onSuccess: () => {
+      toast.success('Syncing Alphas from BRAIN')
       void queryClient.invalidateQueries({ queryKey: ['pool'] })
     },
     onSettled: () => setOpen(false),
@@ -30,7 +29,12 @@ export function SyncAlphasButton() {
 
   return (
     <>
-      <Button variant="primary" loading={sync.isPending} onClick={() => setOpen(true)}>
+      <Button
+        variant="primary"
+        disabled={syncing}
+        loading={sync.isPending}
+        onClick={() => setOpen(true)}
+      >
         {!sync.isPending && <RefreshCwIcon />}
         Sync from BRAIN
       </Button>
@@ -42,8 +46,8 @@ export function SyncAlphasButton() {
         pending={sync.isPending}
         onConfirm={() => sync.mutate()}
       >
-        Imports the Alphas created since the last sync, reading only the Alpha list. Runs in the
-        background and spends no simulations.
+        Checks for new Alphas and resumes any interrupted import. Runs in the background and spends
+        no simulations.
       </Confirm>
     </>
   )
@@ -69,9 +73,12 @@ export function AlphaCounts() {
   useRefetchOn('tasks', ['pool', 'overview'], 3000)
 
   const last = overview.data?.lastSync
-  const running = ((liveTasks ?? polled.data)?.tasks ?? []).filter(
-    (t) => t.state === 'running' || t.state === 'failed',
+  const jobs = (liveTasks ?? polled.data)?.tasks ?? []
+  const latest = jobs.findLast((t) => t.kind === 'vault-backfill')
+  const running = jobs.filter(
+    (t) => t.state === 'running' || (t.state === 'failed' && t.kind !== 'vault-backfill'),
   )
+  const error = latest ? latest.error : last?.error
 
   return (
     <div className="flex flex-col gap-3">
@@ -96,7 +103,7 @@ export function AlphaCounts() {
       {overview.isError && (
         <ErrorNotice error={overview.error} title="Could not read the last sync" />
       )}
-      {last?.error && <Notice tone="error">{last.error}</Notice>}
+      {error && <Notice tone="error">{error}</Notice>}
 
       {running.length > 0 && (
         <div className="flex flex-col gap-3">

@@ -16,7 +16,7 @@ scores.
 
 import asyncio
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -55,14 +55,27 @@ FAMILIES = ("cs", "ts", "group", "cs_ts", "ts_ts", "group_ts")
 POOL_LIMIT = 20_000
 
 SECOND_INPUT = {"ts": "d", "group": "group"}
+OPTIONAL_UNARY = frozenset(
+    {
+        "abs",
+        "days_from_last_change",
+        "hump",
+        "inverse",
+        "log",
+        "reverse",
+        "sign",
+        "sigmoid",
+        "sqrt",
+        "tanh",
+        "ts_target_tvr_decay",
+    }
+)
 EXCLUDED = frozenset(
     {
         "ts_backfill",
         "group_backfill",
         "ts_count_nans",
         "ts_step",
-        "hump",
-        "days_from_last_change",
         "kth_element",
         "ts_corr",
         "ts_covariance",
@@ -86,10 +99,23 @@ class Catalogue:
     ts: tuple[str, ...]
     group: tuple[str, ...]
     vector: tuple[str, ...]
+    additional: tuple[str, ...]
     keywords: dict[str, str]
+
+    def selected(self, operators: list[str]) -> Catalogue:
+        wanted = set(operators)
+        return replace(
+            self,
+            cs=tuple(op for op in self.cs + self.additional if op in wanted),
+            ts=tuple(op for op in self.ts if op in wanted),
+            group=tuple(op for op in self.group if op in wanted),
+            additional=(),
+        )
 
 
 def _kind(info: OperatorInfo) -> str | None:
+    if info.name in OPTIONAL_UNARY:
+        return "additional"
     category = info.category.lower().replace("-", " ").replace("_", " ")
     if "vector" in category or info.name.startswith("vec_"):
         return "vector"
@@ -109,7 +135,7 @@ def catalogue(operators: list[dict[str, Any]]) -> Catalogue:
     and vector operators, ``(x, d)`` for time-series, ``(x, group)`` for group operators.
     Anything else, and the cleaning operators, never fill a slot.
     """
-    slots: dict[str, list[str]] = {"cs": [], "ts": [], "group": [], "vector": []}
+    slots: dict[str, list[str]] = {k: [] for k in ("cs", "ts", "group", "vector", "additional")}
     keywords: dict[str, str] = {}
     for name, info in sorted(operator_table(operators, "REGULAR").items()):
         kind = _kind(info)
@@ -126,6 +152,19 @@ def catalogue(operators: list[dict[str, Any]]) -> Catalogue:
             if info.explicit:
                 keywords[name] = ", ".join(f"{key}={value}" for key, value in info.explicit)
     return Catalogue(**{kind: tuple(names) for kind, names in slots.items()}, keywords=keywords)
+
+
+def operator_pass(cat: Catalogue, operators: list[str]) -> list[dict[str, str]]:
+    fixed = {
+        op: {"family": family, slot: op}
+        for family, slot, names in (
+            ("cs", "cs", cat.cs),
+            ("ts", "ts", cat.ts),
+            ("group", "group_op", cat.group),
+        )
+        for op in names
+    }
+    return [fixed[op] for op in dict.fromkeys(operators) if op in fixed]
 
 
 def families(cat: Catalogue) -> tuple[str, ...]:
@@ -269,10 +308,13 @@ def suggest(
 class RandomTrial:
     """Stands in for an Optuna trial, to draw example points without a study."""
 
-    def __init__(self, rng: random.Random) -> None:
+    def __init__(self, rng: random.Random, fixed: dict[str, str] | None = None) -> None:
         self.rng = rng
+        self.fixed = fixed or {}
 
-    def suggest_categorical(self, _name: str, choices: Sequence[Any]) -> Any:
+    def suggest_categorical(self, name: str, choices: Sequence[Any]) -> Any:
+        if name in self.fixed:
+            return self.fixed[name]
         return self.rng.choice(choices)
 
 

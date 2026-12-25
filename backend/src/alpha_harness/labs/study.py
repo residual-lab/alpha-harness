@@ -35,7 +35,6 @@ from ..brain.connection import background
 from ..brain.errors import (
     BrainAuthError,
     BrainBusy,
-    BrainDailyLimitReached,
     BrainError,
     BrainPaused,
     BrainPollTimeout,
@@ -56,6 +55,7 @@ from ..db.models import (
     utcnow,
 )
 from ..db.sqlite import loads
+from ..tasks import spawn
 from ..vault.yields import checks_of, clean, gating_results, implausible, limits_of, verdict
 from . import objectives as obj
 from . import scheduler
@@ -77,6 +77,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
     from ..account import PlatformMetadata
     from ..brain.endpoints import BrainEndpoints
+    from ..brain.schemas import Alpha
     from ..db.sqlite import Database
     from ..engine.slots import BatchEngine
     from ..llm.service import LLMService
@@ -93,13 +94,11 @@ FAULTS_ALLOWED = 3
 def _failure_kind(exc: BaseException) -> str:
     """``wait`` when BRAIN cannot be asked at all, which the connection banner already says;
     ``transient`` when it passes by itself; ``fault`` for anything that may not."""
-    if isinstance(exc, BrainPaused | BrainAuthError | BrainDailyLimitReached):
+    if isinstance(exc, BrainPaused | BrainAuthError | BrainRateLimited | BrainBusy):
         return "wait"
     if isinstance(
         exc,
-        BrainRateLimited
-        | BrainBusy
-        | BrainServiceUnavailable
+        BrainServiceUnavailable
         | BrainServerError
         | BrainTransportError
         | BrainPollTimeout
@@ -120,6 +119,7 @@ VAULT_STATS = frozenset(
 )
 VAULT_WAIT = timedelta(minutes=5)
 READ_BACK_PATIENCE = timedelta(hours=1)
+READS_PER_STUDY = 8
 
 
 class Optimizer:
@@ -150,12 +150,14 @@ class Optimizer:
         self._locks: dict[int, asyncio.Lock] = {}
         self.lendable_cores = 0
         self._failing: dict[int, tuple[int, float]] = {}
+        self._reads: dict[int, dict[str, asyncio.Task[Alpha | Exception | None]]] = {}
         self._task: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
         if self._task is not None:
             return
         await scheduler.retire_block_templates(self)
+        await scheduler.restore_quotas(self)
         self._task = asyncio.create_task(self._run(), name="optimizer")
 
     async def stop(self) -> None:
@@ -164,6 +166,8 @@ class Optimizer:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
             self._task = None
+        for study_id in list(self._reads):
+            self._cancel_reads(study_id)
         log.info("optimize.stopped")
 
     async def _run(self) -> None:
@@ -190,6 +194,8 @@ class Optimizer:
                     )
                 ).all()
             )
+        for study_id in self._reads.keys() - set(ids):
+            self._cancel_reads(study_id)
         for study_id in self.studies.keys() - set(ids):
             del self.studies[study_id]
             self.open_trials.pop(study_id, None)
@@ -209,6 +215,7 @@ class Optimizer:
         """Why ``study_id`` should fail now, or ``None`` to try it again next tick."""
         kind = _failure_kind(exc)
         if kind == "wait":
+            self._failing.pop(study_id, None)
             log.info("optimize.study_waiting", study_id=study_id, error=str(exc))
             return None
         now = time.monotonic()
@@ -238,11 +245,11 @@ class Optimizer:
             row.status = status
             if status == StudyStatus.RUNNING and row.started_at is None:
                 row.started_at = utcnow()
-            if status in (StudyStatus.COMPLETE, StudyStatus.FAILED):
+            if status in (StudyStatus.COMPLETE, StudyStatus.FAILED, StudyStatus.PAUSED):
                 row.finished_at = utcnow()
             await session.commit()
             await session.refresh(row)
-        if status in (StudyStatus.COMPLETE, StudyStatus.FAILED):
+        if status in (StudyStatus.COMPLETE, StudyStatus.FAILED, StudyStatus.PAUSED):
             await self.engine.set_quota(row.task, 0)
         await self.notify()
         return row
@@ -251,7 +258,7 @@ class Optimizer:
         """Harvest what finished, then ask for the next round if there is room."""
         async with self.lock(study_id):
             row = await self.get(study_id)
-            if row is None:
+            if row is None or row.status != StudyStatus.RUNNING:
                 return {"told": 0, "asked": 0}
             if row.sampler not in TASK_SAMPLERS:
                 raise ValueError(f"No lab runs studies with the {row.sampler!r} sampler.")
@@ -326,6 +333,15 @@ class Optimizer:
         started: list[int] = []
         unsent: list[tuple[Trial, bool]] = []
         live = self.open_trials.get(study_id, {})
+        reads = self._reads.setdefault(study_id, {})
+        ready = {
+            key: None if read.cancelled() else read.result()
+            for key, read in reads.items()
+            if read.done()
+        }
+        for key in ready:
+            del reads[key]
+        needed: set[str] = set()
 
         for trial in open_trials:
             record = records.get(trial.simulation_record_id or -1)
@@ -372,7 +388,11 @@ class Optimizer:
                 summary = vault_summary(stored_alpha)
                 finished.append((live.get(trial.number), trial, values, summary))
                 continue
-            if record.finished_at is not None and utcnow() - record.finished_at < VAULT_WAIT:
+            if (
+                status != SimStatus.SKIPPED
+                and record.finished_at is not None
+                and utcnow() - record.finished_at < VAULT_WAIT
+            ):
                 continue
             if stored_alpha is not None and stored_alpha.get("sim_type") == "RA_PARENT":
                 finished.append(
@@ -385,12 +405,22 @@ class Optimizer:
                 )
                 continue
 
-            try:
-                alpha = await self.endpoints.get_alpha(alpha_id)
-            except Exception as exc:  # noqa: BLE001
-                passing = isinstance(exc, BrainAuthError) or (
-                    isinstance(exc, BrainError) and exc.retryable
-                )
+            if alpha_id not in ready:
+                needed.add(alpha_id)
+                if (
+                    alpha_id not in reads
+                    and len(reads) < READS_PER_STUDY
+                    and self.endpoints.client.connection.open
+                ):
+                    reads[alpha_id] = spawn(self._read_alpha(alpha_id), name="trial-readback")
+                continue
+            alpha = ready[alpha_id]
+            if alpha is None:
+                continue
+            if isinstance(alpha, Exception):
+                if _failure_kind(alpha) == "wait":
+                    continue
+                passing = isinstance(alpha, BrainError) and alpha.retryable
                 finished_at = record.finished_at or utcnow()
                 if passing and utcnow() - finished_at < READ_BACK_PATIENCE:
                     continue
@@ -399,7 +429,7 @@ class Optimizer:
                         live.get(trial.number),
                         trial,
                         None,
-                        {"error": f"Could not read the alpha back: {exc}"},
+                        {"error": f"Could not read the alpha back: {alpha}"},
                     )
                 )
                 continue
@@ -409,6 +439,8 @@ class Optimizer:
             summary = obj.summarise(alpha)
             finished.append((live.get(trial.number), trial, values, summary))
 
+        for alpha_id in reads.keys() - needed:
+            reads.pop(alpha_id).cancel()
         if started:
             await self._mark_running(started)
         if unsent:
@@ -473,6 +505,17 @@ class Optimizer:
 
         log.info("optimize.told", study_id=study_id, trials=len(finished))
         return len(finished)
+
+    async def _read_alpha(self, alpha_id: str) -> Alpha | Exception:
+        """Fetch a missing score outside the task lock so slow reads cannot stall all labs."""
+        try:
+            return await self.endpoints.get_alpha(alpha_id)
+        except Exception as exc:  # noqa: BLE001
+            return exc
+
+    def _cancel_reads(self, study_id: int) -> None:
+        for read in self._reads.pop(study_id, {}).values():
+            read.cancel()
 
     async def _distributions(self, trial_ids: list[int]) -> dict[int, dict[str, Any]]:
         """Each trial's stored distributions, by trial id."""
@@ -577,6 +620,7 @@ class Optimizer:
     def forget(self, study_id: int) -> None:
         """Drop cached state — after deletion, or when a study is reset."""
         self.studies.pop(study_id, None)
+        self._cancel_reads(study_id)
         self._locks.pop(study_id, None)
         self.open_trials.pop(study_id, None)
 

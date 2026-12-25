@@ -157,11 +157,11 @@ PLATFORM_COMPETITIONS_URL = f"{PLATFORM_URL}/competitions/"
 def _plain(value: Any) -> Any:
     """``value`` as JSON can hold it: sets sorted into lists, tuples as lists."""
     if isinstance(value, frozenset | set):
-        return sorted(value)  # pyright: ignore[reportUnknownArgumentType, reportUnknownVariableType]
+        return sorted(value)
     if isinstance(value, tuple):
-        return [_plain(v) for v in value]  # pyright: ignore[reportUnknownVariableType]
+        return [_plain(v) for v in value]
     if isinstance(value, dict):
-        return {k: _plain(v) for k, v in value.items()}  # pyright: ignore[reportUnknownVariableType]
+        return {k: _plain(v) for k, v in value.items()}
     return value
 
 

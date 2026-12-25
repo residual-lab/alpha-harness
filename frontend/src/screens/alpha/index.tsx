@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, useCanGoBack, useParams, useRouter } from '@tanstack/react-router'
 import { ArrowLeftIcon } from 'lucide-react'
 import { useState } from 'react'
+import { DatasetSources } from '@/screens/pool/dataset-sources'
 import { DetailSheet } from '@/screens/pool/detail'
 import {
   AlphaActionsMenu,
@@ -211,6 +212,7 @@ function CodePanel({ alpha: a }: { alpha: AlphaInfo }) {
       ) : (
         <AstInspector expression={a.code} className="text-body" />
       )}
+      <DatasetSources sources={a.datasets} />
       <SettingsList
         settings={a.settings}
         labels={a.settingLabels}
