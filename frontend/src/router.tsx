@@ -194,6 +194,22 @@ const aiIndex = createRoute({
 const aiTab = createRoute({ getParentRoute: () => ai, path: '$tab' })
 const aiThread = createRoute({ getParentRoute: () => ai, path: 'assistant/$threadId' })
 
+const leaderboard = createRoute({ getParentRoute: () => root, path: '/leaderboard' })
+const leaderboardIndex = createRoute({
+  getParentRoute: () => leaderboard,
+  path: '/',
+  beforeLoad: () => {
+    throw redirect({ to: '/leaderboard/$tab', params: { tab: 'consultant' } })
+  },
+})
+const leaderboardTab = createRoute({
+  getParentRoute: () => leaderboard,
+  path: '$tab',
+  validateSearch: (search: Record<string, unknown>): { board?: string } =>
+    typeof search['board'] === 'string' ? { board: search['board'] } : {},
+  component: lazyRouteComponent(() => import('@/screens/leaderboard'), 'LeaderboardScreen'),
+})
+
 const competitionsRoute = createRoute({
   getParentRoute: () => root,
   path: '/competitions',
@@ -233,6 +249,7 @@ const routeTree = root.addChildren([
     superAlphaLab,
   ]),
   tools.addChildren([toolsIndex, settingsSampler, correlationBreaker, fieldsSampler, pasteAlphas]),
+  leaderboard.addChildren([leaderboardIndex, leaderboardTab]),
   competitionsRoute,
   spcRoute,
   tasks.addChildren([tasksIndex, taskResults]),

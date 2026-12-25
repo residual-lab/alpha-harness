@@ -1,7 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
+import { today } from '@/api/core'
 import { DASH, fmt, isNum } from '@/lib/format'
+import { ownRow } from '@/screens/leaderboard/api'
 import { ErrorNotice, Metric, Panel, Skeleton, signTone, TEXT_TONE } from '@/ui/kit'
 import { type Standing, stats, summary } from './consultant'
+
+const todayQuery = { queryKey: ['today'], queryFn: () => today.get() }
 
 const LEVELS = ['Gold', 'Expert', 'Master', 'Grandmaster'] as const
 
@@ -115,7 +119,14 @@ export function GeniusPanel() {
   const query = useQuery(summary)
   const performance = query.data?.performance
   const now = performance?.current
-  const rank = query.data?.leaderboard?.rank
+  const me = useQuery(todayQuery).data?.you.userId
+  const quarterStart = now?.quarter.startDate.slice(0, 10)
+  // The summary's own rank lags behind the board by days.
+  const mine = useQuery({
+    ...ownRow('genius', quarterStart ?? null, me ?? null),
+    enabled: Boolean(me && quarterStart),
+  })
+  const rank = mine.data?.results[0]?.['rank']
   return (
     <Panel
       title={`Genius Level: ${titled(performance?.currentLevel)}`}

@@ -893,7 +893,9 @@ export interface paths {
         };
         /**
          * Messages
-         * @description BRAIN's notifications, newest first. Reading them here does not mark them read.
+         * @description Messages to this account, or BRAIN's announcements to everyone, newest first.
+         *
+         *     Reading them here does not mark them read.
          */
         get: operations["messages_api_consultant_messages_get"];
         put?: never;
@@ -1412,6 +1414,49 @@ export interface paths {
          * @description The task's best Alphas on what it searches for. Seeds are not among them.
          */
         get: operations["top_api_lab_tasks__task_id__top_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/leaderboards/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Board
+         * @description How a board can be read: its periods, groupings, columns and filters.
+         *
+         *     Without ``period`` it is the newest one BRAIN has filled. ``groupings`` is empty while
+         *     BRAIN has not opened the period asked for.
+         */
+        get: operations["board_api_leaderboards__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/leaderboards/{name}/rows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Rows
+         * @description One page of a board. ``order`` is a column name, with a leading ``-`` for highest first.
+         */
+        get: operations["rows_api_leaderboards__name__rows_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3463,6 +3508,61 @@ export interface components {
             passesFirst: boolean;
             /** Sharpe */
             sharpe: number | null;
+        };
+        /** Board */
+        Board: {
+            /** Columns */
+            columns: {
+                [key: string]: components["schemas"]["BoardColumn"];
+            };
+            /** Groupings */
+            groupings: components["schemas"]["BoardGrouping"][];
+            /** Period */
+            period: string | null;
+            /** Periods */
+            periods: components["schemas"]["BoardChoice"][];
+        };
+        /** BoardChoice */
+        BoardChoice: {
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
+        /** BoardColumn */
+        BoardColumn: {
+            /** Choices */
+            choices?: components["schemas"]["BoardChoice"][];
+            /** Description */
+            description?: string | null;
+            /** Label */
+            label: string;
+            /** Name */
+            name: string;
+            /** Rounding */
+            rounding?: number | null;
+            /** Type */
+            type: string;
+        };
+        /** BoardGrouping */
+        BoardGrouping: {
+            /** Columns */
+            columns: string[];
+            /** Filters */
+            filters: string[];
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
+        /** BoardRows */
+        BoardRows: {
+            /** Count */
+            count: number;
+            /** Results */
+            results: {
+                [key: string]: unknown;
+            }[];
         };
         /** BrainCookie */
         BrainCookie: {
@@ -8637,7 +8737,9 @@ export interface operations {
     messages_api_consultant_messages_get: {
         parameters: {
             query?: {
+                kind?: "NOTIFICATION" | "ANNOUNCEMENT";
                 limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -9359,6 +9461,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RankedAlpha"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    board_api_leaderboards__name__get: {
+        parameters: {
+            query?: {
+                /** @description A quarter's first day, an SPC month as YYYYMM, or a competition's id. */
+                period?: string | null;
+            };
+            header?: never;
+            path: {
+                name: "consultant" | "genius" | "spc" | "competitions";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Board"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rows_api_leaderboards__name__rows_get: {
+        parameters: {
+            query?: {
+                grouping?: string;
+                /** @description A quarter's first day, an SPC month as YYYYMM, or a competition's id. */
+                period?: string | null;
+                order?: string | null;
+                /** @description One ``filter:value`` each. BRAIN matches the whole value. */
+                where?: string[] | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                name: "consultant" | "genius" | "spc" | "competitions";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardRows"];
                 };
             };
             /** @description Validation Error */

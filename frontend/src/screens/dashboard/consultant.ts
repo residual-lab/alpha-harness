@@ -1,5 +1,5 @@
 import type { components } from '@/api/generated'
-import { http } from '@/api/http'
+import { http, qs } from '@/api/http'
 
 type Schemas = components['schemas']
 
@@ -81,9 +81,12 @@ export const streak = {
   ...FRESH,
 }
 
-export const messages = (limit: number) => ({
-  queryKey: ['consultant', 'messages', limit],
-  queryFn: () => http.get<Schemas['Messages']>(`/api/consultant/messages?limit=${limit}`),
+export type MessageKind = 'NOTIFICATION' | 'ANNOUNCEMENT'
+
+export const messages = (kind: MessageKind, limit: number, offset: number) => ({
+  queryKey: ['consultant', 'messages', kind, limit, offset],
+  queryFn: () =>
+    http.get<Schemas['Messages']>(`/api/consultant/messages${qs({ kind, limit, offset })}`),
   ...FRESH,
 })
 

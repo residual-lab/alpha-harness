@@ -97,6 +97,7 @@ export function ActivityPanel({
   const first = data?.rows[0]?.date
   const end = data?.total?.end
   const start = range === 'quarter' && quarter ? quarter.startDate.slice(0, 10) : first
+  const begun = Boolean(start && end && start <= end)
   return (
     <Panel
       title={title}
@@ -113,14 +114,18 @@ export function ActivityPanel({
         <Empty title="Nothing recorded yet" />
       ) : (
         <>
-          <DayBars
-            label={title}
-            rows={data.rows}
-            start={start}
-            end={end}
-            series={COUNT}
-            show={fmt.int}
-          />
+          {begun ? (
+            <DayBars
+              label={title}
+              rows={data.rows}
+              start={start}
+              end={end}
+              series={COUNT}
+              show={fmt.int}
+            />
+          ) : (
+            <Empty title={`Nothing recorded in ${quarter?.name ?? 'this quarter'} yet`} />
+          )}
           <PeriodTable
             data={data}
             label={`${title} by period`}

@@ -13,6 +13,7 @@ from .deps import State
 router = APIRouter(prefix="/api/consultant", tags=["consultant"])
 
 ActivityName = Literal["simulations", "submissions", "base-payment", "other-payment"]
+MessageKind = Literal["NOTIFICATION", "ANNOUNCEMENT"]
 MAX_MESSAGES = 50
 
 
@@ -82,10 +83,16 @@ async def summary(state: State) -> dict[str, Any]:
 
 @router.get("/messages")
 async def messages(
-    state: State, limit: Annotated[int, Query(ge=1, le=MAX_MESSAGES)] = 5
+    state: State,
+    kind: MessageKind = "NOTIFICATION",
+    limit: Annotated[int, Query(ge=1, le=MAX_MESSAGES)] = 5,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Messages:
-    """BRAIN's notifications, newest first. Reading them here does not mark them read."""
-    return Messages.model_validate(await state.endpoints.messages(limit))
+    """Messages to this account, or BRAIN's announcements to everyone, newest first.
+
+    Reading them here does not mark them read.
+    """
+    return Messages.model_validate(await state.endpoints.messages(kind, limit, offset))
 
 
 @router.get("/streak")

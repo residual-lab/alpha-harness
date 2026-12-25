@@ -417,11 +417,26 @@ class BrainEndpoints:
         body = (await self.client.request_retrying("GET", "/users/self/consultant/summary")).body
         return body if isinstance(body, dict) else {}
 
-    async def messages(self, limit: int) -> dict[str, Any]:
-        """BRAIN's notifications, newest first, their bodies in HTML: ``{count, results}``."""
+    async def messages(self, kind: str, limit: int, offset: int) -> dict[str, Any]:
+        """One page of ``NOTIFICATION`` or ``ANNOUNCEMENT`` messages, newest first, their
+        bodies in HTML: ``{count, results}``."""
         r = await self.client.request_retrying(
-            "GET", "/users/self/messages", params={"order": "-dateCreated", "limit": limit}
+            "GET",
+            "/users/self/messages",
+            params={"type": kind, "order": "-dateCreated", "limit": limit, "offset": offset},
         )
+        return r.body if isinstance(r.body, dict) else {}
+
+    async def board_fields(self, path: str, params: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        """What a leaderboard offers: each column's label, type and choices, and
+        under ``aggregate`` the columns and filters of each grouping."""
+        r = await self.client.request("OPTIONS", path, params=params)
+        body = r.body if isinstance(r.body, dict) else {}
+        return (body.get("actions") or {}).get("GET") or {}
+
+    async def board_rows(self, path: str, params: dict[str, Any]) -> dict[str, Any]:
+        """One page of a leaderboard: ``{count, results}``."""
+        r = await self.client.request("GET", path, params=params)
         return r.body if isinstance(r.body, dict) else {}
 
     async def streak(self) -> dict[str, Any]:

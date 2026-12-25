@@ -1,25 +1,40 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { fmt } from '@/lib/format'
-import { Badge, Button, Disclosure, Empty, ErrorNotice, Panel, Skeleton } from '@/ui/kit'
-import { messages } from './consultant'
+import { Badge, Disclosure, Empty, ErrorNotice, Panel, Segmented, Skeleton } from '@/ui/kit'
+import { Pager } from '@/ui/table'
+import { type MessageKind, messages } from './consultant'
 import { MessageBody } from './message-body'
 
-const FIRST = 5
-const ALL = 50
+const PAGE = 5
+const KINDS: { value: MessageKind; label: string }[] = [
+  { value: 'NOTIFICATION', label: 'For you' },
+  { value: 'ANNOUNCEMENT', label: 'Announcements' },
+]
 
 export function Notifications() {
-  const [limit, setLimit] = useState(FIRST)
-  const list = useQuery({ ...messages(limit), placeholderData: keepPreviousData })
+  const [kind, setKind] = useState<MessageKind>('NOTIFICATION')
+  const [offset, setOffset] = useState(0)
+  const list = useQuery({
+    ...messages(kind, PAGE, offset),
+    placeholderData: keepPreviousData,
+  })
   const rows = list.data?.results ?? []
-  const unread = rows.filter((m) => !m.read).length
-  const more = limit < ALL && (list.data?.count ?? 0) > rows.length
 
   return (
     <Panel
       title="Notifications"
-      description="Announcements from BRAIN, newest first."
-      actions={unread > 0 && <Badge>{fmt.int(unread)} unread</Badge>}
+      actions={
+        <Segmented
+          label="Messages shown"
+          value={kind}
+          onChange={(next) => {
+            setKind(next)
+            setOffset(0)
+          }}
+          items={KINDS}
+        />
+      }
       bodyClassName="flex flex-col gap-2"
     >
       {list.isPending ? (
@@ -54,17 +69,7 @@ export function Notifications() {
               )}
             </Disclosure>
           ))}
-          {more && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="self-start"
-              loading={list.isPlaceholderData}
-              onClick={() => setLimit(limit === FIRST ? 20 : ALL)}
-            >
-              Show more
-            </Button>
-          )}
+          <Pager total={list.data.count} offset={offset} limit={PAGE} onChange={setOffset} />
         </>
       )}
     </Panel>

@@ -36,6 +36,7 @@ from .api import (
     diagnostics,
     ga,
     lab_tasks,
+    leaderboards,
     llm,
     portfolio,
     power_pool_lab,
@@ -204,6 +205,7 @@ def create_app() -> FastAPI:
     app.include_router(chat.router)
     app.include_router(competitions.router)
     app.include_router(consultant.router)
+    app.include_router(leaderboards.router)
     app.include_router(spc.router)
     app.include_router(update.router)
     app.include_router(diagnostics.router)
