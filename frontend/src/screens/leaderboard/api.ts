@@ -12,7 +12,7 @@ export interface RowsQuery {
   period: string | null
   grouping: string
   order?: string | undefined
-  filters?: Record<string, string>
+  where?: string[]
   limit: number
   offset?: number
 }
@@ -36,12 +36,11 @@ export const rowsQuery = (name: BoardName, query: RowsQuery) => ({
     })
     if (query.period) search.set('period', query.period)
     if (query.order) search.set('order', query.order)
-    for (const [key, value] of Object.entries(query.filters ?? {}))
-      search.append('where', `${key}:${value}`)
+    for (const clause of query.where ?? []) search.append('where', clause)
     return http.get<Schemas['BoardRows']>(`/api/leaderboards/${name}/rows?${search}`)
   },
   staleTime: 10 * 60 * 1000,
 })
 
 export const ownRow = (name: BoardName, period: string | null, user: string | null) =>
-  rowsQuery(name, { period, grouping: 'user', filters: { user: user ?? '' }, limit: 1 })
+  rowsQuery(name, { period, grouping: 'user', where: [`user:${user ?? ''}`], limit: 1 })

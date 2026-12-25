@@ -4,6 +4,7 @@ BRAIN describes each board's columns, groupings and filters itself, so a column 
 renames shows up here on its own.
 """
 
+import re
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -180,8 +181,11 @@ async def rows(
     period: Period = None,
     order: Annotated[str | None, Query(pattern=r"^-?\w+$")] = None,
     where: Annotated[
-        list[Annotated[str, Query(pattern=r"^\w+:.+$")]] | None,
-        Query(description="One ``filter:value`` each. BRAIN matches the whole value."),
+        list[Annotated[str, Query(pattern=r"^\w+[:~].+$")]] | None,
+        Query(
+            description="``filter:value`` for the whole value, or several split by U+001F; "
+            "``filter~text`` for any value containing the text."
+        ),
     ] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_ROWS)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -190,6 +194,11 @@ async def rows(
     if period is None and name != "consultant":
         raise refuse(422, "no_period", f"Choose which {name} board to read.")
     path, chosen = _source(name, period)
-    params: dict[str, Any] = dict(w.split(":", 1) for w in where or []) | chosen
+    exact: dict[str, Any] = {}
+    containing: dict[str, str] = {}
+    for clause in where or []:
+        column, op, value = re.split(r"([:~])", clause, maxsplit=1)
+        (exact if op == ":" else containing)[column] = value
+    params = exact | chosen
     params |= {"aggregate": grouping, "order": order, "limit": limit, "offset": offset}
-    return BoardRows.model_validate(await state.endpoints.board_rows(path, params))
+    return BoardRows.model_validate(await state.endpoints.board_rows(path, params, containing))

@@ -38,6 +38,9 @@ import {
 const PAGE = 50
 const ANY = ''
 const MANY_CHOICES = 40
+/** BRAIN refuses a longer list of names: the address it goes in has a length limit. */
+const MOST_NAMES = 60
+const SEPARATOR = '\u001f'
 
 type Entry = BoardRow & { key: string; place: number | null; mine: boolean }
 
@@ -102,6 +105,16 @@ function unfilledBefore(board: Board): string[] {
   return board.periods.slice(0, Math.max(0, at)).map((p) => p.label)
 }
 
+/** BRAIN's filter for what was typed, or null while it matches too many names to send. */
+function clauseOf(column: BoardColumn, text: string): string | null {
+  const choices = (column.choices ?? []).map((c) => c.value)
+  if (choices.length === 0) return `${column.name}~${text}`
+  if (choices.length <= MANY_CHOICES || choices.includes(text)) return `${column.name}:${text}`
+  const names = choices.filter((c) => c.toLowerCase().includes(text.toLowerCase()))
+  if (names.length > MOST_NAMES) return null
+  return `${column.name}:${names.length > 0 ? names.join(SEPARATOR) : text}`
+}
+
 function BoardTable({
   name,
   board,
@@ -124,17 +137,14 @@ function BoardTable({
   const shown = grouping?.columns ?? []
   const allowed = grouping?.filters ?? []
 
-  const filters = Object.fromEntries(
-    Object.entries(settled).filter(([key, value]) => {
-      const choices = board.columns[key]?.choices ?? []
-      return (
-        allowed.includes(key) &&
-        value !== ANY &&
-        (choices.length === 0 || choices.some((c) => c.value === value))
-      )
-    }),
-  )
-  const filtered = Object.keys(filters).length > 0
+  const clauses = allowed.flatMap((key) => {
+    const column = board.columns[key]
+    const text = settled[key]?.trim()
+    return column && text ? [clauseOf(column, text)] : []
+  })
+  const where = clauses.filter((c) => c !== null)
+  const tooWide = clauses.length > where.length
+  const filtered = where.length > 0
   const me = useQuery({ queryKey: ['today'], queryFn: () => today.get() }).data?.you.userId ?? null
   const byUser = grouping?.value === 'user'
   const mine = useQuery({ ...ownRow(name, period, me), enabled: byUser && me !== null })
@@ -143,7 +153,7 @@ function BoardTable({
       period,
       grouping: grouping?.value ?? 'user',
       order: sort && shown.includes(sort.key) ? `${sort.desc ? '-' : ''}${sort.key}` : undefined,
-      filters,
+      where,
       limit: PAGE,
       offset,
     }),
@@ -229,7 +239,7 @@ function BoardTable({
             )
           )
         })}
-        {(filtered || sort) && (
+        {(filtered || tooWide || sort) && (
           <Button
             variant="ghost"
             onClick={() =>
@@ -243,6 +253,11 @@ function BoardTable({
           </Button>
         )}
       </div>
+      {tooWide && (
+        <p role="status" className="text-body-compact text-ink-subtle">
+          Many names match. Keep typing to narrow it.
+        </p>
+      )}
       {rows.isError && entries.length > 0 && (
         <ErrorNotice error={rows.error} title="These rows could not refresh" />
       )}
@@ -311,7 +326,7 @@ function Filter({
     <div className="w-56 max-w-full">
       <Input
         aria-label={column.label}
-        placeholder={isUser ? 'Full user ID' : column.label}
+        placeholder={isUser ? 'User ID, or part of it' : column.label}
         list={choices.length ? listId : undefined}
         value={value}
         onChange={(e) =>

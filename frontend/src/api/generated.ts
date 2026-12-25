@@ -9515,7 +9515,7 @@ export interface operations {
                 /** @description A quarter's first day, an SPC month as YYYYMM, or a competition's id. */
                 period?: string | null;
                 order?: string | null;
-                /** @description One ``filter:value`` each. BRAIN matches the whole value. */
+                /** @description ``filter:value`` for the whole value, or several split by U+001F; ``filter~text`` for any value containing the text. */
                 where?: string[] | null;
                 limit?: number;
                 offset?: number;

@@ -9,6 +9,7 @@ open-ended or undocumented blobs the callers read selectively.
 """
 
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote, urlencode
 
 import structlog
 
@@ -434,9 +435,17 @@ class BrainEndpoints:
         body = r.body if isinstance(r.body, dict) else {}
         return (body.get("actions") or {}).get("GET") or {}
 
-    async def board_rows(self, path: str, params: dict[str, Any]) -> dict[str, Any]:
-        """One page of a leaderboard: ``{count, results}``."""
-        r = await self.client.request("GET", path, params=params)
+    async def board_rows(
+        self, path: str, params: dict[str, Any], containing: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        """One page of a leaderboard: ``{count, results}``.
+
+        ``containing`` is BRAIN's ``column~text``, which has no ``=`` and so cannot go through
+        ``params``.
+        """
+        query = [urlencode({k: v for k, v in params.items() if v is not None}, quote_via=quote)]
+        query += [f"{column}~{quote(text, safe='')}" for column, text in (containing or {}).items()]
+        r = await self.client.request("GET", f"{path}?{'&'.join(query)}")
         return r.body if isinstance(r.body, dict) else {}
 
     async def streak(self) -> dict[str, Any]:
