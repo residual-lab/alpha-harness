@@ -4,6 +4,7 @@ BRAIN describes each board's columns, groupings and filters itself, so a column 
 renames shows up here on its own.
 """
 
+import asyncio
 import re
 from datetime import datetime
 from typing import Annotated, Any, Literal
@@ -16,6 +17,7 @@ from ..brain.errors import (
     BrainNotFound,
     BrainServerError,
     BrainServiceUnavailable,
+    BrainTransportError,
     BrainValidationError,
 )
 from ..brain.filters import PLATFORM_TZ
@@ -36,8 +38,17 @@ Period = Annotated[
     ),
 ]
 MAX_ROWS = 100
+MAX_MARKS = 6
+MARK_CONCURRENCY = 4
 LOOK_BACK = 3
-NOT_OPEN = (BrainNotFound, BrainValidationError, BrainServerError, BrainServiceUnavailable)
+#: How BRAIN answers for a period it has not opened, or cannot serve just now.
+UNAVAILABLE = (
+    BrainNotFound,
+    BrainValidationError,
+    BrainServerError,
+    BrainServiceUnavailable,
+    BrainTransportError,
+)
 
 
 class BoardChoice(Out):
@@ -66,6 +77,16 @@ class Board(Out):
     period: str | None
     groupings: list[BoardGrouping]
     columns: dict[str, BoardColumn]
+
+
+class Mark(Out):
+    median: float | None
+    top_tenth: float | None
+
+
+class Place(Out):
+    place: int
+    count: int
 
 
 class BoardRows(Out):
@@ -114,13 +135,13 @@ async def _periods(state: State, name: BoardName) -> list[BoardChoice]:
 
 
 async def _fields(state: State, name: BoardName, period: str | None) -> dict[str, dict[str, Any]]:
-    """What BRAIN offers for one period, or nothing while it has not opened that board."""
+    """What BRAIN offers for one period, or nothing while it cannot serve that board."""
     try:
         return await state.endpoints.board_fields(*_source(name, period))
-    except NOT_OPEN as exc:
+    except UNAVAILABLE as exc:
         if name == "consultant":
             raise
-        log.warning("leaderboard_not_open", board=name, period=period, error=exc.message)
+        log.warning("leaderboard_unavailable", board=name, period=period, error=exc.message)
         return {}
 
 
@@ -128,17 +149,16 @@ async def _has_rows(state: State, name: BoardName, period: str) -> bool:
     path, params = _source(name, period)
     try:
         body = await state.endpoints.board_rows(path, {**params, "aggregate": "user", "limit": 1})
-    except NOT_OPEN:
+    except UNAVAILABLE:
         return False
     return bool(body.get("results"))
 
 
 async def _latest(state: State, name: BoardName, periods: list[BoardChoice]) -> str | None:
     """The newest period with anyone on it: BRAIN lists a new one before it fills."""
-    for period in periods[:LOOK_BACK]:
-        if await _has_rows(state, name, period.value):
-            return period.value
-    return periods[0].value if periods else None
+    recent = [p.value for p in periods[:LOOK_BACK]]
+    filled = await asyncio.gather(*(_has_rows(state, name, p) for p in recent))
+    return next((p for p, ok in zip(recent, filled, strict=True) if ok), None)
 
 
 @router.get("/{name}")
@@ -146,10 +166,12 @@ async def board(name: BoardName, state: State, period: Period = None) -> Board:
     """How a board can be read: its periods, groupings, columns and filters.
 
     Without ``period`` it is the newest one BRAIN has filled. ``groupings`` is empty while
-    BRAIN has not opened the period asked for.
+    BRAIN cannot serve the period asked for.
     """
     periods = await _periods(state, name)
     chosen = period or await _latest(state, name, periods)
+    if chosen is None and periods:
+        return Board(periods=periods, period=periods[0].value, groupings=[], columns={})
     fields = await _fields(state, name, chosen) if chosen or name != "competitions" else {}
     groupings = [
         BoardGrouping(
@@ -191,9 +213,7 @@ async def rows(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> BoardRows:
     """One page of a board. ``order`` is a column name, with a leading ``-`` for highest first."""
-    if period is None and name != "consultant":
-        raise refuse(422, "no_period", f"Choose which {name} board to read.")
-    path, chosen = _source(name, period)
+    path, chosen = _choose_period(name, period)
     exact: dict[str, Any] = {}
     containing: dict[str, str] = {}
     for clause in where or []:
@@ -202,3 +222,94 @@ async def rows(
     params = exact | chosen
     params |= {"aggregate": grouping, "order": order, "limit": limit, "offset": offset}
     return BoardRows.model_validate(await state.endpoints.board_rows(path, params, containing))
+
+
+def _figure(row: dict[str, Any] | None, column: str) -> float | None:
+    value = (row or {}).get(column)
+    return float(value) if isinstance(value, int | float) else None
+
+
+def _choose_period(name: BoardName, period: str | None) -> tuple[str, dict[str, Any]]:
+    if period is None and name != "consultant":
+        raise refuse(422, "no_period", f"Choose which {name} board to read.")
+    return _source(name, period)
+
+
+@router.get("/{name}/marks")
+async def marks(
+    name: BoardName,
+    state: State,
+    column: Annotated[
+        list[Annotated[str, Query(pattern=r"^\w+$")]], Query(min_length=1, max_length=MAX_MARKS)
+    ],
+    period: Period = None,
+) -> dict[str, Mark]:
+    """The median and the top-tenth figure of each column, over everyone on the board.
+
+    BRAIN reports no averages, so each is the one row that far down the sorted board.
+    """
+    path, chosen = _choose_period(name, period)
+    users = chosen | {"aggregate": "user", "limit": 1}
+    count = int((await state.endpoints.board_rows(path, users)).get("count") or 0)
+    gate = asyncio.Semaphore(MARK_CONCURRENCY)
+
+    async def at(field: str, share: float) -> float | None:
+        async with gate:
+            body = await state.endpoints.board_rows(
+                path, users | {"order": f"-{field}", "offset": int(count * share)}
+            )
+        return _figure(next(iter(body.get("results") or []), None), field)
+
+    async def mark(field: str) -> Mark:
+        median, top = await asyncio.gather(at(field, 0.5), at(field, 0.1))
+        return Mark(median=median, top_tenth=top)
+
+    return dict(zip(column, await asyncio.gather(*map(mark, column)), strict=True))
+
+
+@router.get("/{name}/place")
+async def place(
+    name: BoardName,
+    state: State,
+    user: Annotated[str, Query(pattern=r"^\w+$")],
+    order: Annotated[str, Query(pattern=r"^-?\w+$")],
+    period: Period = None,
+) -> Place:
+    """Where a user stands when the board is sorted by ``order``: one below everyone ahead.
+
+    BRAIN cannot filter by a figure, so this halves the sorted board until it finds theirs.
+    """
+    path, chosen = _choose_period(name, period)
+    users = chosen | {"aggregate": "user"}
+    column, highest_first = order.lstrip("-"), order.startswith("-")
+    found = await state.endpoints.board_rows(path, users | {"user": user, "limit": 1})
+    own = _figure(next(iter(found.get("results") or []), None), column)
+    if own is None:
+        raise refuse(404, "not_placed", f"{user} has no figure to place in this column.")
+
+    async def page(index: int) -> tuple[list[dict[str, Any]], int]:
+        body = await state.endpoints.board_rows(
+            path, users | {"order": order, "limit": MAX_ROWS, "offset": index * MAX_ROWS}
+        )
+        return body.get("results") or [], int(body.get("count") or 0)
+
+    rows, count = await page(0)
+    blanks_first = bool(rows) and _figure(rows[0], column) is None
+
+    def ahead(row: dict[str, Any]) -> bool:
+        value = _figure(row, column)
+        if value is None:
+            return blanks_first
+        return value > own if highest_first else value < own
+
+    low, high, index = 0, max(0, (count - 1) // MAX_ROWS), 0
+    while True:
+        before = sum(map(ahead, rows))
+        if rows and before == len(rows) and index < high:
+            low = index + 1
+        elif before == 0 and index > low:
+            high = index - 1
+        else:
+            return Place(place=index * MAX_ROWS + before + 1, count=count)
+        index = (low + high) // 2
+        rows, _ = await page(index)

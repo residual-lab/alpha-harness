@@ -1,11 +1,12 @@
 import type { components } from '@/api/generated'
-import { http } from '@/api/http'
+import { http, qs } from '@/api/http'
 
 type Schemas = components['schemas']
 
 export type Board = Schemas['Board']
 export type BoardColumn = Schemas['BoardColumn']
 export type BoardRow = Schemas['BoardRows']['results'][number]
+export type Mark = Schemas['Mark']
 export type BoardName = 'consultant' | 'genius' | 'spc' | 'competitions'
 
 export interface RowsQuery {
@@ -44,3 +45,25 @@ export const rowsQuery = (name: BoardName, query: RowsQuery) => ({
 
 export const ownRow = (name: BoardName, period: string | null, user: string | null) =>
   rowsQuery(name, { period, grouping: 'user', where: [`user:${user ?? ''}`], limit: 1 })
+
+export const marksQuery = (name: BoardName, period: string | null, columns: string[]) => ({
+  queryKey: ['leaderboard', name, 'marks', period, columns],
+  queryFn: () => {
+    const search = new URLSearchParams(columns.map((c) => ['column', c]))
+    if (period) search.set('period', period)
+    return http.get<Record<string, Schemas['Mark']>>(`/api/leaderboards/${name}/marks?${search}`)
+  },
+  staleTime: 60 * 60 * 1000,
+})
+
+export const placeQuery = (
+  name: BoardName,
+  period: string | null,
+  user: string | null,
+  order: string,
+) => ({
+  queryKey: ['leaderboard', name, 'place', period, user, order],
+  queryFn: () =>
+    http.get<Schemas['Place']>(`/api/leaderboards/${name}/place${qs({ period, user, order })}`),
+  staleTime: 60 * 60 * 1000,
+})

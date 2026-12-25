@@ -1434,9 +1434,53 @@ export interface paths {
          * @description How a board can be read: its periods, groupings, columns and filters.
          *
          *     Without ``period`` it is the newest one BRAIN has filled. ``groupings`` is empty while
-         *     BRAIN has not opened the period asked for.
+         *     BRAIN cannot serve the period asked for.
          */
         get: operations["board_api_leaderboards__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/leaderboards/{name}/marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Marks
+         * @description The median and the top-tenth figure of each column, over everyone on the board.
+         *
+         *     BRAIN reports no averages, so each is the one row that far down the sorted board.
+         */
+        get: operations["marks_api_leaderboards__name__marks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/leaderboards/{name}/place": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Place
+         * @description Where a user stands when the board is sorted by ``order``: one below everyone ahead.
+         *
+         *     BRAIN cannot filter by a figure, so this halves the sorted board until it finds theirs.
+         */
+        get: operations["place_api_leaderboards__name__place_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4824,6 +4868,13 @@ export interface components {
             /** Password */
             password?: string | null;
         };
+        /** Mark */
+        Mark: {
+            /** Median */
+            median: number | null;
+            /** Toptenth */
+            topTenth: number | null;
+        };
         /** Market */
         Market: {
             /** Delay */
@@ -5211,6 +5262,13 @@ export interface components {
             inSample: components["schemas"]["Period"];
             test: components["schemas"]["Period"] | null;
             train: components["schemas"]["Period"] | null;
+        };
+        /** Place */
+        Place: {
+            /** Count */
+            count: number;
+            /** Place */
+            place: number;
         };
         /** PlanTotals */
         PlanTotals: {
@@ -9495,6 +9553,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Board"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    marks_api_leaderboards__name__marks_get: {
+        parameters: {
+            query: {
+                column: string[];
+                /** @description A quarter's first day, an SPC month as YYYYMM, or a competition's id. */
+                period?: string | null;
+            };
+            header?: never;
+            path: {
+                name: "consultant" | "genius" | "spc" | "competitions";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: components["schemas"]["Mark"];
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    place_api_leaderboards__name__place_get: {
+        parameters: {
+            query: {
+                user: string;
+                order: string;
+                /** @description A quarter's first day, an SPC month as YYYYMM, or a competition's id. */
+                period?: string | null;
+            };
+            header?: never;
+            path: {
+                name: "consultant" | "genius" | "spc" | "competitions";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Place"];
                 };
             };
             /** @description Validation Error */

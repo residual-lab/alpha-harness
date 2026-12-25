@@ -428,10 +428,15 @@ class BrainEndpoints:
         )
         return r.body if isinstance(r.body, dict) else {}
 
+    #: A board answers in a second or two, or hangs.
+    BOARD_TIMEOUT = 12.0
+
     async def board_fields(self, path: str, params: dict[str, Any]) -> dict[str, dict[str, Any]]:
         """What a leaderboard offers: each column's label, type and choices, and
         under ``aggregate`` the columns and filters of each grouping."""
-        r = await self.client.request("OPTIONS", path, params=params)
+        r = await self.client.request(
+            "OPTIONS", path, params=params, read_timeout=self.BOARD_TIMEOUT
+        )
         body = r.body if isinstance(r.body, dict) else {}
         return (body.get("actions") or {}).get("GET") or {}
 
@@ -445,7 +450,9 @@ class BrainEndpoints:
         """
         query = [urlencode({k: v for k, v in params.items() if v is not None}, quote_via=quote)]
         query += [f"{column}~{quote(text, safe='')}" for column, text in (containing or {}).items()]
-        r = await self.client.request("GET", f"{path}?{'&'.join(query)}")
+        r = await self.client.request(
+            "GET", f"{path}?{'&'.join(query)}", read_timeout=self.BOARD_TIMEOUT
+        )
         return r.body if isinstance(r.body, dict) else {}
 
     async def streak(self) -> dict[str, Any]:
