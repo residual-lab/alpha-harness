@@ -315,13 +315,19 @@ class BreakerRequest(BaseModel):
     alpha_id: str = Field(min_length=1, max_length=10_000, alias="alphaId")
     recipes: list[str] = Field(default_factory=list, max_length=100)
     custom: list[CustomReshape] = Field(default_factory=list, max_length=50)
+    max_operators: int | None = Field(default=None, ge=0, alias="maxOperators")
+    max_data_fields: int | None = Field(default=None, ge=0, alias="maxDataFields")
     cores: int = Field(default=SIMULATION_SLOTS, ge=1, le=SIMULATION_SLOTS)
 
     model_config = {"populate_by_name": True}
 
     def plan(self, state: Any) -> Any:
         return correlation_breaker.plan(
-            state, alpha_id_of(self.alpha_id), [(c.id, c.name.strip(), c.code) for c in self.custom]
+            state,
+            alpha_id_of(self.alpha_id),
+            [(c.id, c.name.strip(), c.code) for c in self.custom],
+            max_operators=self.max_operators,
+            max_fields=self.max_data_fields,
         )
 
 
@@ -348,8 +354,8 @@ async def breaker_task(body: BreakerRequest, state: State) -> AddedTask:
         raise refuse(
             422,
             "no_simulations",
-            "Nothing to run: every chosen re-shape needs an operator or a field this market "
-            "does not have.",
+            "Nothing to run: every chosen re-shape is over your limits, or needs an operator or "
+            "a field this market does not have.",
         )
 
     compressed = correlation_breaker.compress(found["expression"])
