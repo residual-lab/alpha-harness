@@ -17,6 +17,8 @@ never from adding noise, which BRAIN forbids outright and which decays out of sa
 
 A re-shape adds operators and data fields. For a Power Pool Alpha that can cost it the pool's
 limits, so each recipe is counted the way Power Pool counts and says when it would cross them.
+The consultant can also set limits of their own, counted the same way: a re-shape over one of
+those does not run.
 """
 
 import asyncio
@@ -532,11 +534,17 @@ def _correlation(checks: Sequence[dict[str, Any]]) -> dict[str, Any] | None:
 
 
 async def plan(
-    state: Any, alpha_id: str, custom: Sequence[tuple[str, str, str]] = ()
+    state: Any,
+    alpha_id: str,
+    custom: Sequence[tuple[str, str, str]] = (),
+    *,
+    max_operators: int | None = None,
+    max_fields: int | None = None,
 ) -> dict[str, Any]:
     """Everything the screen shows: the Alpha, its settings, and each recipe's expression.
 
-    Reads BRAIN and the local catalog; simulates nothing.
+    A recipe whose whole expression is over ``max_operators`` or ``max_fields`` is blocked;
+    ``None`` is no limit. Reads BRAIN and the local catalog; simulates nothing.
     """
     problems: list[str] = []
     body = await state.endpoints.alpha_body(alpha_id)
@@ -612,6 +620,8 @@ async def plan(
         used, read = (
             (0, 0) if recipe.missing else counted(compressed.program(recipe.tail, recipe.setup))
         )
+        if not blocked and (over := over_limits(used, read, max_operators, max_fields)):
+            blocked = f"over your limits: {over}"
         rows.append(
             {
                 "id": recipe.id,
@@ -657,21 +667,24 @@ def counted(program: str) -> tuple[int, int]:
     return operator_count(tree), len(data_fields(tree))
 
 
-def over_power_pool(operators: int, fields: int) -> str:
-    """Why a re-shape would stop being a Power Pool Alpha, empty when it would not."""
+def over_limits(
+    operators: int, fields: int, max_operators: int | None, max_fields: int | None
+) -> str:
+    """Which counts pass their limit, empty when neither does. ``None`` is no limit."""
     over = [
-        *(
-            [f"{operators} operators (limit {POWER_POOL_MAX_OPERATORS})"]
-            if operators > POWER_POOL_MAX_OPERATORS
-            else []
-        ),
-        *(
-            [f"{fields} data fields (limit {POWER_POOL_MAX_FIELDS})"]
-            if fields > POWER_POOL_MAX_FIELDS
-            else []
-        ),
+        f"{count} {what} (limit {limit})"
+        for count, what, limit in (
+            (operators, "operators", max_operators),
+            (fields, "data fields", max_fields),
+        )
+        if limit is not None and count > limit
     ]
     return " and ".join(over)
+
+
+def over_power_pool(operators: int, fields: int) -> str:
+    """Why a re-shape would stop being a Power Pool Alpha, empty when it would not."""
+    return over_limits(operators, fields, POWER_POOL_MAX_OPERATORS, POWER_POOL_MAX_FIELDS)
 
 
 def over_single_dataset(recipe: Recipe, dataset_of: dict[str, str], own: set[str]) -> str:
@@ -716,3 +729,81 @@ def _empty(
         "recipes": [],
         "problems": problems,
     }
+
+
+if __name__ == "__main__":
+    import sys
+    import tempfile
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from ..db.sqlite import Database
+
+    async def blocked_at(
+        max_operators: int | None = None, max_fields: int | None = None
+    ) -> dict[str, tuple[int, int, str]]:
+        """Each re-shape of ``rank(close)`` as ``(operators, data fields, why it is blocked)``."""
+        market = {"region": "USA", "delay": 1, "universe": "TOP3000"}
+
+        async def alpha_body(_id: str) -> dict[str, Any]:
+            return {"regular": {"code": "rank(close)"}, "settings": market}
+
+        async def cached_operators() -> list[dict[str, Any]]:
+            return [{"name": o} for r in RECIPES for o in r.operators]
+
+        async def fields(*_: Any) -> dict[str, Any]:
+            return {"results": []}
+
+        async def field_availability(_id: str) -> list[dict[str, Any]]:
+            return [market]
+
+        with tempfile.TemporaryDirectory() as folder:
+            db = Database(Path(folder) / "harness.db")
+            await db.create_all()
+            state = SimpleNamespace(
+                db=db,
+                endpoints=SimpleNamespace(alpha_body=alpha_body),
+                metadata=SimpleNamespace(cached_operators=cached_operators),
+                queries=SimpleNamespace(fields=fields, field_availability=field_availability),
+            )
+            found = await plan(
+                state,
+                "a",
+                [("own", "Own", "rank(ts_delta(alpha, 5)) * volume")],
+                max_operators=max_operators,
+                max_fields=max_fields,
+            )
+            await db.dispose()
+        return {r["id"]: (r["operators"], r["dataFields"], r["blocked"]) for r in found["recipes"]}
+
+    async def limits() -> dict[str, bool]:
+        free, exact, over, both, none = await asyncio.gather(
+            blocked_at(),
+            blocked_at(4, 2),
+            blocked_at(3),
+            blocked_at(3, 1),
+            blocked_at(0, 0),
+        )
+        runs = {i for i, (_, _, why) in free.items() if not why}
+        own = CUSTOM + "own"
+        return {
+            "no limit blocks nothing": {i for i, r in free.items() if r[2]}
+            == {"cluster_country", "group_top", "group_exclusive"},
+            "counted with the Alpha's own": free[own][:2] == (4, 2),
+            "exactly at the limit runs": not exact[own][2],
+            "one over does not, and says why": over[own][2]
+            == "over your limits: 4 operators (limit 3)",
+            "both limits judged, both named": both[own][2]
+            == "over your limits: 4 operators (limit 3) and 2 data fields (limit 1)",
+            "only those over are blocked": all(
+                bool(exact[i][2]) == (free[i][0] > 4 or free[i][1] > 2) for i in runs
+            ),
+            "every one over, none runs": all(why for _, _, why in none.values()),
+            "another reason to be blocked is kept": none["cluster_country"]
+            == free["cluster_country"],
+        }
+
+    checks = asyncio.run(limits())
+    if failed := [name for name, ok in checks.items() if not ok]:
+        raise SystemExit(f"correlation breaker self-check failed: {'; '.join(failed)}")
+    sys.stdout.write(f"{len(checks)} cases as expected\n")

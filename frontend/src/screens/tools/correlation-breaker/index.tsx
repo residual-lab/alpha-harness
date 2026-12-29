@@ -18,6 +18,7 @@ import {
   Checkbox,
   Empty,
   ErrorNotice,
+  Field,
   Input,
   LINK,
   Notice,
@@ -61,6 +62,33 @@ function removeReshape(id: string) {
   useReshapes.setState((s) => ({ reshapes: s.reshapes.filter((r) => r.id !== id) }))
 }
 
+function LimitBox({
+  label,
+  value,
+  onChange,
+}: {
+  label: string
+  value: number | null
+  onChange: (limit: number | null) => void
+}) {
+  return (
+    <Field label={label}>
+      <Input
+        type="number"
+        min={0}
+        step={1}
+        placeholder="No limit"
+        className="w-32"
+        value={value ?? ''}
+        onChange={(e) => {
+          const n = e.target.valueAsNumber
+          onChange(Number.isFinite(n) ? Math.max(0, Math.floor(n)) : null)
+        }}
+      />
+    </Field>
+  )
+}
+
 export function CorrelationBreakerScreen() {
   const search = useSearch({ from: '/tools/correlation-breaker' })
   const navigate = useNavigate()
@@ -69,15 +97,27 @@ export function CorrelationBreakerScreen() {
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
   const [chosenCores, setCores] = useState<number | null>(null)
   const cores = useCores(chosenCores)
+  const [maxOperators, setMaxOperators] = useState<number | null>(null)
+  const [maxDataFields, setMaxDataFields] = useState<number | null>(null)
 
   useEffect(() => setDraft(search.alpha ?? ''), [search.alpha])
 
   const reshapes = useReshapes((s) => s.reshapes)
   const kept = useKeptReshapes()
   const custom = useDebounced(reshapes, 400)
+  const operatorLimit = useDebounced(maxOperators, 400)
+  const fieldLimit = useDebounced(maxDataFields, 400)
   const query = useQuery({
-    queryKey: ['correlation-breaker', alphaId, custom],
-    queryFn: () => correlationBreaker.preview({ alphaId, recipes: [], custom, cores: 1 }),
+    queryKey: ['correlation-breaker', alphaId, custom, operatorLimit, fieldLimit],
+    queryFn: () =>
+      correlationBreaker.preview({
+        alphaId,
+        recipes: [],
+        custom,
+        maxOperators: operatorLimit,
+        maxDataFields: fieldLimit,
+        cores: 1,
+      }),
     enabled: alphaId.length > 0,
     retry: false,
     placeholderData: (previous, last) => (last?.queryKey[1] === alphaId ? previous : undefined),
@@ -114,7 +154,14 @@ export function CorrelationBreakerScreen() {
   }
 
   const add = useAddTask(() =>
-    correlationBreaker.addTask({ alphaId, recipes: picked, custom: reshapes, cores }),
+    correlationBreaker.addTask({
+      alphaId,
+      recipes: picked,
+      custom: reshapes,
+      maxOperators,
+      maxDataFields,
+      cores,
+    }),
   )
   const analysed = draft.trim() === alphaId
 
@@ -202,6 +249,20 @@ export function CorrelationBreakerScreen() {
             description="Each one wraps the Alpha below, read as alpha. Only the re-shape is shown; the binding is the same for all of them. Add your own, or copy a built-in one to edit; yours are kept on this computer for every Alpha."
             actions={<CoresSetting value={cores} onChange={setCores} />}
           >
+            <div className="mb-4 flex flex-col gap-1.5">
+              <div className="flex flex-wrap gap-x-6 gap-y-3">
+                <LimitBox label="Max operators" value={maxOperators} onChange={setMaxOperators} />
+                <LimitBox
+                  label="Max data fields"
+                  value={maxDataFields}
+                  onChange={setMaxDataFields}
+                />
+              </div>
+              <p className="text-body-compact text-pretty text-ink-subtle">
+                Counted over the whole expression, the Alpha's own included. A re-shape over a limit
+                does not run.
+              </p>
+            </div>
             {plan.powerPool && (
               <Notice tone="info" className="mb-4" title="A Power Pool Alpha">
                 Its expression has <span className="num">{fmt.int(plan.operators)}</span> operators
@@ -243,7 +304,7 @@ export function CorrelationBreakerScreen() {
             ) : (
               <ul className="flex flex-col gap-3">
                 {plan.recipes.map((recipe) => {
-                  const on = chosen.has(recipe.id)
+                  const on = chosen.has(recipe.id) && !recipe.blocked
                   const own = recipe.custom
                     ? reshapes.find((r) => CUSTOM + r.id === recipe.id)
                     : undefined

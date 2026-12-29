@@ -15,6 +15,8 @@ export interface BreakerRequest {
   alphaId: string
   recipes: string[]
   custom: Reshape[]
+  maxOperators: number | null
+  maxDataFields: number | null
   cores: number
 }
 

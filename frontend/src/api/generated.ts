@@ -3318,6 +3318,10 @@ export interface components {
             cores: number;
             /** Custom */
             custom?: components["schemas"]["CustomReshape"][];
+            /** Maxdatafields */
+            maxDataFields?: number | null;
+            /** Maxoperators */
+            maxOperators?: number | null;
             /** Recipes */
             recipes?: string[];
         };
