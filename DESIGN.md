@@ -351,6 +351,9 @@ mix over a named surface:
   Multiplier BRAIN offers, mapped from the values actually present rather than an assumed range.
   Deepening rather than diverging: the lowest multiplier is the floor of the payout, not a loss,
   so nothing on this map is ever red. It tops out at 72% so white figures hold APCA 78.
+- **`count-fill`** — `status-running` at 45% over `surface-1`, the tiles of the Dashboard's Alpha
+  distribution: the blue of its activity bars, quieted until labels read on it. Area carries the
+  count; the colour carries no judgement.
 - **`*-tint` / `*-edge`** — a semantic hue at 12% (fill) and 40% (outline) over its surface, for
   judged badges and notices.
 

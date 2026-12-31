@@ -20,12 +20,16 @@ export interface Column<T> {
   width?: string
   align?: 'left' | 'right'
   sortable?: boolean
+  /** Stays at the left edge while the rest scrolls sideways. One column per table. */
+  pinned?: boolean
 }
 
 export interface Sort {
   key: string
   desc: boolean
 }
+
+const PINNED = 'sticky left-0 z-[1] bg-inherit shadow-[1px_0_0_0_var(--color-hairline)]'
 
 export function DataTable<T>({
   rows,
@@ -143,6 +147,7 @@ export function DataTable<T>({
               className={cn(
                 'flex min-h-8 min-w-0 items-end px-3 pt-1.5 pb-1.5 text-caption font-medium uppercase leading-tight tracking-wide text-ink-subtle',
                 column.align === 'right' && 'justify-end',
+                column.pinned && PINNED,
               )}
             >
               {column.sortable && onSort ? (
@@ -282,6 +287,7 @@ export function DataTable<T>({
                         className={cn(
                           'flex min-w-0 items-center overflow-hidden px-3',
                           column.align === 'right' && 'mono-metric justify-end',
+                          column.pinned && PINNED,
                         )}
                       >
                         {typeof content === 'string' || typeof content === 'number' ? (

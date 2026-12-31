@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { ExternalLinkIcon, TrophyIcon } from 'lucide-react'
+import { Link } from '@tanstack/react-router'
+import { ExternalLinkIcon, MedalIcon, TrophyIcon } from 'lucide-react'
 import { type Competition, competitions } from '@/api/core'
 import { PLATFORM_COMPETITIONS_URL } from '@/api/platform'
 import { fmt } from '@/lib/format'
@@ -9,6 +10,7 @@ import {
   Disclosure,
   Empty,
   ErrorNotice,
+  LINK,
   Metric,
   Page,
   PageHeader,
@@ -45,6 +47,19 @@ function CompetitionCard({ competition: c }: { competition: Competition }) {
               Rules
             </Button>
           )}
+          <Button
+            size="sm"
+            render={
+              <Link
+                to="/leaderboard/$tab"
+                params={{ tab: 'competitions' }}
+                search={{ board: c.id }}
+              />
+            }
+          >
+            <MedalIcon aria-hidden />
+            Leaderboard
+          </Button>
           <Button
             size="sm"
             render={
@@ -106,7 +121,14 @@ export function CompetitionsScreen() {
           <ul className="flex flex-col gap-2 text-body">
             {past.map((c) => (
               <li key={c.id} className="flex flex-wrap items-baseline justify-between gap-x-4">
-                <span>{c.name}</span>
+                <Link
+                  to="/leaderboard/$tab"
+                  params={{ tab: 'competitions' }}
+                  search={{ board: c.id }}
+                  className={LINK}
+                >
+                  {c.name}
+                </Link>
                 <span className="text-body-compact text-ink-subtle">
                   {fmt.date(c.startDate)} – {fmt.date(c.endDate)}
                   {c.enrolled ? ' · enrolled' : ''}

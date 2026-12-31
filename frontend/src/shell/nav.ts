@@ -1,11 +1,13 @@
 import {
   ChartPieIcon,
+  ClipboardListIcon,
   DatabaseIcon,
   FlaskConicalIcon,
   Grid3x3Icon,
   LayersIcon,
   LayoutGridIcon,
   ListChecksIcon,
+  MedalIcon,
   RefreshCwIcon,
   SparklesIcon,
   TriangleIcon,
@@ -26,6 +28,13 @@ export const AI_TABS = [
   { tab: 'budget', label: 'Budget' },
   { tab: 'prompts', label: 'Prompts' },
   { tab: 'assistant', label: 'Assistant' },
+] as const
+
+export const LEADERBOARD_TABS = [
+  { tab: 'consultant', label: 'Consultant' },
+  { tab: 'genius', label: 'Genius' },
+  { tab: 'spc', label: 'SPC' },
+  { tab: 'competitions', label: 'Competitions' },
 ] as const
 
 export const LAB_TABS = [
@@ -97,10 +106,23 @@ export const NAV = [
     icon: ChartPieIcon,
   },
   {
+    to: '/leaderboard',
+    group: 'BRAIN',
+    label: 'Leaderboard',
+    icon: MedalIcon,
+    tabs: LEADERBOARD_TABS,
+  },
+  {
     to: '/competitions',
     group: 'BRAIN',
     label: 'Competitions',
     icon: TrophyIcon,
+  },
+  {
+    to: '/spc',
+    group: 'BRAIN',
+    label: 'SPC Prompts',
+    icon: ClipboardListIcon,
   },
   {
     to: '/pyramids',
