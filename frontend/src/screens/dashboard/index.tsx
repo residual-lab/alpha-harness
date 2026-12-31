@@ -22,6 +22,7 @@ import { useRefetchOn } from '@/lib/ws'
 import { ErrorNotice, LINK, Page, Panel, Progress, Skeleton, TEXT_TONE, type Tone } from '@/ui/kit'
 import { ActivityPanel } from './activity'
 import { streak as streakQuery } from './consultant'
+import { DistributionPanel } from './distribution'
 import { GeniusPanel, StatsPanel } from './genius'
 import { GettingStarted } from './getting-started'
 import { Notifications } from './notifications'
@@ -260,6 +261,7 @@ export function DashboardScreen() {
         <ActivityPanel name="simulations" title="Simulated Alphas" />
         <ActivityPanel name="submissions" title="Submitted Alphas" />
       </div>
+      <DistributionPanel />
       <PayPanel />
     </Page>
   )

@@ -884,6 +884,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/consultant/distribution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Distribution
+         * @description Active Alphas by region, then delay, then data category.
+         *
+         *     An Alpha counts once in every category it reads, so categories can sum past their delay.
+         */
+        get: operations["distribution_api_consultant_distribution_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/consultant/messages": {
         parameters: {
             query?: never;
@@ -3829,6 +3851,15 @@ export interface components {
             /** User Count Min */
             user_count_min?: number | null;
         };
+        /** CategoryAlphas */
+        CategoryAlphas: {
+            /** Alphas */
+            alphas: number;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** CategoryFacet */
         CategoryFacet: {
             /** Id */
@@ -4179,6 +4210,22 @@ export interface components {
             name: string | null;
             /** Submitted */
             submitted: number;
+        };
+        /** DelayAlphas */
+        DelayAlphas: {
+            /** Alphas */
+            alphas: number;
+            /** Categories */
+            categories: components["schemas"]["CategoryAlphas"][];
+            /** Delay */
+            delay: number;
+        };
+        /** Distribution */
+        Distribution: {
+            /** Count */
+            count: number;
+            /** Regions */
+            regions: components["schemas"]["RegionAlphas"][];
         };
         /** DropResult */
         DropResult: {
@@ -5905,6 +5952,15 @@ export interface components {
             code: string;
             /** Name */
             name: string;
+        };
+        /** RegionAlphas */
+        RegionAlphas: {
+            /** Alphas */
+            alphas: number;
+            /** Delays */
+            delays: components["schemas"]["DelayAlphas"][];
+            /** Region */
+            region: string;
         };
         /** RegionPlan */
         RegionPlan: {
@@ -8788,6 +8844,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    distribution_api_consultant_distribution_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Distribution"];
                 };
             };
         };

@@ -69,6 +69,29 @@ class Activity(Out):
     rows: list[ActivityRow]
 
 
+class CategoryAlphas(Out):
+    id: str
+    name: str
+    alphas: int
+
+
+class DelayAlphas(Out):
+    delay: int
+    alphas: int
+    categories: list[CategoryAlphas]
+
+
+class RegionAlphas(Out):
+    region: str
+    alphas: int
+    delays: list[DelayAlphas]
+
+
+class Distribution(Out):
+    count: int
+    regions: list[RegionAlphas]
+
+
 @router.get("")
 async def consultant(state: State) -> dict[str, Any]:
     """``leaderboard`` holds ``valueFactor``, ``weightFactor`` and ``dailyOsmosisRank``."""
@@ -111,3 +134,31 @@ async def activity(name: ActivityName, state: State) -> Activity:
         # Base pay is split by Alpha type, with no total of its own.
         row.setdefault("value", (row.get("regularAlpha") or 0) + (row.get("superAlpha") or 0))
     return Activity.model_validate({**body, "currency": body.get("currency"), "rows": rows})
+
+
+@router.get("/distribution")
+async def distribution(state: State) -> Distribution:
+    """Active Alphas by region, then delay, then data category.
+
+    An Alpha counts once in every category it reads, so categories can sum past their delay.
+    """
+    body = await state.endpoints.alpha_distribution()
+    regions: dict[str, RegionAlphas] = {}
+    delays: dict[tuple[str, int], DelayAlphas] = {}
+    for row in body.get("alphas") or []:
+        name, delay, alphas = row["region"], row.get("delay"), row["alphaCount"]
+        region = regions.setdefault(name, RegionAlphas(region=name, alphas=0, delays=[]))
+        if delay is None:
+            region.alphas = alphas
+            continue
+        if (name, delay) not in delays:
+            delays[name, delay] = DelayAlphas(delay=delay, alphas=0, categories=[])
+            region.delays.append(delays[name, delay])
+        category = row.get("dataCategory") or {}
+        if category.get("id") is None:
+            delays[name, delay].alphas = alphas
+        else:
+            delays[name, delay].categories.append(
+                CategoryAlphas(id=category["id"], name=category["name"], alphas=alphas)
+            )
+    return Distribution(count=body.get("count") or 0, regions=list(regions.values()))

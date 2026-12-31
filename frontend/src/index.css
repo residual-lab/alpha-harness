@@ -108,6 +108,7 @@
   --color-status-queued: var(--spec-status-queued);
   --color-status-warning: var(--spec-status-warning);
   --color-status-idle: var(--spec-status-idle);
+  --color-count-fill: color-mix(in oklab, var(--spec-status-running) 45%, var(--spec-surface-1));
   --color-pnl-negative-dim: color-mix(
     in oklab,
     var(--spec-pnl-negative) 70%,

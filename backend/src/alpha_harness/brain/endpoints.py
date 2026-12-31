@@ -469,6 +469,18 @@ class BrainEndpoints:
         )
         return r.body if isinstance(r.body, dict) else {}
 
+    async def alpha_distribution(self) -> dict[str, Any]:
+        """Active Alphas by region, delay and data category: ``{count, alphas}``.
+
+        A row with no category is its delay's total, and one with no delay its region's.
+        """
+        r = await self.client.request_retrying(
+            "GET",
+            "/users/self/activities/diversity",
+            params={"grouping": "region,delay,dataCategory"},
+        )
+        return r.body if isinstance(r.body, dict) else {}
+
     async def quarters(self) -> list[dict[str, str]]:
         """``{name, startDate, endDate}`` for each quarter BRAIN's Genius page offers, newest
         first. ``name`` reads ``2026-Q4``; both dates are inclusive."""

@@ -7,6 +7,8 @@ export type Message = Schemas['Message']
 export type Activity = Schemas['Activity']
 export type ActivityPeriod = Schemas['ActivityPeriod']
 export type ActivityRow = Schemas['ActivityRow']
+export type RegionAlphas = Schemas['RegionAlphas']
+export type CategoryAlphas = Schemas['CategoryAlphas']
 
 interface Quarter {
   name: string
@@ -78,6 +80,12 @@ export const stats = {
 export const streak = {
   queryKey: ['consultant', 'streak'],
   queryFn: () => http.get<Schemas['Streak']>('/api/consultant/streak'),
+  ...FRESH,
+}
+
+export const distribution = {
+  queryKey: ['consultant', 'distribution'],
+  queryFn: () => http.get<Schemas['Distribution']>('/api/consultant/distribution'),
   ...FRESH,
 }
 
